@@ -12,7 +12,7 @@ double sb_video_number(const cJSON *v, double none) {
   return js_num(v, "episode", js_num(v, "number", none));
 }
 int sb_video_is_tba(const cJSON *v) {
-  const char *n = js_str(v, "name", "");
+  const char *n = js_str(v, "name", js_str(v, "title", "")); /* ("title" is the protocol's own word) */
   while (*n == ' ')
     n++;
   return !strncasecmp(n, "TBA", 3) && (n[3] == 0 || n[3] == ' ');

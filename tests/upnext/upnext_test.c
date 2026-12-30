@@ -790,6 +790,17 @@ static void test_number_alone(void) {
 }
 
 int main(void) {
+  static const char *const TBA[] = { "{\"name\":\"TBA\"}",     "{\"title\":\"TBA\"}",
+                                     "{\"title\":\" tba 4\"}", "{\"name\":\"Pilot\",\"title\":\"TBA\"}",
+                                     "{\"title\":\"Tbaby\"}",  "{}" };
+  for (int i = 0; i < 6; i++) {
+    cJSON *v = cJSON_Parse(TBA[i]);
+    if (sb_video_is_tba(v) != (i < 3)) {
+      printf("an episode without a name yet: %s\n", TBA[i]);
+      return 1;
+    }
+    cJSON_Delete(v);
+  }
   CHECK(!credit_prompt_due(1320, 1235, 1, 0, 0), "85 seconds left without markers");
   CHECK(credit_prompt_due(1320, 1305, 1, 0, 0), "15 seconds left");
   CHECK(!credit_prompt_due(1320, 1318, 1, 0, 0), "too late to start");
