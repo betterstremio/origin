@@ -7,7 +7,7 @@
 #include <string.h>
 
 static struct {
-  const char *id, *vid;
+  const char *type, *id, *vid;
   Stream previousEpisode, standIn;
   StreamTags chosenAs;
   int chosen;
@@ -39,6 +39,17 @@ const TvCaps *best_caps(void) {
 double best_net_mbps(void) {
   return 0;
 }
+static char wants[4], asked[4]; /* the viewer's own language; the one the next choice is asked for */
+void audiolang_langs(const char *type, const char *id, BestLangs *out) {
+  (void)type;
+  (void)id;
+  memset(out, 0, sizeof *out);
+  snprintf(out->pri, sizeof out->pri, "%s", wants);
+}
+void best_go_on_in(const char *vid, const char *lang) {
+  (void)vid;
+  snprintf(asked, sizeof asked, "%s", lang);
+}
 #include "source.inc"
 static int prev_episode(char *out, size_t cap) {
   snprintf(out, cap, "tt1:before");
@@ -55,6 +66,16 @@ static Stream st(const char *url, const char *addon, const char *title, const ch
   return s;
 }
 static int fails;
+/* the language a series goes on in, after a source with this title was chosen by hand */
+static void goes_on_in(const char *title, const char *mine, const char *want) {
+  chosen = st("https://d/60", "Torr", title, "");
+  snprintf(wants, sizeof wants, "%s", mine);
+  asked[0] = 0;
+  series_source(NULL);
+  int ok = !strcmp(asked, want);
+  printf("%s %s, for %s: %s\n", ok ? "ok  " : "FAIL", title, *mine ? mine : "any", *asked ? asked : "none");
+  fails += !ok;
+}
 /* the first of the best ones, as best.c takes it; -1 none */
 static void takes(const char *what, const Stream *l, int n, int want, int level) {
   int at = -1, top = 0;
@@ -131,6 +152,13 @@ int main(void) {
   /* played here before: that very stream */
   own = chosen;
   takes("the episode it was chosen in", &chosen, 1, 0, 6);
+  goes_on_in("Show S01E01 720p HDTV Castellano", "eng", "spa");
+  goes_on_in("Show S01E01 720p HDTV " ES, "spa", "spa");
+  goes_on_in("Show S01E01 720p HDTV " ES, "", "spa");
+  goes_on_in("Show S01E01 720p English Castellano", "spa", "spa");
+  goes_on_in("Show S01E01 720p French Castellano", "eng", ""); /* (which of the two is not known) */
+  goes_on_in("Show S01E01 720p MULTI Castellano", "eng", "");
+  goes_on_in("Show S01E01 720p WEB-DL", "spa", "");
   /* nothing chosen: as ever */
   memset(&chosen, 0, sizeof chosen);
   P.chosen = 0;

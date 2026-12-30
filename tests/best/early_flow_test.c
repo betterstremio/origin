@@ -153,6 +153,39 @@ static int prefer_episode(const Stream *s) {
   return strstr(s->title, "Same release") != NULL;
 }
 
+/* the series was chosen by hand in a language, and nothing of the episode goes on with that source */
+static void chosen_language(const char *wanted, const char *lang, const char *rank, int list) {
+  start("100");
+  want_order(rank, "size,res,lang");
+  want_lang(wanted, list);
+  best_lang_first(&F.langs, &F.ord, lang);
+}
+static void go_on_in_language(void) {
+  const char *const ranks[] = { "picture", "lang", "custom" };
+  for (int i = 0; i < 3; i++) {
+    chosen_language("eng", "spa", ranks[i], 0);
+    offer_as("Show S01E02 1080p WEB-DL English 4 GB", 0);
+    now = 3;
+    tick();
+    assert(!calls); /* (never early: a Spanish one may come) */
+    offer_as("Show S01E02 480p HDTV Castellano 1 GB", 1);
+    offer_as("Show S01E02 720p WEB-DL Castellano 2 GB", 2);
+    on_done(3, (void *)(uintptr_t)1);
+    assert(calls == 1 && strstr(lastTitle, "720p WEB-DL Castellano"));
+  }
+  /* none in it: as without the choice, the viewer's own language is no reason for the list */
+  chosen_language("eng", "spa", "picture", 1);
+  offer_as("Show S01E02 1080p WEB-DL English 4 GB", 0);
+  on_done(1, (void *)(uintptr_t)1);
+  assert(calls == 1 && !listed);
+  /* English by hand on a Spanish TV; a source that names no language is as good as one that says English */
+  chosen_language("spa", "eng", "picture", 0);
+  offer_as("Show S01E02 720p WEB-DL Castellano 2 GB", 0);
+  offer_as("Show S01E02 720p WEB-DL English 2 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "English"));
+}
+
 static void next_episode_flow(void) {
   start("100");
   F.prefer = prefer_episode;
@@ -597,5 +630,6 @@ int main(void) {
     assert(!was_skipped(&a) && !was_skipped(&b) && first_usable_and_fresh(&b) && was_skipped(&d));
     now = failedAt;
   }
+  go_on_in_language();
   puts("early autoplay flow passed");
 }

@@ -1269,6 +1269,31 @@ void best_order_for(const char *rank, const char *list, BestOrder *o) {
     return;
   }
 }
+void best_lang_first(BestLangs *langs, BestOrder *ord, const char *lang) {
+  if (lang_index(lang) < 0)
+    return;
+  if (strcmp(langs->pri, lang)) {
+    memcpy(langs->fb, langs->pri, sizeof langs->fb);
+    snprintf(langs->pri, sizeof langs->pri, "%s", lang);
+  }
+  if (!ord || !strcmp(lang, "eng"))
+    return; /* (an English source mostly does not say so: one that names it is no better than one that says nothing) */
+  if (ord->picture || !ord->n) {
+    BestOrder by;
+    best_order_for("lang", NULL, &by);
+    memcpy(ord->c, by.c, sizeof ord->c);
+    ord->n = by.n;
+    ord->picture = 0;
+    return;
+  }
+  int at = 0;
+  while (at < ord->n && ord->c[at] != BEST_C_LANG)
+    at++;
+  if (at == ord->n)
+    return;
+  memmove(ord->c + 1, ord->c, (size_t)at * sizeof *ord->c);
+  ord->c[0] = BEST_C_LANG;
+}
 #ifdef SB_BEST_PURE
 static BestOrder testOrder = { 1, 0, { 0 } };
 void best_set_order(const BestOrder *o) {
@@ -1813,6 +1838,20 @@ void best_stream_tags(const Stream *s, const BestLangs *langs, const char *title
     snprintf(o->langs + k, sizeof o->langs - k, " +%d", total - n);
   const char *name = s->filename[0] ? s->filename : s->title[0] ? s->title : s->name;
   tidy_release(name, title, o->release, sizeof o->release);
+}
+
+int best_stream_lang(const Stream *s, const BestLangs *langs, char out[4]) {
+  char l[2048];
+  LangMask m = audio_named(s, langs, l, sizeof l, NULL);
+  int at = langs ? lang_index(langs->pri) : -1;
+  if (at < 0 || !(m & LBIT(at))) {
+    if (!m || (m & (m - 1)) || is_multi(l))
+      return 0;
+    for (at = 0; !(m & LBIT(at)); at++)
+      ;
+  }
+  snprintf(out, 4, "%s", LANG[at].code);
+  return 1;
 }
 
 void best_raw_text(const Stream *s, char *out, size_t cap) {
@@ -2802,6 +2841,11 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
                                void *ud, int (*prefer)(const Stream *s)) {
   return best_choose_ex(type, vid, durMin, status, done, ud, prefer, 0);
 }
+static char goOnVid[128], goOnLang[4];
+void best_go_on_in(const char *vid, const char *lang) {
+  snprintf(goOnVid, sizeof goOnVid, "%s", vid);
+  snprintf(goOnLang, sizeof goOnLang, "%s", lang);
+}
 unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
                         int (*prefer)(const Stream *s), int playAnyLanguage) {
   static unsigned tokN;
@@ -2812,6 +2856,11 @@ unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatu
   F.first = best_first_on();
   F.waitAll = best_wait_all();
   best_order_load(&F.ord);
+  if (goOnLang[0] && !strcmp(goOnVid, vid)) {
+    best_lang_first(&F.langs, &F.ord, goOnLang);
+    fprintf(stderr, "[best] the series was chosen in %s: that language first\n", goOnLang);
+  }
+  goOnLang[0] = 0;
   F.noLangList = !playAnyLanguage && !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;
   F.on = 1;
