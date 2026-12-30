@@ -874,7 +874,8 @@ static void decide(Job *j) {
     return;
   }
   if (!j->nyt) {
-    reply(j, err_obj(j->imdbLost ? "failed" : "unavailable")); /* (nobody answered: not the same as none) */
+    reply(j,
+          err_obj(j->imdbLost || j->cineLost ? "failed" : "unavailable")); /* (nobody answered: not the same as none) */
     return;
   }
   j->ytAt = 0;

@@ -4807,7 +4807,9 @@ static void check_prompt(void) {
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim) && !live_channel()) {
     int due = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
-    int card = P.next.has ? pc_card(&P.scenes, P.outro.has, P.outro.e, d, t, due, credit_prompt_due(d, t, 1, 0, 0))
+    /* (credits marked in the last seconds are waited for: the next episode is not to begin before them) */
+    int late = P.outro.has && t < P.outro.s ? 0 : credit_prompt_due(d, t, 1, 0, 0);
+    int card = P.next.has ? pc_card(&P.scenes, P.outro.has, P.outro.e, d, t, due, late)
                           : 2 * due; /* (something similar starts nothing by itself) */
     if (card) {
       want = 3;

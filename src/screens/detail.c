@@ -391,10 +391,11 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
     return; /* Back while it was being found; a film may have been started since */
   if (!t) {
     player_close();
-    int lost = err && (!strcmp(err, "timeout") || !strcmp(err, "failed"));
-    toast(T(net_link_down() ? "No internet connection"
-            : lost          ? "The trailer did not load. Try again"
-                            : "No trailer available"),
+    int lost = err && (!strcmp(err, "timeout") || !strcmp(err, "failed")), why = net_link_down();
+    /* (a slow line, or a certificate that fails, is a connection all the same) */
+    toast(T(why == NET_WHY_NAME || why == NET_WHY_CONNECT ? "No internet connection"
+            : lost                                        ? "The trailer did not load. Try again"
+                                                          : "No trailer available"),
           2600, NULL);
     return;
   }
