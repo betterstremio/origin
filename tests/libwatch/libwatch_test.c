@@ -7,6 +7,7 @@
 #include "core/iptv_lists.h"
 #include "core/stremio.h"
 #include "core/upnext.h"
+#include <SDL2/SDL.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,9 +44,6 @@ void store_touch_lazy(void) {
   serial++;
 }
 void nv_push_soon(void) {}
-unsigned SDL_GetTicks(void) {
-  return 0;
-}
 int sp_local_only(void) {
   return 0;
 }
@@ -102,6 +100,9 @@ const char *T(const char *en) {
   return en;
 }
 double app_now(void) {
+  return 0;
+}
+Uint32 SDL_GetTicks(void) {
   return 0;
 }
 void audiolang_alias(const char *id, const char *imdb) {
@@ -404,7 +405,9 @@ static void long_ids(int nt, int ne) {
     free(l.items);
   }
   /* a stand-in nobody knows any more is kept nowhere */
-  Item lost = { .id = "cnc:abc~~0123456789abcdef", .type = "movie", .name = "Lost" };
+  Item lost = { .id = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef",
+                .type = "movie",
+                .name = "Lost" };
   lib_toggle(&lost);
   lib_toggle_watched(&lost, NULL);
   lib_set_progress(lost.id, &lost, lost.id, 400, 1000, 1);
@@ -467,7 +470,62 @@ static void forgotten(void) {
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
 }
+/* a channel whose id is a whole address, with a place another app of the account kept (its video is the channel
+   itself): it plays from Continue Watching as from its row, stays out when taken out, and what is kept has the real id
+ */
+static void long_channel(void) {
+  static const char ID[] =
+      "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2LmV4YW1wbGUubmV0L2NoYW5uZWxzL29uZS9pbmRleC5tM3U4";
+  char b[700];
+  snprintf(
+      b, sizeof b,
+      "{\"_id\":\"%s\",\"type\":\"tv\",\"name\":\"One\",\"removed\":false,\"temp\":false,\"state\":{\"video_id\":\"%s\","
+      "\"timeOffset\":400,\"duration\":1000,\"lastWatched\":\"2026-01-01T00:00:00Z\"}}",
+      ID, ID);
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cJSON_AddItemToObject(lib, ID, cJSON_Parse(b));
+  lib_invalidate();
+  ItemList l = { 0 };
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1);
+  Item card = l.items[0];
+  free(l.items);
+  CwInfo ci;
+  assert(strcmp(card.id, ID) && !strcmp(card.videoId, card.id));
+  assert(lib_cw_info(&card, &ci) && !strcmp(ci.vid, card.id));
+  assert(lib_cw_remove(card.id) && cJSON_GetObjectItem(dismissed, ID));
+  assert(!lib_cw_items_k(&l, LIB_CW_ALL));
+  free(l.items);
+  lib_set_progress(card.id, &card, card.videoId, 500, 1000, 1);
+  const cJSON *st = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, ID), "state");
+  assert(!strcmp(cJSON_GetObjectItem(st, "video_id")->valuestring, ID) && !cJSON_GetObjectItem(dismissed, ID));
+  /* a stand-in whose id was pushed out by many others is kept nowhere */
+  Item lost = { .id = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef", .type = "tv", .name = "Lost" };
+  assert(!lib_new_item(&lost) && !lib_toggle(&lost));
+  lib_toggle_watched(&lost, NULL);
+  lib_set_progress(lost.id, &lost, lost.id, 400, 1000, 1);
+  assert(cJSON_GetArraySize(lib) == 1);
+  /* a video's own id, longer than a card's: the card and its video have the one stand-in, which knows the whole id */
+  static const char VID[] = "YouTube:a-video-with-an-id-of-its-own-that-is-a-little-longer-than-a-card-s";
+  assert(strlen(VID) > 63 && strlen(VID) < sizeof card.videoId);
+  cJSON *v = cJSON_Duplicate(cJSON_GetObjectItem(lib, ID), 1);
+  cJSON_ReplaceItemInObject(v, "_id", cJSON_CreateString(VID));
+  cJSON_ReplaceItemInObject(v, "type", cJSON_CreateString("YouTube"));
+  cJSON_ReplaceItemInObject(cJSON_GetObjectItem(v, "state"), "video_id", cJSON_CreateString(VID));
+  cJSON_DeleteItemFromObject(lib, ID);
+  cJSON_AddItemToObject(lib, VID, v);
+  lib_invalidate();
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1 && !strcmp(l.items[0].videoId, l.items[0].id));
+  char *whole = addon_id_full(l.items[0].videoId);
+  assert(whole && !strcmp(whole, VID));
+  free(whole);
+  free(l.items);
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  lib = dismissed = NULL;
+}
 int main(void) {
+  long_channel();
   addons = cJSON_Parse("[{\"transportUrl\":\"https://bridge.test/manifest.json\",\"manifest\":{\"id\":\"bridge\","
                        "\"resources\":[\"meta\"],\"types\":[\"series\"],\"idPrefixes\":[\"cnc:\"]}}]");
   long_ids(3000, 3000);

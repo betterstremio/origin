@@ -288,7 +288,8 @@ int main(int argc, char **argv) {
         "and have the same stand-ins after a restart");
   downloads_remove(downloads_at(1)->key);
   settle(0);
-  far = item("cnc:abc~~0123456789abcdef", "cnc:abc~~0123456789abcdef", "Lost", -1, 0);
+  far = item("cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef", "cnc:abc~~0123456789abcdef", "Lost", -1,
+             0);
   CHECK(downloads_add(&far, &s, 0) == DL_ADD_FAILED, "nothing is kept under an id that is not known any more");
 
   /* a list that cannot be read is left as it is, and so are the files */
@@ -421,6 +422,18 @@ int main(int argc, char **argv) {
   rmdir(p);
   downloads_retry(downloads_at(4)->key);
   CHECK(settle(4) == DL_READY, "it goes on once the list can be saved");
+  downloads_shutdown();
+
+  /* saved by an older version, which cut the description inside an emoji: its source is still the same one */
+  write_index(
+      "{\"next\":90,\"items\":[{\"key\":80,\"owner\":\"stremio:u1\",\"id\":\"tt8\",\"vid\":\"tt8\",\"type\":\"movie\",\"title\":\"E\","
+      "\"season\":-1,\"state\":0,\"addon\":\"7\",\"link\":\"old\",\"name\":\"Cut\",\"description\":\"4K \xf0\x9f\"}]}");
+  memset(offered, 0, sizeof offered);
+  offered[0] = src("Cut", "https://x/new.mkv");
+  snprintf(offered[0].title, sizeof offered[0].title, "4K ");
+  downloads_count();
+  downloads_retry(downloads_at(0)->key);
+  CHECK(settle(0) == DL_READY && !strcmp(lastUrl, "https://x/new.mkv"), "a source saved with half a character");
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");

@@ -159,7 +159,7 @@ int addon_id_stand_in(const char *id) {
 }
 int addon_id_lost(const char *id) {
   const char *m = id_mark(id);
-  if (!m)
+  if (!m || m - id < ID_HEAD - 3) /* (shorter than any stand-in: an addon's own id) */
     return 0;
   unsigned long long h = strtoull(m + sizeof ID_MARK - 1, NULL, 16);
   pthread_mutex_lock(&longMu);
@@ -261,11 +261,16 @@ static int has_str(const cJSON *arr, const char *s) {
 static int prefix_ok(const cJSON *pf, const char *id) {
   if (!id || !cJSON_IsArray(pf) || !cJSON_GetArraySize(pf))
     return 1;
+  char *full = addon_id_full(id); /* (a prefix can be longer than what a stand-in keeps of its id) */
   const cJSON *p;
+  int ok = 0;
   cJSON_ArrayForEach(p, pf)
-    if (cJSON_IsString(p) && !strncmp(id, p->valuestring, strlen(p->valuestring)))
-      return 1;
-  return 0;
+    if (cJSON_IsString(p) && !strncmp(full ? full : id, p->valuestring, strlen(p->valuestring))) {
+      ok = 1;
+      break;
+    }
+  free(full);
+  return ok;
 }
 /* the first resource of that name decides (as the official core): a plain name takes the manifest's types and
    prefixes; the object form its own (its types default to the manifest's, as the SDK documents; no prefixes there

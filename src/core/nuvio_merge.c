@@ -412,10 +412,10 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
     if (js_bool(it, "removed", 1) || js_bool(it, "temp", 0) || !strcmp(js_str(it, "type", ""), "other"))
       continue;
     const char *id = js_str(it, "_id", "");
+    cJSON_AddItemToArray(o->libLocalIds, cJSON_CreateString(id));
     const cJSON *src = map_get(remote, id);
     if (!src && !can_send(c, id))
       continue;
-    cJSON_AddItemToArray(o->libLocalIds, cJSON_CreateString(id));
     cJSON *r = cJSON_CreateObject();
     if (!src)
       diff = 1;
