@@ -173,7 +173,7 @@ static void on_user(int ok, const char *err, void *ud) {
 }
 static void on_addons(int changed, void *ud) {
   (void)ud;
-  if (changed)
+  if (changed > 0)
     sb_meta_addons_changed(); /* (a profile's first time here: its addons come in after Home was dropped) */
   step();
 }
@@ -682,7 +682,7 @@ static void tick(float dt) {
     char u[320];
     snprintf(u, sizeof u, "https://link.stremio.com/api/read?code=%s", L.code);
     L.pollReq = net_get(u, on_read, NULL);
-    L.pollAt = app_now() + 2.5;
+    L.pollAt = app_now() + (app_idle() < 600 ? 2.5 : 10); /* (a TV left at this page asks for as long as it is on) */
   }
   if (L.done) {
     timer_tick(&L.doneT, dt);

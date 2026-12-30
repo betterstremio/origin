@@ -281,6 +281,18 @@ int main(void) {
   rest(&A, NULL, 0, 3);
   check("following the audio's language: the clip, at once", !strcmp(loaded, "http://clip/tt1"));
 
+  /* a billboard that turns by itself, with nobody there */
+  fresh("", 0);
+  for (int i = 0; i < 40; i++) { /* a new title every 20 seconds */
+    rest(i % 2 ? &B : &A, NULL, (float)i * 20, (float)i * 20 + 20);
+    bgt_release_now();
+  }
+  check("nobody there for five minutes: no more previews", loads >= 14 && loads <= 16);
+  int before = loads;
+  bgt_key();
+  rest(&A, NULL, 0, 5);
+  check("a key: they are back", loads == before + 1);
+
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails != 0;
 }
