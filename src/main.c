@@ -1867,6 +1867,7 @@ int main(int argc, char **argv) {
     }
     Uint32 tA = SDL_GetTicks();
     gfx_begin(player_live() ? RGBA(0, 0, 0, 0) : PAGE); /* the video plane shows through the transparent window */
+    Uint32 tFirst = SDL_GetTicks() - tA; /* a frame's first GL calls: some drivers wait there for a free buffer */
     {
       static int bench = -2, benchCalls = 0;
       if (bench == -2) {
@@ -1941,9 +1942,10 @@ int main(int argc, char **argv) {
       }
     }
     Uint32 tB = SDL_GetTicks();
-    static double accTick, accDraw, accEnd, accPump;
+    static double accTick, accDraw, accFirst, accEnd, accPump;
     accTick += tA - tCpu0;
     accDraw += tB - tA;
+    accFirst += tFirst;
     static int statsOn = -1;
     if (statsOn < 0)
       statsOn = getenv("SB_STATS") != NULL;
@@ -2121,9 +2123,9 @@ int main(int argc, char **argv) {
         if (tot > (nerdLog ? 26.0 : 15.0) && logN++ < 20)
           fprintf(
               stderr,
-              "[slow] f%d %s %.0f ms: pumps %.0f (events %u net %u pictures %u) tick %u draw %u end %u evict %u gpu %.1f swap %u | %d calls %d quads\n",
-              frame, stress_screen(), tot, accPreFrame, tEv, tNet, tImg, tA - tCpu0, tB - tA, tC - tB, tCpu1 - tC, gpu,
-              tSwap - tCpu1, gfx_draw_calls(), gfx_quads());
+              "[slow] f%d %s %.0f ms: pumps %.0f (events %u net %u pictures %u) tick %u draw %u (first %u) end %u evict %u gpu %.1f swap %u | %d calls %d quads\n",
+              frame, stress_screen(), tot, accPreFrame, tEv, tNet, tImg, tA - tCpu0, tB - tA, tFirst, tC - tB,
+              tCpu1 - tC, gpu, tSwap - tCpu1, gfx_draw_calls(), gfx_quads());
       }
     }
     nerds_frame((float)(tCpu1 - tCpu0), gfx_draw_calls(), gfx_quads());
@@ -2175,10 +2177,10 @@ int main(int argc, char **argv) {
       }
       fprintf(
           stderr,
-          "[frame] %d drawn, %d fps, %d MB of pictures, cpu %.1f ms (pumps %.1f tick %.1f draw %.1f flush %.1f evict %.1f), swap %.1f ms, %d calls %d quads\n",
+          "[frame] %d drawn, %d fps, %d MB of pictures, cpu %.1f ms (pumps %.1f tick %.1f draw %.1f (first %.1f) flush %.1f evict %.1f), swap %.1f ms, %d calls %d quads\n",
           frame, fps, img_used_mb(), accN ? accCpu / accN : 0, accN ? accPre / accN : 0, accN ? accTick / accN : 0,
-          accN ? accDraw / accN : 0, accN ? accEnd / accN : 0, accN ? accPump / accN : 0, accN ? accSwap / accN : 0,
-          gfx_draw_calls(), gfx_quads());
+          accN ? accDraw / accN : 0, accN ? accFirst / accN : 0, accN ? accEnd / accN : 0, accN ? accPump / accN : 0,
+          accN ? accSwap / accN : 0, gfx_draw_calls(), gfx_quads());
       {
         char pr[256];
         pace_report(pr, sizeof pr);
@@ -2202,7 +2204,7 @@ int main(int argc, char **argv) {
             "[frame] gl flushes %.1f ms per frame; text: lines %.1f ms, widths %.1f ms, %d rasterised, %d shaped, %d lookups (per frame over %d)\n",
             accN ? gfx_flush_ms(1) / accN : 0, accN ? lm / accN : 0, accN ? wm / accN : 0, r, sh, lk, accN);
       }
-      accCpu = accSwap = accPre = accTick = accDraw = accEnd = accPump = 0;
+      accCpu = accSwap = accPre = accTick = accDraw = accFirst = accEnd = accPump = 0;
       accN = 0;
 #if !SB_PREVIEW
       if (getenv("SB_PROF"))
