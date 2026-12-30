@@ -21,12 +21,12 @@
    - errorCode 200 is "Audio Codec Not Supported": the picture goes on;
    - the TV's screen saver does not count the GL-composed video as video: its request is answered
      "no" while a film plays. */
+#include "videodata.h"
 #include "core/hproxy.h"
 #include "core/video.h"
 #include "core/logurl.h"
 #include "platform/plat.h"
 #include "loadjson.h"
-#include "videodata.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>

@@ -1,7 +1,7 @@
 /* What the TV is told about the film's picture on webOS 3/4 (AcbAPI_setMediaVideoData). An HDR10 film goes with its own
    mastering values and colour description, as the pipeline's videoInfo gave them: with zeros and "unspecified" in
    their place a webOS 3.4 set stayed in SDR, with washed-out colours. Kept apart from video_webos.c so
-   tests/webos-load can build it on a desktop. */
+   tests/webos-picture can build it on a desktop. */
 #ifndef SB_WEBOS_VIDEODATA_H
 #define SB_WEBOS_VIDEODATA_H
 #include <stdio.h>
