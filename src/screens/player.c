@@ -975,6 +975,7 @@ static void set_status(const char *t) {
    list: when it fails before its picture ever ran, the next best is tried by itself, a few times at most */
 #define AUTO_TRIES 5
 static int noticeN; /* notice clips passed over since the viewer pressed Play (notice_moves_on) */
+static int fromMemory; /* the stream is the one Resume remembers, not a choice made now */
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
 static int one_source(void) { /* a playlist's channel is one address: there is no other to try or to choose */
   return iptv_is_id(P.id);
@@ -8144,6 +8145,7 @@ static void next_auto(void) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -8335,6 +8337,7 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   toast(lb, 4000, NULL);
   Stream c = *s;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   play_stream(&c, P.vid, place_now());
 }
@@ -8350,18 +8353,25 @@ static void next_source(void) {
   bestTok =
       best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
 }
+static void choose_again(void);
 /* The stream turns out to be a debrid service's notice, not the title (short_clip). One the app chose is left for the
    next source, as the button does: nobody asked for that clip. It plays on meanwhile, and to its end when there is no
    other, for what it says; so does one picked from the list. A few in a row for a video: more would be a slide show */
-static void notice_moves_on(void) {
+static int notice_moves_on(void) { /* 1: the sources are asked anew */
   if (P.notice || !autoPick || !short_clip() || !next_source_ok())
-    return;
+    return 0;
   P.notice = 1;
   if (++noticeN > AUTO_TRIES)
-    return;
+    return 0;
   fprintf(stderr, "[player] the stream is a notice clip of %.0f s\n", dur());
   sb_forget_stream(P.id, P.vid); /* (Resume would play it again) */
+  if (fromMemory) { /* its link has most likely run out: the add-ons have a new one, often to this same file */
+    streams_invalidate_cache();
+    choose_again();
+    return 1;
+  }
   next_source();
+  return 0;
 }
 static void choose_go(void) {
   bestSess++;
@@ -8370,6 +8380,7 @@ static void choose_go(void) {
 }
 static void choose_ready(const char *vid, int fromStart) {
   autoPick = 1;
+  fromMemory = 0;
   autoTries = noticeN = 0;
   nsrcNone[0] = 0; /* (there may be another by now) */
   autoFromStart = fromStart;
@@ -8463,6 +8474,7 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
+  fromMemory = app_play_auto_pick;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
@@ -8606,6 +8618,7 @@ static void episode_step(int dir) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -9957,8 +9970,8 @@ void player_tick(float dt) {
       if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
         mark_watched(1);
     }
-    if (vs == VID_PLAYING)
-      notice_moves_on();
+    if (vs == VID_PLAYING && notice_moves_on())
+      return;
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
       double cut = clip_suspect() ? 0 : ended_early();
       if (cut > 0) {
@@ -9976,9 +9989,11 @@ void player_tick(float dt) {
                                        what is wrong is most often the account that sends the films */
           sb_forget_stream(P.id, P.vid);
           streams_invalidate_cache();
+          int debrid = debrid_link();
           prepare(P.vid, 0, 0);
           P.askAgain = 1;
-          fail(T("Only a short notice played. Your debrid subscription may have ended"));
+          fail(debrid ? T("Only a short notice played. Your debrid subscription may have ended")
+                      : T("That link played only a short clip. Pick another source"));
           return;
         }
         toast(T("That link played only a short clip. Pick another source"), 6000, NULL);
