@@ -5,13 +5,36 @@
 static char asked[4096]; /* every request that went out, a line each */
 static cJSON *cached;
 static int key = 1;
-static unsigned note(const char *s) {
+static struct {
+  char what[200];
+  NetCb cb;
+  void *ud;
+} way[64]; /* with hold on, what was sent and waits for answer() */
+static int nway, hold;
+static unsigned note(const char *s, NetCb cb, void *ud) {
   size_t l = strlen(asked);
   snprintf(asked + l, sizeof asked - l, "%s\n", s);
-  return 0; /* (as if it could not be sent: nothing stays on its way) */
+  if (!hold)
+    return 0; /* (as if it could not be sent: nothing stays on its way) */
+  snprintf(way[nway].what, sizeof way[nway].what, "%s", s);
+  way[nway].cb = cb;
+  way[nway].ud = ud;
+  return (unsigned)++nway;
+}
+/* answers whatever was asked by an address with `what` in it; how many there were */
+static int answer(const char *what, int st, const char *body) {
+  int n = 0;
+  for (int i = 0; i < nway; i++)
+    if (way[i].cb && strstr(way[i].what, what)) {
+      NetCb cb = way[i].cb;
+      way[i].cb = NULL;
+      cb(st, (const unsigned char *)body, strlen(body), way[i].ud);
+      n++;
+    }
+  return n;
 }
 unsigned net_get(const char *url, NetCb cb, void *ud) {
-  return note(strstr(url, "wikidata") ? "wikidata" : url);
+  return note(strstr(url, "wikidata") ? "wikidata" : url, cb, ud);
 }
 cJSON *net_json(const unsigned char *body) {
   return cJSON_Parse((const char *)body);
@@ -20,7 +43,7 @@ void net_json_free(cJSON *j) {
   cJSON_Delete(j);
 }
 unsigned tmdb_request(const char *path, NetCb cb, void *ud) {
-  return note(path);
+  return note(path, cb, ud);
 }
 int tmdb_has_key(void) {
   return key;
@@ -29,7 +52,7 @@ unsigned tmdb_generation(void) {
   return 0;
 }
 unsigned trakt_request(const char *path, NetCb cb, void *ud) {
-  return note(path);
+  return note(path, cb, ud);
 }
 unsigned trakt_generation(void) {
   return 0;
@@ -130,6 +153,60 @@ int main(void) {
     assert(!strcmp(out, cut[i][1]));
     free(in);
   }
+  /* TMDB's reviews are typed in Markdown: the words, without the marks; what only looks like one stays */
+  static const char *md[][2] = {
+    { "**Bold** _it_ *too*, ***all***, ~~no~~ and <em>x</em> &amp; [site](https://a.b/c \"t\")",
+      "Bold it too, all, no and x & site" },
+    { "# Title\r\n\r\n> said\n\nend<br>next<p>last</p>", "Title said end next last" },
+    { "![poster](https://a.b/c.jpg) 5 * 3 = 15 * 1, snake_case_name, I <3 it, #1 film, [sic] a \\* b",
+      "5 * 3 = 15 * 1, snake_case_name, I <3 it, #1 film, [sic] a * b" },
+    { "**not closed, a * and a [b](c", "**not closed, a * and a [b](c" },
+    { "*a **b** c* 4* film", "a b c 4* film" },
+    { "says [sic](and I quote him in full) no [this](https://a.b/w/Film_(2010)) [x](y z)",
+      "says [sic](and I quote him in full) no this [x](y z)" },
+    { "I loved <The Matrix> and <Inception>, budget<gross and gross>costs, <B>yes</B>",
+      "I loved <The Matrix> and <Inception>, budget<gross and gross>costs, yes" },
+    { "What a s**t film, f**king awful, 2*3*4", "What a s**t film, f**king awful, 2*3*4" },
+    { "", "" },
+    { "\\", "\\" },
+  };
+  for (size_t i = 0; i < sizeof md / sizeof *md; i++) {
+    char *in = strdup(md[i][0]), *p = unmarked(in), out[200];
+    words(p, out, sizeof out);
+    if (strcmp(out, md[i][1])) {
+      printf("FAIL '%s'\n  is '%s'\n", md[i][0], out);
+      exit(1);
+    }
+    free(p);
+    free(in);
+  }
+
+  /* what a writer hid between marks is hidden, whatever the comment says of itself */
+  hold = 1;
+  cached = cJSON_Parse("{\"id\":\"tt0000111\",\"moviedb_id\":5}");
+  const Reviews *f = reviews_get("movie", "tt0000111", 0, 0);
+  answer(
+      "/comments/", 200,
+      "[{\"comment\":\"Great. [spoiler]The butler did it[/spoiler]\",\"spoiler\":false,\"user\":{\"username\":\"a\"}},"
+      "{\"comment\":\"Fine [really]\",\"spoiler\":false,\"user\":{\"username\":\"b\"}}]");
+  answer("/movie/5/reviews", 200, "{\"results\":[{\"author\":\"c\",\"content\":\"**Good**\"}]}");
+  assert(f->nc == 3 && f->c[0].spoiler && !f->c[1].spoiler && !f->c[2].spoiler && !strcmp(f->c[2].text, "Good"));
+  answer("", 200, "{}");
+  hold = 0;
+  cJSON_Delete(cached);
+
+  /* a series of an addon that calls it "anime" is asked for as a series: a film can have the same number */
+  cached = cJSON_Parse("{\"id\":\"tt0388629\",\"moviedb_id\":37854,\"videos\":[{\"season\":1},{\"season\":1}]}");
+  asked[0] = 0;
+  reviews_get("anime", "tt0388629", 0, 0);
+  assert(strstr(asked, "/tv/37854\n") && strstr(asked, "/shows/tt0388629/") && !strstr(asked, "/movie"));
+  cJSON_Delete(cached);
+  /* and a film of such an addon as a film */
+  cached = cJSON_Parse("{\"id\":\"tt0245429\",\"moviedb_id\":129,\"videos\":[]}");
+  asked[0] = 0;
+  reviews_get("anime", "tt0245429", 0, 0);
+  assert(strstr(asked, "/movie/129\n") && strstr(asked, "/movies/tt0245429/") && !strstr(asked, "/tv/"));
+  cJSON_Delete(cached);
   puts("reviews: ok");
   return 0;
 }

@@ -130,6 +130,132 @@ static void words(const char *in, char *out, size_t cap) {
     o--;
   out[o] = 0;
 }
+/* what a writer put between [spoiler] marks is one, also when the comment as a whole is not said to be */
+static int spoiler_in(const char *s) {
+  for (; s && (s = strchr(s, '[')); s++)
+    if (!strncasecmp(s, "[spoiler]", 9))
+      return 1;
+  return 0;
+}
+/* the end of a link's address: its ")", past the ones the address opened itself and a title in quotes; NULL: no link */
+static char *link_end(char *s) {
+  int in = 0;
+  for (; *s && !isspace((unsigned char)*s); s++) {
+    if (*s == '(')
+      in++;
+    else if (*s == ')' && !in--)
+      return s;
+  }
+  s += strspn(s, " ");
+  char *q = (*s == '"' || *s == '\'') ? strchr(s + 1, *s) : NULL;
+  return q && !memchr(s, '\n', (size_t)(q - s)) && q[1] == ')' ? q + 1 : NULL;
+}
+/* "<name ...>", "</name>": HTML, not a title between angle brackets */
+static int html_tag(const char *s) {
+  static const char *const TAG[] = { "a",   "b",   "i",    "u",   "s",          "em",    "strong", "br",
+                                     "p",   "div", "span", "ul",  "ol",         "li",    "h1",     "h2",
+                                     "h3",  "h4",  "h5",   "h6",  "blockquote", "hr",    "code",   "q",
+                                     "sup", "sub", "del",  "img", "pre",        "small", "font",   "center" };
+  s += 1 + (s[1] == '/');
+  size_t n = strcspn(s, " \t\r\n/>");
+  for (size_t i = 0; i < sizeof TAG / sizeof *TAG; i++)
+    if (n == strlen(TAG[i]) && !strncasecmp(s, TAG[i], n))
+      return 1;
+  return 0;
+}
+static int inside_word(char before, char after) { /* "s**t", "2*3" */
+  return isalnum((unsigned char)before) && isalnum((unsigned char)after);
+}
+/* TMDB's reviews come as they were typed, in Markdown with some HTML: the words without the marks (malloc'd). What
+   only looks like a mark ("5 * 3", "snake_case", "<3") stays */
+static char *unmarked(const char *text) {
+  size_t n = strnlen(text, 2 * REV_TEXT), o = 0;
+  char *in = strndup(text, n), *out = malloc(n + 1);
+  if (!in || !out) {
+    free(in);
+    free(out);
+    return NULL;
+  }
+  int line = 1; /* at the start of a line */
+  for (char *s = in; *s;) {
+    if (line && (*s == '#' || *s == '>')) {
+      size_t k = strspn(s, *s == '#' ? "#" : "> ");
+      if (s[k] == ' ' || (*s == '>' && (s[k - 1] == ' ' || isalnum((unsigned char)s[k])))) {
+        s += k;
+        continue;
+      }
+    }
+    line = *s == '\n' || (line && *s == ' ');
+    if (*s == '\\' && s[1] && strchr("\\`*_{}[]()#+-.!>~|", s[1])) {
+      out[o++] = s[1];
+      s += 2;
+      continue;
+    }
+    if (*s == '\1') { /* (a mark's other end, found before) */
+      s++;
+      continue;
+    }
+    if (*s == '*' || *s == '_' || (*s == '~' && s[1] == '~')) {
+      char c = *s, prev = o ? out[o - 1] : ' ';
+      const char *set = c == '*' ? "*" : c == '_' ? "_" : "~";
+      size_t k = strspn(s, set), run = 1;
+      char *e = NULL;
+      if (k <= 3 && s[k] && !isspace((unsigned char)s[k]) && !(c == '_' && isalnum((unsigned char)prev)) &&
+          !inside_word(prev, s[k]))
+        for (char *q = s + k; *q && q - s < 600 && !(q[0] == '\n' && q[1] == '\n'); q += run) {
+          run = *q == c ? strspn(q, set) : 1;
+          if (*q == c && run == k && !isspace((unsigned char)q[-1]) && !(c == '_' && isalnum((unsigned char)q[k])) &&
+              !inside_word(q[-1], q[k])) {
+            e = q;
+            break;
+          }
+        }
+      if (e)
+        memset(e, 1, k);
+      else {
+        memcpy(out + o, s, k);
+        o += k;
+      }
+      s += k;
+      continue;
+    }
+    if (*s == '[' || (*s == '!' && s[1] == '[')) { /* [words](address): the words; a picture: nothing */
+      int pic = *s == '!';
+      char *w = s + pic + 1, *m = strpbrk(w, "[]\n"), *e = m && *m == ']' && m[1] == '(' ? link_end(m + 2) : NULL;
+      if (e) {
+        memset(m, 1, (size_t)(e + 1 - m));
+        s = pic ? e + 1 : w;
+        continue;
+      }
+    }
+    if (*s == '<' && (isalpha((unsigned char)s[1]) || (s[1] == '/' && isalpha((unsigned char)s[2]))) && html_tag(s)) {
+      char *e = strpbrk(s + 1, "<>");
+      if (e && *e == '>') {
+        out[o++] = ' '; /* (<br>, <p>; next to a word the spaces run as one) */
+        if (strncasecmp(s, "<br", 3) && strncasecmp(s, "<p", 2) && strncasecmp(s, "</p", 3))
+          o--;
+        s = e + 1;
+        continue;
+      }
+    }
+    if (*s == '&') {
+      static const char *const ENT[][2] = { { "&amp;", "&" }, { "&quot;", "\"" }, { "&#39;", "'" }, { "&apos;", "'" },
+                                            { "&lt;", "<" },  { "&gt;", ">" },    { "&nbsp;", " " } };
+      size_t i = 0;
+      while (i < sizeof ENT / sizeof *ENT && strncmp(s, ENT[i][0], strlen(ENT[i][0])))
+        i++;
+      if (i < sizeof ENT / sizeof *ENT) {
+        out[o++] = ENT[i][1][0];
+        s += strlen(ENT[i][0]);
+        continue;
+      }
+    }
+    out[o++] = *s++;
+  }
+  out[o] = 0;
+  free(in);
+  return out;
+}
 static int days_ago(const char *iso) {
   struct tm tm;
   memset(&tm, 0, sizeof tm);
@@ -192,8 +318,8 @@ static void trakt_comments(Reviews *r, const cJSON *j) {
     const cJSON *u = js_obj(c, "user");
     const char *nm = js_str(u, "username", js_str(u, "name", ""));
     comment(r, "Trakt", nm, js_str(c, "comment", ""), (int)js_num(js_obj(c, "user_stats"), "rating", 0),
-            (int)js_num(c, "likes", 0), (int)js_num(c, "replies", 0), js_bool(c, "spoiler", 0),
-            js_str(c, "created_at", NULL));
+            (int)js_num(c, "likes", 0), (int)js_num(c, "replies", 0),
+            js_bool(c, "spoiler", 0) || spoiler_in(js_str(c, "comment", "")), js_str(c, "created_at", NULL));
   }
 }
 static void tmdb_vote(Reviews *r, const cJSON *j) {
@@ -218,8 +344,11 @@ static void tmdb_reviews(Reviews *r, const cJSON *j) {
   cJSON_ArrayForEach(c, js_arr(j, "results")) {
     const cJSON *d = js_obj(c, "author_details");
     const char *nm = js_str(d, "username", js_str(c, "author", ""));
-    comment(r, "TMDB", nm, js_str(c, "content", ""), (int)(js_num(d, "rating", 0) + 0.5), 0, 0, 0,
+    const char *in = js_str(c, "content", "");
+    char *text = unmarked(in);
+    comment(r, "TMDB", nm, text ? text : in, (int)(js_num(d, "rating", 0) + 0.5), 0, 0, spoiler_in(in),
             js_str(c, "created_at", NULL));
+    free(text);
   }
 }
 /* Wikidata's review scores: Rotten Tomatoes' tomatometer ("85%"), Metacritic's ("78/100") */
@@ -279,11 +408,20 @@ static void on_net(int st, const unsigned char *body, size_t len, void *ud) {
   }
   free(a);
 }
+/* films and series share numbers: /movie/<n> of a series is another title. "anime", as some addons call both, is a film
+   when its details have one video at most, and no season */
+static int is_show(const Who *w) {
+  if (strcmp(w->type, "anime"))
+    return !strcmp(w->type, "series") || !strcmp(w->type, "tv");
+  const cJSON *videos = js_arr(sb_meta_cached(w->type, w->id), "videos");
+  int n = cJSON_GetArraySize(videos);
+  return w->s || w->e || n > 1 || (n && js_num(cJSON_GetArrayItem(videos, 0), "season", 0) > 0);
+}
 static void ask_tmdb(Reviews *r, int tid) {
   Who w;
   who_of(r, &w);
   char p[160];
-  int tv = !strcmp(w.type, "series");
+  int tv = is_show(&w);
   Ask *a;
   if (w.e)
     snprintf(p, sizeof p, "/tv/%d/season/%d/episode/%d", tid, w.s, w.e);
@@ -321,7 +459,7 @@ static void ask_trakt(Reviews *r) {
   Who w;
   who_of(r, &w);
   char base[160], p[200];
-  int tv = !strcmp(w.type, "series");
+  int tv = is_show(&w);
   Ask *a;
   if (w.e)
     snprintf(base, sizeof base, "/shows/%s/seasons/%d/episodes/%d", w.id, w.s, w.e);
