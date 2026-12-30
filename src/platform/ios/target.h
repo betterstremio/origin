@@ -8,6 +8,7 @@
 #define SB_PKG_KIND "_ios.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
+#define SB_ONLY_START 1 /* video_only_start, video_fell_back (core/video.h) */
 #define SB_GAMEPAD 1 /* a game controller (MFi, Xbox, PlayStation) moves the focus: core/gamepad.c through SDL */
 #define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
 #define SB_HAS_USB 0

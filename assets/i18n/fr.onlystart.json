@@ -1,0 +1,6 @@
+{
+"This source only plays from the beginning. Another one can go on from %s": "Cette source ne se lit que depuis le début. Une autre peut reprendre à %s",
+"The connection broke, and this source only plays from the beginning": "La connexion a été coupée et cette source ne se lit que depuis le début",
+"This source only plays from the beginning": "Cette source ne se lit que depuis le début",
+"This source only plays from the beginning: its sound can’t be changed now": "Cette source ne se lit que depuis le début : le son ne peut plus être changé"
+}

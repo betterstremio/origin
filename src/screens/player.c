@@ -611,6 +611,7 @@ static struct {
   /* the place the load was asked to begin at until the platform confirms it (resume_verify); when the picture came */
   double loadAt, loadAtSeen, loadAtNext;
   int loadAtTries;
+  double keepAt; /* a place this source cannot begin at: it stays the saved one until the film is past it */
   struct {
     int warned;
     /* While converting, convOrd is the index among the original file's audio tracks. */
@@ -780,6 +781,7 @@ void player_back(void) {
 #if SB_PIP
 static int live_channel(void);
 static double dur(void);
+static int next_source_ok(void);
 #endif
 /* the app gone to the back (the screen locked, Home, another app) with Settings > Playback > Play in the background
    on: a film that plays goes on as sound alone, its place saved now and every 10 s (player_away_save); 0 when it is
@@ -809,12 +811,17 @@ int player_away_sound(void) {
 /* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
    while it stays away, since the player does not tick then; the sleep timer pauses it here too */
 static SleepTimer sleepT;
+/* the timer does not go off while the next episode is found or loads: a pause then is forgotten when the picture comes,
+   and it would play on all night. It goes off with the picture */
+static int sleep_waits(void) {
+  return P.open && !P.closing && !P.failed && !P.live;
+}
 static int sleepMissed; /* it went off while the film was paused */
 void player_away_save(int leaving) {
   if (!P.open || P.closing)
     return;
   VidState s = video_state();
-  if (!leaving && sleep_tick(&sleepT, now_()) == SLEEP_NOW) {
+  if (!leaving && !sleep_waits() && sleep_tick(&sleepT, now_()) == SLEEP_NOW) {
     P.prompt.autoN = 0; /* (no next episode by itself on the return) */
     P.endGoAt = 0;
     if (s != VID_PAUSED) {
@@ -851,12 +858,18 @@ int player_paused(void) {
 static int live_tv(void);
 static float speed_chosen(void);
 /* the length: a live channel's is that of the part one can move in, up to live, 0 when there is none */
+static int live_channel(void);
+static int next_source_ok(void);
 static double dur(void) {
   if (live_tv())
     return P.lw.on ? livewin_edge(&P.lw) - P.lw.lo : 0;
   return video_duration();
 }
 /* the place the bar begins at (a live channel's moves on with it) */
+/* a file read from a server that cannot send a part of it (a live stream has no parts either: not meant here) */
+static int only_start(void) {
+  return video_only_start() && !P.isHls && !P.isTrailer && !live_channel() && dur() > 0;
+}
 static double dur_from(void) {
   return live_tv() && P.lw.on ? P.lw.lo : 0;
 }
@@ -1348,6 +1361,11 @@ static void save_progress(int push) {
   double at = P.r81.on ? video_reported_time() : video_time();
   if (P.r81.on && !(at >= 0))
     return; /* (buffering: no clock this moment) */
+  if (at < P.keepAt) {
+    P.lastSave = now_();
+    return;
+  }
+  P.keepAt = 0;
   if (P.downloadKey) {
     downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
   } else {
@@ -1378,7 +1396,7 @@ static void mark_watched(int completed) {
   Item it = lib_item();
   mark_watched_of(&it, P.vid, P.videos, episodic());
 }
-static char resumeMsg[80];
+static char resumeMsg[240];
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
    load, try_resume jumps to it at the first picture), so they cannot disagree. 0: from the start. *fromLib is 1 when
    the library's saved place gives it (and the toast says so), 0 when the caller named it (P.startAt: another source,
@@ -1410,6 +1428,20 @@ static void resume_say(double sec) {
   fmt_time(sec, ft, sizeof ft);
   snprintf(resumeMsg, sizeof resumeMsg, "%s%s", T("Resuming from "), ft);
 }
+/* the source begins at its beginning whatever is asked: the place is kept for another one */
+static void only_start_say(double sec) {
+  char ft[32];
+  fmt_time(sec, ft, sizeof ft);
+  P.keepAt = sec;
+  snprintf(resumeMsg, sizeof resumeMsg,
+           next_source_ok() ? T("This source only plays from the beginning. Another one can go on from %s")
+                            : T("This source only plays from the beginning"),
+           ft);
+  fprintf(stderr, "[player] the source cannot begin at %.0f s: the place is kept\n", sec);
+}
+static void only_start_broke(void) {
+  fail(T("The connection broke, and this source only plays from the beginning"));
+}
 static void try_resume(void) {
   if (P.didResume || P.isTrailer)
     return;
@@ -1423,6 +1455,10 @@ static void try_resume(void) {
   double sec = resume_sec(&fromLib);
   if (sec <= 0)
     return;
+  if (sec > d && d > 0) { /* (converted while it is sent: not that far yet) */
+    only_start_say(sec);
+    return;
+  }
   video_seek(sec);
   if (fromLib)
     resume_say(sec);
@@ -1471,9 +1507,12 @@ static void resume_verify(void) {
     return;
   double dur = video_duration();
   if (video_start_dropped() || (dur > 0 && P.loadAt >= dur)) {
+    double at = P.loadAt;
     P.loadAt = 0;
     resumeMsg[0] = 0;
     r81_retire();
+    if (dur > 0 && dur * 2 < at && !clip_suspect())
+      only_start_say(at); /* (no shorter version: converted while it is sent, and not that far yet) */
     return;
   }
   if (!P.loadAtSeen)
@@ -1484,6 +1523,11 @@ static void resume_verify(void) {
   if (rep < 0 && now_() - P.loadAtSeen < 10)
     return;
   double at = P.loadAt;
+  if (rep >= 0 && rep < at - fmin(30, at / 2) && (only_start() || (dur > 0 && dur < at))) { /* (or not made yet) */
+    P.loadAt = 0;
+    only_start_say(at);
+    return;
+  }
   if (rep >= 0 && rep < at - fmin(30, at / 2) && P.loadAtTries < 2) {
     P.loadAtTries++;
     P.loadAtNext = now_() + 5;
@@ -1498,6 +1542,8 @@ static void resume_verify(void) {
   r81_retire(); /* (#81: it began where asked) */
 }
 static void resume_drop(void) {
+  if (P.loadAt > 0)
+    resumeMsg[0] = 0;
   P.loadAt = 0;
   P.seekLast = -1;
   if (P.r81.holding)
@@ -1505,9 +1551,9 @@ static void resume_drop(void) {
   r81_retire(); /* (#81: the viewer's seek: a 702 now is not the resume's) */
 }
 static void say_resume(void) {
-  if (!resumeMsg[0])
-    return;
-  toast(resumeMsg, 2500, NULL);
+  if (!resumeMsg[0] || P.loadAt > 0)
+    return; /* (not before the player is known to be there) */
+  toast(resumeMsg, P.keepAt > 0 ? 6000 : 2500, NULL);
   resumeMsg[0] = 0;
 }
 
@@ -2947,7 +2993,16 @@ static void sound_changed(void) {
   if (P.subMode == SUB_SEARCH)
     auto_sub(); /* (Forced subtitles: the sound's language is known now) */
 }
+#define ONLY_START_SOUND_SEC 20 /* so far a film can begin again for its sound */
 static void set_audio(int i, int fileOrd) {
+  if (only_start() && i != video_audio_current()) {
+    if (video_time() > ONLY_START_SOUND_SEC) {
+      toast(T("This source only plays from the beginning: its sound can’t be changed now"), 5000, NULL);
+      return;
+    }
+    video_audio_anew(i);
+    P.volHm = 0; /* (a load starts at 100: vol_tick sets the viewer's level again) */
+  }
   P.curAud = i;
   P.audioFilePick = fileOrd + 1;
   P.autoAudDone = 1;
@@ -4611,6 +4666,8 @@ static void commit_seek_mode(int instant) {
   if (P.seekT < 0)
     return;
   double t = P.seekT, was = tlog() ? video_time() : 0;
+  if (dur_from() > 0) /* the oldest seconds a live channel keeps are let go while the press waits to be sent */
+    t = fmax(t, fmin(dur_from() + 3, dur_from() + dur() - 1));
   if (!partyapp_user_seek(t)) {
     cancel_seek();
     return;
@@ -4886,10 +4943,12 @@ static int ph_rate_sync(void);
 /* this stream again from its link, at a place */
 static void play_again(double at) {
   Stream again = P.st;
+  if (at >= 0) /* (else from the beginning, as asked) */
+    at = fmax(at, P.keepAt); /* a place this source could not begin at is still the saved one */
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
   double delay = P.subDelay; /* (the same file, and the same subtitle by core/trackmem.h) */
-  play_stream(&again, vid, resume_sane(at) ? at : 0);
+  play_stream(&again, vid, resume_sane(at) || at < 0 ? at : 0);
   P.subDelay = delay;
 }
 static int can_play(const Stream *s) {
@@ -5610,6 +5669,7 @@ static double place_now(void) {
     return P.startAt;
   int runs = P.live && P.pictured && P.didResume && !P.failed;
   double at = P.loadAt > 0 ? P.loadAt : runs ? video_time() : P.didResume ? P.lastPos : 0;
+  at = fmax(at, P.keepAt);
   return resume_sane(at) ? at : runs ? -1 : P.startAt;
 }
 static void src_choose(int i) {
@@ -7867,7 +7927,8 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   snprintf(logo, sizeof logo, "%s", P.logo);
   char v[80];
   snprintf(v, sizeof v, "%s", vid && *vid ? vid : id);
-  int keepRate = form_touch() && again && !strcmp(v, P.vid) ? P.rateI : 0; /* the same title keeps its speed */
+  int keepRate =
+      (form_touch() || SB_WINDOWED) && again && !strcmp(v, P.vid) ? P.rateI : 0; /* the same title keeps its speed */
   sync_stop(0);
   memset(&P, 0, sizeof P);
   P.rateI = keepRate;
@@ -8083,7 +8144,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       at = partyapp_start(key);
     }
   }
-  play_stream(&c, P.vid, at ? at : autoFromStart ? -1 : 0);
+  play_stream(&c, P.vid, at ? at : P.startAt ? P.startAt : autoFromStart ? -1 : 0);
 }
 static void next_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!s && !r && P.open && !P.closing && (unsigned)(uintptr_t)ud == bestSess) {
@@ -8267,7 +8328,7 @@ static void try_next(void) {
   P.autoNextAt = 0;
   if (autoPick)
     autoTries++; /* (OK during the wait counts as the try the wait was for) */
-  prepare(P.vid, 0, 0);
+  prepare(P.vid, place_now(), 0); /* (where this one was: the library's place can be older) */
   set_status(T("Choosing the best stream"));
   bestSess++;
   failedSess = bestSess;
@@ -9467,6 +9528,8 @@ static void sleep_fade_tick(int now) {
 }
 static void sleep_timer_tick(void) {
   static int shown;
+  if (sleep_waits())
+    return;
   int left = sleep_left(&sleepT, now_()), what = sleep_tick(&sleepT, now_());
   if (!P.open || P.closing || sleepT.mode)
     sleepMissed = 0;
@@ -9609,6 +9672,13 @@ void player_tick(float dt) {
     if (!P.isTrailer && strcmp(P.type, "other"))
       sb_remember_stream(P.id, P.vid, &P.st); /* only a stream that played is Resume's (the P2P one itself, resolved
                                                  again next time) */
+  }
+  double fell = P.started && !P.failed && P.live ? video_fell_back() : 0;
+  if (fell > 0 && only_start()) { /* the connection broke and the server sent the file from its first byte again */
+    fprintf(stderr, "[player] the film went back from %.0f s to its beginning by itself\n", fell);
+    P.keepAt = fmax(P.keepAt, fell);
+    only_start_broke();
+    return;
   }
   if (P.started && now_() - P.posTick >= 1.0) {
     P.posTick = now_();
@@ -9906,6 +9976,11 @@ void player_tick(float dt) {
       notice_moves_on();
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
       double cut = clip_suspect() ? 0 : ended_early();
+      if (cut > 0 && only_start()) {
+        P.keepAt = fmax(P.keepAt, cut);
+        only_start_broke();
+        return;
+      }
       if (cut > 0) {
         fprintf(stderr, "[player] the stream ended at %.0f s of %.0f: again from there\n", cut, dur());
         save_progress(1);
@@ -12782,7 +12857,7 @@ void player_desk_text(const char *t) {
   /* as web players have them: 0 to 9 the place in tenths of the film, J and L back and forward, K play and pause */
   else if (c >= '0' && c <= '9' && dur() > 0 && !P.barDown && !app_text_held) {
     show_osd(1); /* the bar says where it went */
-    P.seekT = dur() * (c - '0') / 10;
+    P.seekT = dur_from() + dur() * (c - '0') / 10;
     commit_seek();
   } else if (c == 'j' || c == 'l')
     seek_by(c == 'l' ? 1 : -1); /* (as the arrows: more presses add up) */
@@ -13636,9 +13711,9 @@ static void ps_act(int id) {
   } else if (id == PSB_NEXT) {
     try_next();
   } else if (id == PSB_RETRY) {
-    /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
-       the library's */
-    play_again(P.loadAt > 0 ? P.loadAt : P.lastPos);
+    /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); from
+       the beginning when that was asked; 0: the library's */
+    play_again(place_now());
   } else if (id == PSB_SRC) { /* the title's list of sources, over the page the player was opened from */
     char type[16], pid[64], vid[80], name[256];
     snprintf(type, sizeof type, "%s", P.type);

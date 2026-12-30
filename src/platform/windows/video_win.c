@@ -6,6 +6,7 @@
    never waits for it. Every call into mpv from here is asynchronous: the drawing thread never waits on mpv. What mpv
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
+#include "core/onlystart.h"
 #include "core/logurl.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
@@ -47,6 +48,11 @@ static int hooked;
 static struct {
   VidState st;
   int active, pendingStarts, started, loaded, live, paused, cache, eof, seeking, error;
+  int mpvSeeks, seekSeen, unstuck; /* mpv began the last seek; a file standing still was asked to read again */
+  Uint32 seekAt, stillAt;
+  double stillT, stillBuf;
+  OnlyStart ons;
+  int readAll; /* the server sent its last byte */
   double t, dur, buf, fps, reported;
   double from; /* the first place kept of what was read (video_live_from), -1 none */
   int w, h, dv;
@@ -91,6 +97,7 @@ enum {
   P_SEEKING,
   P_BUF,
   P_KEPT,
+  P_SEEKABLE,
   P_W,
   P_H,
   P_FPS,
@@ -346,6 +353,7 @@ static int ready(void) {
               { P_SEEKING, "seeking", MPV_FORMAT_FLAG },
               { P_BUF, "demuxer-cache-time", MPV_FORMAT_DOUBLE },
               { P_KEPT, "demuxer-cache-state", MPV_FORMAT_NODE },
+              { P_SEEKABLE, "seekable", MPV_FORMAT_FLAG },
               { P_W, "video-params/w", MPV_FORMAT_INT64 },
               { P_H, "video-params/h", MPV_FORMAT_INT64 },
               { P_FPS, "container-fps", MPV_FORMAT_DOUBLE },
@@ -395,6 +403,7 @@ static void reset_state(void) {
   lastCrop[0] = 0;
   show(0);
 }
+static char sidNow[24], loadWith[80]; /* the subtitle track shown; options for the next load only */
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 static void start_load(const char *u, double at) {
   reset_state();
@@ -421,6 +430,8 @@ static void start_load(const char *u, double at) {
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%s",
              bufAhead, bufAhead, bufAhead > 300 ? "2GiB" : "1GiB");
+  snprintf(o + strlen(o), sizeof o - strlen(o), "%s", loadWith);
+  loadWith[0] = sidNow[0] = 0;
   apply_fold_down();
   {
     pthread_t th;
@@ -533,6 +544,21 @@ double video_time(void) {
 double video_duration(void) {
   return timed.on && timed.dur > 0 ? timed.dur : S.dur;
 }
+int video_only_start(void) {
+  return S.loaded && S.ons.only;
+}
+double video_fell_back(void) {
+  return ons_fell(&S.ons);
+}
+void video_audio_anew(int idx) {
+  if (idx < 0 || idx >= nA || idx == curA)
+    return;
+  char u[4200];
+  snprintf(u, sizeof u, "%s", url);
+  snprintf(loadWith, sizeof loadWith, ",aid=%lld%s%s", (long long)aId[idx], sidNow[0] ? ",sid=" : "", sidNow);
+  fprintf(stderr, "[video] the sound is changed: opened again with track %d\n", idx);
+  start_load(u, 0);
+}
 double video_live_from(void) {
   return S.from >= 0 ? S.from : S.dur;
 }
@@ -640,6 +666,7 @@ int video_text_selected(int idx) {
 }
 void video_select_text(int idx) {
   fprintf(stderr, "[video] subtitles: %s%d\n", idx < 0 ? "off" : "track ", idx < 0 ? 0 : idx);
+  sidNow[0] = 0;
   if (idx < 0 || idx >= nT) {
     set_str("sid", "no");
     return;
@@ -647,6 +674,7 @@ void video_select_text(int idx) {
   char v[24];
   snprintf(v, sizeof v, "%lld", (long long)tId[idx]);
   set_str("sid", v);
+  snprintf(sidNow, sizeof sidNow, "%s", v);
 }
 /* the stream's own volume, reached over easeMs in steps each frame */
 void video_set_volume(int pct, int easeMs) {
@@ -837,6 +865,12 @@ static double kept_from(const mpv_node *n, double t) {
   }
   return -1;
 }
+static int read_all(const mpv_node *n) {
+  for (int i = 0; n && n->format == MPV_FORMAT_NODE_MAP && i < n->u.list->num; i++)
+    if (!strcmp(n->u.list->keys[i], "eof") && n->u.list->values[i].format == MPV_FORMAT_FLAG)
+      return n->u.list->values[i].u.flag;
+  return 0;
+}
 static void on_prop(mpv_event_property *p, int id) {
   int none = p->format == MPV_FORMAT_NONE || !p->data;
   double d = !none && p->format == MPV_FORMAT_DOUBLE ? *(double *)p->data : 0;
@@ -846,6 +880,9 @@ static void on_prop(mpv_event_property *p, int id) {
   switch (id) {
   case P_TIME:
     if (!none) {
+      if (S.seeking || seekTarget >= 0)
+        ons_seek(&S.ons, SDL_GetTicks());
+      ons_time(&S.ons, d, SDL_GetTicks());
       S.t = d;
       S.reported = d;
       static double pauseAt = -2;
@@ -872,13 +909,21 @@ static void on_prop(mpv_event_property *p, int id) {
     S.eof = f;
     break;
   case P_SEEKING:
+    if (f || S.seeking)
+      ons_seek(&S.ons, SDL_GetTicks());
     S.seeking = f;
+    S.mpvSeeks = f;
+    S.seekSeen |= f;
     break;
   case P_BUF:
     S.buf = d;
     break;
+  case P_SEEKABLE:
+    S.ons.only = !none && !f;
+    break;
   case P_KEPT:
     S.from = kept_from(none ? NULL : (mpv_node *)p->data, S.t);
+    S.readAll = read_all(none ? NULL : (mpv_node *)p->data);
     break;
   case P_W:
     S.w = (int)i;
@@ -948,6 +993,31 @@ static void log_mpv(const mpv_event_log_message *message) {
     prefix[0] = text[0] = 0;
   }
   fprintf(stderr, "[mpv] %s: %s", message->prefix, log_player_message(message->text));
+}
+#define SEEK_REFUSED_MS 2000
+#define STILL_MS 6000
+/* A file on this device that neither plays nor loads: mpv reads a small one to its end at once, and a track chosen at
+   the start can leave it with nothing read and nothing asking for more. A seek to where it is makes it read again.
+   (Not for the network: a slow server looks the same) */
+static void unstick(void) {
+  int local = url[0] == '/' || !strncmp(url, "file:", 5) || (url[0] && url[1] == ':');
+  VidState st = state_now();
+  if (!local || !S.loaded || S.paused || S.unstuck || seekTarget >= 0 || S.seeking ||
+      (st != VID_LOADING && st != VID_BUFFERING)) {
+    S.stillAt = 0;
+    return;
+  }
+  Uint32 now = SDL_GetTicks();
+  if (!S.stillAt || S.t != S.stillT || S.buf != S.stillBuf) {
+    S.stillAt = now ? now : 1;
+    S.stillT = S.t;
+    S.stillBuf = S.buf;
+  } else if (now - S.stillAt > STILL_MS) {
+    S.unstuck = 1;
+    const char *a[] = { "seek", "0", "relative", NULL };
+    cmd(R_OTHER, a);
+    fprintf(stderr, "[video] the file stands still: read again from %.1f s\n", S.t);
+  }
 }
 
 void video_pump(void) {
@@ -1028,8 +1098,14 @@ void video_pump(void) {
     cmd(R_OTHER, a);
     seekSent = 1;
     S.seeking = 1;
+    S.seekSeen = S.mpvSeeks; /* (still at the one before: no news of this one comes) */
+    S.seekAt = SDL_GetTicks();
     fprintf(stderr, "[video] seek to %.1f s\n", seekTarget);
   }
+  if (seekSent && S.seeking && !S.seekSeen && SDL_GetTicks() - S.seekAt > SEEK_REFUSED_MS) {
+    fprintf(stderr, "[video] the seek was refused: on from %.1f s\n", S.t);
+    S.seeking = 0;
+  } /* (mpv drops a seek the stream cannot make, a server without byte ranges, and says so in its log alone) */
   if (seekSent && !S.seeking) {
     seekTarget = -1;
     seekSent = 0;
@@ -1043,6 +1119,12 @@ void video_pump(void) {
       V.cur = v;
       set_dbl("volume", v);
     }
+  }
+  unstick();
+  if (!S.eof &&
+      ons_over(&S.ons, S.loaded && !S.paused && !S.seeking && seekTarget < 0, S.readAll, S.buf, SDL_GetTicks())) {
+    S.eof = 1;
+    fprintf(stderr, "[video] all is read and shown: the end\n");
   }
   VidState st = state_now();
   if (st != S.st) {
