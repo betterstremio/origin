@@ -27,10 +27,26 @@ int main(void) {
   };
   VidTrack tracks[] = { {.lang = "und-Latn", .name = "Por"}, {.lang = "pt-BR", .forced = 1},
                         {.name = "Brazilian Portuguese"}, {.lang = "eng", .name = "Por"} };
-  assert(file_first_track(tracks, 3, "pob") == tracks + 2);
-  assert(file_first_track(tracks, 2, "pob") == tracks + 1);
-  assert(file_first_track(tracks, 1, "pob") == tracks);
-  assert(!find_embedded_sub(tracks + 3, 1, "por"));
+  assert(file_first_track(tracks, 3, "pob", SDH_ANY) == tracks + 2);
+  assert(file_first_track(tracks, 2, "pob", SDH_ANY) == tracks + 1);
+  assert(file_first_track(tracks, 1, "pob", SDH_ANY) == tracks);
+  assert(!find_embedded_sub(tracks + 3, 1, "por", SDH_ANY));
+  /* for the hard of hearing: by the file's mark or by the name, HI not being Hindi's own code */
+  assert(sub_name_sdh("English (SDH)", "eng") && sub_name_sdh("English [CC]", "eng") && sub_name_sdh("HI", "eng"));
+  assert(sub_name_sdh("Fran\xc3\xa7"
+                      "ais (malentendants)",
+                      "fre") &&
+         sub_name_sdh("Hearing Impaired", "") && sub_name_sdh("Film.2024.en.hi.sdh.srt", "eng"));
+  assert(!sub_name_sdh("HI", "hin") && !sub_name_sdh("English", "eng") && !sub_name_sdh("Accent", "eng") &&
+         !sub_name_sdh("HIGH quality", "eng") && !sub_name_sdh("", ""));
+  VidTrack sdh[] = { { .lang = "eng", .forced = 1 }, { .lang = "eng", .name = "SDH" }, { .lang = "eng" },
+                     { .lang = "eng", .sdh = 1 },    { .lang = "spa", .sdh = 1 },      { .lang = "fre", .forced = 1 },
+                     { .lang = "fre", .sdh = 1 } };
+  assert(find_embedded_sub(sdh, 7, "eng", SDH_ANY) == sdh + 1);
+  assert(find_embedded_sub(sdh, 7, "eng", SDH_AVOID) == sdh + 2);
+  assert(find_embedded_sub(sdh + 2, 5, "eng", SDH_PREFER) == sdh + 3);
+  assert(find_embedded_sub(sdh, 7, "spa", SDH_AVOID) == sdh + 4); /* the only one: better than none */
+  assert(find_embedded_sub(sdh, 7, "fre", SDH_AVOID) == sdh + 6); /* and than the forced lines alone */
   /* Forced subtitles: only a forced track, in the sound's language (its name when it has none), never for "und" */
   VidTrack forced[] = { { .lang = "eng" },
                         { .lang = "spa", .forced = 1 },
