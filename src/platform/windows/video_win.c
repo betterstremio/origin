@@ -47,6 +47,9 @@ static int hooked;
 static struct {
   VidState st;
   int active, pendingStarts, started, loaded, live, paused, cache, eof, seeking, error;
+  int mpvSeeks, seekSeen, unstuck; /* mpv began the last seek; a file standing still was asked to read again */
+  Uint32 seekAt, stillAt;
+  double stillT, stillBuf;
   double t, dur, buf, fps, reported;
   double from; /* the first place kept of what was read (video_live_from), -1 none */
   int w, h, dv;
@@ -873,6 +876,8 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   case P_SEEKING:
     S.seeking = f;
+    S.mpvSeeks = f;
+    S.seekSeen |= f;
     break;
   case P_BUF:
     S.buf = d;
@@ -948,6 +953,31 @@ static void log_mpv(const mpv_event_log_message *message) {
     prefix[0] = text[0] = 0;
   }
   fprintf(stderr, "[mpv] %s: %s", message->prefix, log_player_message(message->text));
+}
+#define SEEK_REFUSED_MS 2000
+#define STILL_MS 6000
+/* A file on this device that neither plays nor loads: mpv reads a small one to its end at once, and a track chosen at
+   the start can leave it with nothing read and nothing asking for more. A seek to where it is makes it read again.
+   (Not for the network: a slow server looks the same) */
+static void unstick(void) {
+  int local = url[0] == '/' || !strncmp(url, "file:", 5) || (url[0] && url[1] == ':');
+  VidState st = state_now();
+  if (!local || !S.loaded || S.paused || S.unstuck || seekTarget >= 0 || S.seeking ||
+      (st != VID_LOADING && st != VID_BUFFERING)) {
+    S.stillAt = 0;
+    return;
+  }
+  Uint32 now = SDL_GetTicks();
+  if (!S.stillAt || S.t != S.stillT || S.buf != S.stillBuf) {
+    S.stillAt = now ? now : 1;
+    S.stillT = S.t;
+    S.stillBuf = S.buf;
+  } else if (now - S.stillAt > STILL_MS) {
+    S.unstuck = 1;
+    const char *a[] = { "seek", "0", "relative", NULL };
+    cmd(R_OTHER, a);
+    fprintf(stderr, "[video] the file stands still: read again from %.1f s\n", S.t);
+  }
 }
 
 void video_pump(void) {
@@ -1028,8 +1058,14 @@ void video_pump(void) {
     cmd(R_OTHER, a);
     seekSent = 1;
     S.seeking = 1;
+    S.seekSeen = S.mpvSeeks; /* (still at the one before: no news of this one comes) */
+    S.seekAt = SDL_GetTicks();
     fprintf(stderr, "[video] seek to %.1f s\n", seekTarget);
   }
+  if (seekSent && S.seeking && !S.seekSeen && SDL_GetTicks() - S.seekAt > SEEK_REFUSED_MS) {
+    fprintf(stderr, "[video] the seek was refused: on from %.1f s\n", S.t);
+    S.seeking = 0;
+  } /* (mpv drops a seek the stream cannot make, a server without byte ranges, and says so in its log alone) */
   if (seekSent && !S.seeking) {
     seekTarget = -1;
     seekSent = 0;
@@ -1044,6 +1080,7 @@ void video_pump(void) {
       set_dbl("volume", v);
     }
   }
+  unstick();
   VidState st = state_now();
   if (st != S.st) {
     static const char *nm[] = { "idle", "loading", "playing", "paused", "buffering", "ended", "error" };

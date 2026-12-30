@@ -4,7 +4,8 @@
 #include <string.h>
 
 static struct {
-  int loaded, seeking;
+  int loaded, seeking, seekSeen, mpvSeeks;
+  unsigned seekAt;
   double t;
 } S;
 static struct {
@@ -15,7 +16,11 @@ static struct {
 static double seekTarget = -1, sent;
 static int seekSent, seekExact, commands;
 static char flags[32];
-enum { R_OTHER = 2 };
+enum { R_OTHER = 2, SEEK_REFUSED_MS = 2000 };
+static unsigned ticks;
+static unsigned SDL_GetTicks(void) {
+  return ticks;
+}
 static void start_load(const char *url, double at) {
   (void)url;
   (void)at;
@@ -60,5 +65,29 @@ int main(void) {
   video_seek_now(60, 0);
   pump();
   assert(commands == 5 && sent == 60 && !strcmp(flags, "absolute"));
+
+  /* a seek mpv began may take its time */
+  S.seeking = S.mpvSeeks = S.seekSeen = 1;
+  ticks += 30000;
+  pump();
+  assert(video_time() == 60 && S.seeking);
+  /* another one while it lasts: mpv says nothing new, and it is not taken for refused */
+  video_seek(70);
+  pump();
+  ticks += 30000;
+  pump();
+  assert(video_time() == 70 && S.seeking);
+  S.seeking = S.mpvSeeks = 0;
+  pump();
+  S.t = 70;
+  /* one it never began (a stream that cannot be moved in): the clock goes back to the picture's place */
+  video_seek(500);
+  pump();
+  ticks += 1000;
+  pump();
+  assert(video_time() == 500);
+  ticks += 1001;
+  pump();
+  assert(video_time() == 70 && !S.seeking && seekTarget < 0);
   return 0;
 }

@@ -1118,10 +1118,7 @@ static void chip_act(int i, int b) {
   (void)b;
   if (S.filter != S.chips[i]) {
     S.zone = 1;
-    S.chipIdx = i;
-    S.filter = S.chips[i];
-    S.idx = 0;
-    rebuild();
+    chip_go(i);
   }
 }
 static void item_focus(int i, int b) {
