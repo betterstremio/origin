@@ -591,7 +591,8 @@ static void cix_grow(void) { /* under cixMu */
     }
   free(old);
 }
-static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer mtime stays */
+static void cix_put(unsigned long long h1, unsigned h2,
+                    long mt) { /* the newer mtime stays, unless it is from the future */
   pthread_mutex_lock(&cixMu);
   if (!cixCap || (cixUsed + 1) * 2 > cixCap)
     cix_grow();
@@ -608,7 +609,7 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
         continue;
       }
       if (cix[k].h1 == h1 && cix[k].h2 == h2) {
-        if (mt > cix[k].mt)
+        if (!age_ahead(mt) && (mt > cix[k].mt || age_ahead(cix[k].mt)))
           cix[k].mt = mt;
         pthread_mutex_unlock(&cixMu);
         return;

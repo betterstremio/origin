@@ -5,8 +5,12 @@
 #define SB_AGE_H
 #include <time.h>
 #define AGE_AHEAD 86400
+#define AGE_CLOCK 1700000000 /* (November 2023: before it the clock is the one that is wrong, not the copy) */
+static inline int age_ahead(long long at) {
+  long long now = (long long)time(NULL);
+  return now > AGE_CLOCK && at - now > AGE_AHEAD;
+}
 static inline int age_over(long long at, long long max) {
-  long long d = (long long)time(NULL) - at;
-  return d > max || d < -AGE_AHEAD;
+  return (long long)time(NULL) - at > max || age_ahead(at);
 }
 #endif

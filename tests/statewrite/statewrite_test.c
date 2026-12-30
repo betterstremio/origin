@@ -9,12 +9,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 /* Refuse index growth only during the tiny-table test. */
 static int failGrowth;
 static void *test_calloc(size_t count, size_t size) {
   return failGrowth ? NULL : calloc(count, size);
 }
+static time_t clockSays; /* (0: the real one) */
+static time_t test_time(time_t *t) {
+  (void)t;
+  return clockSays ? clockSays : time(NULL);
+}
+#define time(t) test_time(t)
 #define calloc test_calloc
 #include "../../src/core/store.c"
 #include "../../src/core/storescope.c" /* (the acct/ side of the store, split from it) */
@@ -218,6 +225,13 @@ int main(int argc, char **argv) {
   rb = cache_read("rescan-me", 0, &rl);
   CHECK(rb && cache_known("rescan-me", 0), "and is there still when its age does not matter");
   free(rb);
+  clockSays = 1000; /* a TV with no clock of its own, before the time has come */
+  CHECK(cache_known("rescan-me", 50), "with the clock at 1970 it is the clock that is wrong");
+  clockSays = 0;
+  cix_put(h1, h2, (long)time(NULL));
+  CHECK(cache_known("rescan-me", 50), "written again it is new, whatever date it had");
+  cix_put(h1, h2, (long)time(NULL) + 10 * 365 * 86400L);
+  CHECK(cache_known("rescan-me", 50), "and a date from the future does not take its place");
   remove(rp);
   CHECK(!cache_read("rescan-me", 0, &rl) && !cix_get(h1, h2), "a copy gone from the disk leaves the index");
   free(pic);
