@@ -1781,8 +1781,8 @@ static void prune(MkvSession *s) {
     s->nscanned = w;
   }
 }
-/* the next pending point: the window around the playhead for every text track; then (not on P2P streams) the rest of
- * the chosen one, ahead first */
+/* the next pending point: the window around the playhead, for the chosen track and then for every other text track;
+ * then (not on P2P streams) the rest of the chosen one, ahead first */
 static int pick(MkvSession *s, int *urgent) {
   double now = now_pos(s), lo = now - BEHIND_S, hi = now + (s->p2p ? P2P_AHEAD_S : AHEAD_S);
   if (s->p2p && s->buffered >= 0)
@@ -1797,11 +1797,15 @@ static int pick(MkvSession *s, int *urgent) {
       z = m;
   }
   int i;
-  for (i = a; i < s->nall && s->all[i].t <= hi; i++)
-    if (!s->status[i]) {
-      *urgent = 1;
+  *urgent = 1;
+  /* (a film can have dozens of text tracks, one a song of thousands of pieces: read in the order of the film, those kept
+     the lines that show waiting for seconds after a skip) */
+  for (i = a; s->sel >= 0 && i < s->nall && s->all[i].t <= hi; i++)
+    if (!s->status[i] && s->all[i].num == s->sel)
       return i;
-    }
+  for (i = a; i < s->nall && s->all[i].t <= hi; i++)
+    if (!s->status[i])
+      return i;
   *urgent = 0;
   if (s->p2p || s->sel < 0)
     return -1;
@@ -1816,17 +1820,18 @@ static int pick(MkvSession *s, int *urgent) {
       return i;
   return -1;
 }
-/* points sharing the Range of point i: the same Cluster, any track, within MERGE_BYTES */
+/* points sharing the Range of point i: the same Cluster, any track (its own first, only so many fit), within
+ * MERGE_BYTES */
 static int group(MkvSession *s, int i, int *g) {
   int n = 0;
   g[n++] = i;
   Point *p0 = &s->all[i];
-  for (int dir = -1; dir <= 1; dir += 2)
-    for (int j = i + dir; j >= 0 && j < s->nall && n < 96; j += dir) {
+  for (int k = 0; k < 4; k++)
+    for (int own = k < 2, dir = k & 1 ? 1 : -1, j = i + dir; j >= 0 && j < s->nall && n < 96; j += dir) {
       Point *p = &s->all[j];
       if (fabs(p->t - p0->t) > 30)
         break;
-      if (s->status[j] || p->cl != p0->cl)
+      if (s->status[j] || p->cl != p0->cl || (p->num == p0->num) != own)
         continue;
       if (p0->rel < 0 || p->rel < 0) {
         if (p0->rel < 0 && p->rel < 0)
