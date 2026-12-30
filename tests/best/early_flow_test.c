@@ -603,6 +603,8 @@ int main(void) {
     snprintf(g.url, sizeof g.url, "https://aio.test/sealed/GGG/movie.mkv");
     best_skip_link(&f);
     assert(was_skipped(&f) && !was_skipped(&g));
+    best_skip_link(&f); /* ("Try again" with the dead link: no break of the file's own) */
+    assert(was_skipped(&f) && !was_skipped(&g));
     best_skip_link(&g);
     assert(was_skipped(&g));
     snprintf(g.url, sizeof g.url, "https://aio.test/sealed/HHH/movie.mkv");

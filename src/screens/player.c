@@ -1345,11 +1345,13 @@ static struct {
   double at;
   char url[256];
 } earlyEnd;
-/* this stream's picture has run: in this load, or in the one before it, when it was asked for again as it had ended
-   early (mpv says that of a link that has run out, and only the second load fails) */
+/* this stream's picture has run: in this load, or in one before it, when it was asked for again: by the viewer or as
+   the connection was back (goesOn), or as it had ended early (mpv says that of a link that has run out, and only the
+   second load fails) */
 static int had_played(void) {
-  return P.pictured || (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
-                        !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
+  return P.pictured || P.goesOn > 0 ||
+         (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
+          !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
 }
 /* fail() with the server's answer known. Only for a film that had played, here or before it was asked again (goesOn):
    one just opened, or the next source, that finds nobody has not lost a line. A server that answers well was away for a
