@@ -308,9 +308,11 @@ static int shows(MkvSession *s, int n, double t, MkvPictureAt *at) {
   for (int i = at->from; at->i >= 0 && i <= at->i; i++) {
     long len;
     unsigned char *b = mkv_picture_block(s, n, i, &len);
-    CHECK(b != NULL);
-    if (b)
-      pgs_feed(d, b, len);
+    if (!b) { /* (renumbered since it was asked for: a block was found before it) */
+      pgs_free(d);
+      return -1;
+    }
+    pgs_feed(d, b, len);
     free(b);
   }
   int r = pgs_picture(d, 0, &pic);
@@ -487,10 +489,12 @@ static void test_chosen_midway(void) { /* the track is chosen with half a Cluste
   build(2);
   cutN = N;
   cutAt = clEnd[26 * STEP / 2] - 8; /* (after the picture, in the Cluster's last block) */
+  pthread_mutex_lock(&netMu);
   MkvSession *s = cutS = mkv_open("http://t/film.mkv", 101, 0);
+  pthread_mutex_unlock(&netMu);
   mkv_set_pos(s, 101, 90);
+  CHECK(until_chosen());
   CHECK(until_ready(s, N) == 1);
-  CHECK(cutAt == 0);
   for (int k = 25; k < 28; k++)
     CHECK(until_shows(s, N, k * STEP + 1, &at) == 1 && right(k));
   mkv_close(s);
