@@ -633,10 +633,14 @@ static void on_poll(int st, const cJSON *j, void *ud) {
   if (pi >= 2)
     qrPoll = pi;
   /* the page's own session ends too (an hour, and a device that slept with the page open is past it): its code can no
-     longer be asked about. Once: a new session refused before it was ever answered is another matter */
-  static int refused;
-  int spent = (st == 401 || st == 403) && !refused;
-  refused = st == 200 ? 0 : refused || spent;
+     longer be asked about, and the page gets another. A new session refused before it was ever answered gets no third
+     one at once, but in a minute: it may be this device again, asleep before the first answer. (403 as the page of a
+     filter or of the server's front is no word about the session) */
+  static time_t refusedAt;
+  time_t t = time(NULL);
+  int no = st == 401 || (st == 403 && cJSON_IsObject(j));
+  int spent = no && (!refusedAt || t < refusedAt || t - refusedAt >= 60);
+  refusedAt = st == 200 ? 0 : spent ? t : refusedAt;
   if (spent || (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled"))))
     x->cb(0, "expired", x->ud);
   else

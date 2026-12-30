@@ -8,6 +8,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
+
+/* run.sh builds all of it with this clock */
+static time_t ahead;
+time_t time(time_t *out) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  if (out)
+    *out = tv.tv_sec + ahead;
+  return tv.tv_sec + ahead;
+}
 
 static int fails;
 #define CHECK(c)                                          \
@@ -241,6 +253,17 @@ static void code_left_open(void) {
   CHECK(!strcmp(polled(200, PENDING), "pending"));
   CHECK(!strcmp(polled(403, NO), "expired")); /* (it had been good) */
   CHECK(!strcmp(polled(200, PENDING), "pending"));
+  CHECK(!strcmp(polled(403, "<html>Attention</html>"), "network")); /* (a filter's page) */
+  /* asleep again before the new code's first answer: it is replaced too, after a minute at the latest */
+  CHECK(!strcmp(polled(401, NO), "expired"));
+  code_shown("anon3", "U3");
+  CHECK(!strcmp(polled(401, NO), "network"));
+  ahead += 3600;
+  CHECK(!strcmp(polled(401, NO), "expired"));
+  code_shown("anon4", "U4");
+  CHECK(!strcmp(polled(401, NO), "network"));
+  ahead -= 7200; /* (the clock put right) */
+  CHECK(!strcmp(polled(401, NO), "expired"));
 }
 
 int main(int argc, char **argv) {
