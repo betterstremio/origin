@@ -1,3 +1,4 @@
+#include "core/utf8fit.h"
 #include "core/partyapp.h"
 #include "core/kidslock.h"
 #include "core/app.h"
@@ -114,7 +115,7 @@ static void env_identity(void *ud, PartyIdentity *id) {
   memset(id, 0, sizeof *id);
   device_id(id->deviceId, sizeof id->deviceId);
   const char *nm = nv_profile_name();
-  snprintf(id->name, sizeof id->name, "%s", nm && *nm ? nm : "Origin");
+  utf8_fit(id->name, sizeof id->name, nm && *nm ? nm : "Origin");
   id->profileIndex = nv_profile_current();
   NvProfile p;
   for (int i = 0; i < nv_profile_count(); i++)

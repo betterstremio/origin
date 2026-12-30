@@ -549,6 +549,8 @@ public final class SbPlayer {
     static volatile float rate = 1;   // the app sets 1 when a film opens or closes
     public static void setRate(final float r) { rate = r; ui.post(() -> { if (player != null) player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(r)); }); }
     public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
+    // on the main thread: another app has the sound for a moment, the film goes on by itself when it is given back
+    static boolean held() { return player != null && player.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE; }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) {
         if (userInitiated) startMs = 0;
@@ -630,7 +632,9 @@ public final class SbPlayer {
             if (hasError) st = 6;
             else if (s == Player.STATE_IDLE) st = 0;
             else if (s == Player.STATE_BUFFERING) st = everReady ? 4 : 1;
-            else if (s == Player.STATE_READY) st = player.getPlayWhenReady() ? 2 : 3;
+            // (another app has the sound for a moment, a call or an assistant: the film stands still and goes on by itself. Said as
+            // playing, it looked like a stream that has stopped coming)
+            else if (s == Player.STATE_READY) st = player.getPlayWhenReady() && !held() ? 2 : 3;
             else if (s == Player.STATE_ENDED) st = 5;
             t = Math.max(0, player.getCurrentPosition() / 1000.0);
             long d = player.getDuration(); dur = d == C.TIME_UNSET || d <= 0 ? 0 : d / 1000.0;
