@@ -1,3 +1,4 @@
+#include "core/utf8fit.h"
 #include "core/downloads.h"
 
 #ifdef __ANDROID__
@@ -51,6 +52,7 @@ static Uint32 netChecked;
 static unsigned lookup;
 static Stream candidate;
 static int candidateFound, twins;
+static int candidateWorse; /* 1: there is no room for it */
 static SDL_Thread *worker;
 static Transfer transfer;
 static char directory[448];
@@ -258,8 +260,8 @@ static void load(void) {
     snprintf(d->id, sizeof d->id, "%s", js_str(o, "id", ""));
     snprintf(d->vid, sizeof d->vid, "%s", js_str(o, "vid", ""));
     snprintf(d->type, sizeof d->type, "%s", js_str(o, "type", ""));
-    snprintf(d->title, sizeof d->title, "%s", js_str(o, "title", ""));
-    snprintf(d->label, sizeof d->label, "%s", js_str(o, "label", ""));
+    utf8_fit(d->title, sizeof d->title, js_str(o, "title", ""));
+    utf8_fit(d->label, sizeof d->label, js_str(o, "label", ""));
     snprintf(e->owner, sizeof e->owner, "%s", js_str(o, "owner", ""));
     const char *addon = js_str(o, "addon", NULL);
     e->exact = addon != NULL;
@@ -267,9 +269,11 @@ static void load(void) {
     snprintf(e->link, sizeof e->link, "%s", js_str(o, "link", ""));
     e->size = js_num(o, "size", 0);
     snprintf(e->hash, sizeof e->hash, "%s", js_str(o, "hash", ""));
-    snprintf(e->filename, sizeof e->filename, "%s", js_str(o, "filename", ""));
-    snprintf(e->name, sizeof e->name, "%s", js_str(o, "name", ""));
-    snprintf(e->description, sizeof e->description, "%s", js_str(o, "description", ""));
+    utf8_fit(e->filename, sizeof e->filename, js_str(o, "filename", ""));
+    utf8_fit(e->name, sizeof e->name, js_str(o, "name", ""));
+    utf8_fit(e->description, sizeof e->description, js_str(o, "description", ""));
+    utf8_end(e->name); /* (older versions saved half a character at the end) */
+    utf8_end(e->description);
     if (nextKey <= d->key)
       nextKey = d->key + 1;
     if (d->state == DL_REMOVING) {
@@ -319,10 +323,10 @@ static int select_source(Entry *e, const Stream *s) {
   e->addon = s->addonKey;
   link_digest(s, e->link);
   e->size = s->size > 0 ? s->size : 0;
-  snprintf(e->name, sizeof e->name, "%s", s->name);
-  snprintf(e->filename, sizeof e->filename, "%s", s->filename);
+  utf8_fit(e->name, sizeof e->name, s->name);
+  utf8_fit(e->filename, sizeof e->filename, s->filename);
   snprintf(e->hash, sizeof e->hash, "%s", s->hash);
-  snprintf(e->description, sizeof e->description, "%s", s->title);
+  utf8_fit(e->description, sizeof e->description, s->title);
   return 1;
 }
 
@@ -741,6 +745,9 @@ static int match(const Entry *e, const Stream *s) {
   return (e->name[0] || e->description[0]) && !strcmp(e->name, s->name) && !strcmp(e->description, s->title);
 }
 
+/* the line a source is weighed against: a phone's storage is what is short, not the line. A file of up to about 16 Mbps
+   goes before a remux of twice that and more, which is still taken when there is nothing lighter */
+#define LINE_MBPS 40
 static int resolution(const Stream *s) {
   char label[850];
   best_stream_info(s, label, sizeof label);
@@ -778,11 +785,20 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
         if (height < 0 || height > e->maxRes)
           continue;
       }
-      const Stream *both[] = { &candidate, s }, **options = both + !candidateFound; /* (the first is scored too) */
-      BestRate rate;
-      if (best_pick_l(options, 1 + candidateFound, best_dur(NULL, e->item.type), NULL, 10000, &rate, &langs) == s &&
-          !rate.noPicture) {
+      double dur = best_dur(NULL, e->item.type);
+      BestRate rate = { 0 };
+      best_pick_l(&s, 1, dur, NULL, LINE_MBPS, &rate, &langs);
+      /* (not dropped: a text can give the size of the whole season) */
+      int large = rate.sized && !check_space((long long)(rate.need * dur * 60 / 8 * 1e6) - e->item.bytes);
+      int worse = large;
+      if (worse > candidateWorse && candidateFound)
+        continue;
+      int rival =
+          candidateFound && worse == candidateWorse; /* (a better one takes its place only if it can be played) */
+      const Stream *both[] = { &candidate, s }, **options = both + !rival; /* (the first is scored too) */
+      if (best_pick_l(options, 1 + rival, dur, NULL, LINE_MBPS, &rate, &langs) == s && !rate.noPicture) {
         candidate = *s;
+        candidateWorse = worse;
         candidateFound = 1;
       }
     }
@@ -995,6 +1011,7 @@ void downloads_pump(void) {
       begin_transfer(e, e->source);
     } else {
       e->item.state = DL_FINDING;
+      candidateWorse = 0;
       candidateFound = twins = 0;
       sb_meta(e->item.type, e->item.id, on_title, (void *)(uintptr_t)++lookup);
     }
