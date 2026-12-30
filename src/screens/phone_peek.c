@@ -220,6 +220,7 @@ static void draw_page(void) {
       lh = lw / asp;
     }
     gfx_image(lt, X + pad, ty + (30 - lh) / 2, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
+    reader_item(X + pad, ty, lw, 30, phone_name(&K.it), 0);
   } else
     text_draw(phone_name(&K.it), X + pad, ty, 22, 800, PH_TXT, -0.3f, W - 2 * pad, ALIGN_LEFT);
   ty += 34;

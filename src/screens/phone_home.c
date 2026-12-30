@@ -443,6 +443,7 @@ static float hero_draw_tablet(Ph *p, float y) {
   tablet_hero_text(p, &p->hero, 56, y, w - 112, h, cross);
   tablet_hero_ahead(p, w, h);
   hit_add(x, y, w, h, NULL, hero_tap, 0, 0);
+  reader_name(phone_name(&p->hero));
   return h + 24;
 }
 /* the colours wash down the page behind the card: only what the card does not cover is drawn (its sides, a strip over
@@ -500,6 +501,7 @@ static float hero_draw(Ph *p, float y) {
   phone_art(art, x, top, w, h, 14);
   gfx_rrect_v(x, top + h * 0.38f, w, h * 0.62f, 14, BLACK_A(0), BLACK_A(236)); /* (dark under the facts) */
   hit_add_hold(x, top, w, h, NULL, hero_tap, hero_hold, 0, 0);
+  reader_name(phone_name(it));
   /* the buttons: Play takes the width that My List (as wide as its label, no more) leaves */
   float pad = 16, by = top + h - pad - 44, row = w - 2 * pad;
   const char *plabel = T("Play"), *llabel = T("My List");
@@ -597,6 +599,7 @@ static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
       hit_add_hold(px, cy, cw, ch, NULL, card_tap, card_hold, ri, i);
     else
       hit_add(px, cy, cw, ch, NULL, card_tap, ri, i);
+    reader_name(r->ntiles ? r->tiles[i].title : i < r->n ? phone_name(&r->items[i]) : NULL);
   }
   if (n && i1 >= 0)
     board_ph_seen(p->kind, ri, i1);
@@ -642,6 +645,7 @@ static void chips_draw(Ph *p, int onTab, float k) {
     text_draw(w, cx + cw / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 600,
               on ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, 0, ALIGN_CENTER);
     hit_act(cx - 4, y - 4, cw + 8, PH_TOUCH, chip_act, C[i].t, 0);
+    reader_chosen(on);
     cx += cw + 8;
   }
   gfx_clip_pop();
@@ -692,6 +696,7 @@ static void topbar_contents(Ph *p) {
     text_draw(colTitle, 60, ti + PH_TOPBAR / 2 - text_line_height(20) / 2.0f, 20, 800, PH_TXT, -0.3f, SB_W - 76, ALIGN_LEFT);
     return;
   }
+  hit_shield(0, ti, SB_W, PH_TOPBAR); /* (first: what the bar shows goes on top of it) */
   float tw = text_draw(T(p->kind == 1 ? tab_name() : "Home"), PH_M, ti + PH_TOPBAR / 2 - text_line_height(22) / 2.0f, 22, 800,
                        PH_TXT, -0.4f, SB_W / 2, ALIGN_LEFT);
   { /* the phone app is a beta: said where it is seen first */
@@ -705,7 +710,6 @@ static void topbar_contents(Ph *p) {
   gfx_circle(bx + 18, ti + PH_TOPBAR / 2, 17, pr ? WHITE_A(60) : WHITE_A(26));
   icon_draw("nav_set", bx + 7, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
   phone_update_dot(bx + 31, ti + PH_TOPBAR / 2 - 12);
-  hit_shield(0, ti, SB_W, PH_TOPBAR); /* (first: the button goes on top of it) */
   hit_act(bx - 6, ti, 48, PH_TOPBAR, open_settings, 0, 0);
   chips_draw(p, p->kind == 1, k);
 }

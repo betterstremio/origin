@@ -48,6 +48,7 @@
 #include <SDL2/SDL.h>
 #include "core/form.h"
 #include "core/a11y.h"
+#include "core/reader.h"
 #include "core/touch.h"
 #include "screens/phone.h"
 #include "core/video.h"
@@ -604,6 +605,7 @@ void toast(const char *msg, int ms, const char *key) {
     toastOn = 1;
     tween_to(&toastA, 1, 0.4f, EASE_CSS_EASE);
   }
+  reader_say(msg);
 }
 void toast_drop(const char *msg) {
   if (toastOn && !strcmp(toastMsg, msg))
@@ -3127,6 +3129,7 @@ static void tick_regular_input_and_page(float dt) {
   bg_tick(dt);
 }
 void app_tick(float dt) {
+  reader_tick();
   DT = dt;
   NOW = SDL_GetTicks() / 1000.0;
   FRAME++;
@@ -3373,8 +3376,7 @@ void app_draw_under(void) {
   hit_trim(hn);
   occOn = occWas;
 }
-void app_draw(void) {
-  a11y_tick(); /* (the focus the last frame named) */
+static void draw_all(void) {
   occOn = occNOn;
   occX = occNX;
   occY = occNY;
@@ -3411,7 +3413,9 @@ void app_draw(void) {
     player_draw();
     sx_layer(0);
     sx_flush();
+    reader_hush(1);
     toast_draw();
+    reader_hush(0);
     saver_draw();
     return;
   }
@@ -3421,6 +3425,15 @@ void app_draw(void) {
   } /* nothing under it is seen: not drawn */
   page_draw();
   sx_flush(); /* a logo or poster on its way from the last page */
+  reader_hush(1);
   toast_draw();
+  reader_hush(0);
   saver_draw();
+}
+void app_draw(void) {
+  if (!reader_on()) /* (a finger's reader goes over what is on the screen: no focus to follow) */
+    a11y_tick(); /* (the focus the last frame named) */
+  reader_begin();
+  draw_all();
+  reader_end();
 }

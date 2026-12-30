@@ -5184,6 +5184,7 @@ static void ph_chevron(float x, float y) { /* the Back arrow turned: pointing on
 static void ph_switch(float x, float cy, int on) {
   gfx_rrect(x, cy - 14, 48, 28, 14, on ? SET_CURRENT : WHITE_A(46));
   gfx_circle(on ? x + 34 : x + 14, cy, 11, on ? SET_FOCUS_TEXT : SET_ICON);
+  reader_word(T(on ? "On" : "Off"), x, cy - 14, 48, 28);
 }
 static void draw_phone(void) {
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
@@ -5317,7 +5318,9 @@ static void draw_phone(void) {
         icon_draw("k_up", X0 + W - 80, y + h / 2 - 12, 24, j > 0 ? SET_CURRENT : WHITE_A(70));
         icon_draw("k_down", X0 + W - 36, y + h / 2 - 12, 24, j < ordN - 1 ? SET_CURRENT : WHITE_A(70));
         hit_act(X0 + W - 92, y, 48, h, ord_arrow, -1, 0);
+        reader_name(T("Move up"));
         hit_act(X0 + W - 48, y, 56, h, ord_arrow, 1, 0);
+        reader_name(T("Move down"));
       } else if (on)
         icon_draw("check", X0 + W - 22, y + h / 2 - 11, 22, SET_CURRENT);
       y += h;

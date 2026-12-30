@@ -7,15 +7,22 @@ static Hit hits[MAXHIT];
 static int n;
 /* rects are stored in screen space: the current offset/scale/clip apply as for drawing */
 void gfx_xform_point(float *x, float *y);
+void (*hit_began)(void);
+void (*hit_trimmed)(int to);
 void hit_begin(void) {
   n = 0;
+  if (hit_began)
+    hit_began();
 }
 int hit_count(void) {
   return n;
 }
 void hit_trim(int to) {
-  if (to >= 0 && to < n)
+  if (to >= 0 && to < n) {
     n = to;
+    if (hit_trimmed)
+      hit_trimmed(to);
+  }
 }
 static Hit *add(float x, float y, float w, float h, HitFn focus, HitFn act, int a, int b, int shield, int nav) {
   if (n >= MAXHIT)
@@ -114,6 +121,9 @@ const Hit *hit_at(float x, float y) {
       return t;
   }
   return NULL;
+}
+const Hit *hit_get(int i) {
+  return &hits[i];
 }
 int hit_same(const Hit *a, const Hit *b) {
   return a && b && a->focus == b->focus && a->act == b->act && a->hold == b->hold && a->a == b->a && a->b == b->b &&

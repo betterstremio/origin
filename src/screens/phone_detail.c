@@ -658,6 +658,7 @@ static float episodes_draw(float y, float bottom) {
         text_draw(t, x + w / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700,
                   on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
         hit_act(x - 4, y - 4, w + 8, PH_TOUCH, season_act, i, 0); /* (a 36 pill, a 44 target) */
+        reader_chosen(on);
       }
       x += w + 8;
     }
@@ -798,6 +799,7 @@ static float title_name(float y, const char *nm) {
       lh = lw / asp;
     }
     gfx_image(lt, CL, y + 64 - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
+    reader_item(CL, y + 64 - lh, lw, lh, nm, 0);
     return y + 76;
   }
   int n = text_wrap_count(nm, CW, 2, PH_TX_H1, 800, -0.4f);
@@ -857,6 +859,7 @@ static float strip(float y, float bottom, int cast) {
       } else {
         phone_poster(&items->items[i], x, top, w, h);
         hit_act(x, top, w, h, related_tap, i, 0);
+        reader_name(phone_name(&items->items[i]));
       }
     }
     gfx_clip_pop();

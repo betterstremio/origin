@@ -1793,6 +1793,7 @@ static float width_at(const char *utf8, int px, int weight, float tracking) {
 float text_width(const char *utf8, int px, int weight, float tracking) {
   return width_at(utf8, zp(px), weight, tracking);
 }
+void (*text_seen)(const char *s, float x, float y, float w, float h, uint32_t color);
 static float draw_at(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW,
                      int align) {
   if (!utf8 || !*utf8)
@@ -1812,9 +1813,20 @@ static float draw_at(const char *utf8, float x, float y, int px, int weight, uin
   gfx_alpha_tex_uv(l->tex, x + dx - 2.0f / sscale, y, (float)l->w, (float)l->h, color, l->u0, l->v0, l->u1, l->v1);
   return l->width;
 }
+static void tell_seen(const char *utf8, float x, float y, float w, float h, uint32_t color, int align) {
+  int r = uiRtl && !gfx_mirrored();
+  if (align == ALIGN_CENTER)
+    x -= w / 2;
+  else if (align == ALIGN_RIGHT || (r ? align == ALIGN_START : align == ALIGN_END))
+    x -= w;
+  text_seen(utf8, x, y, w, h, color);
+}
 float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW,
                 int align) {
-  return draw_at(utf8, x, y, zp(px), weight, color, tracking, maxW, align);
+  float w = draw_at(utf8, x, y, zp(px), weight, color, tracking, maxW, align);
+  if (text_seen && w > 0)
+    tell_seen(utf8, x, y, w, line_h(zp(px)), color, align);
+  return w;
 }
 
 /* ---- wrapping ------------------------------------------------------------------------------- */
@@ -2077,8 +2089,14 @@ int text_draw_wrapped(const char *utf8, float x, float y, float maxW, int maxLin
   int rr = uiRtl && !gfx_mirrored(), al = align == ALIGN_START ? (rr ? ALIGN_RIGHT : ALIGN_LEFT)
                                           : align == ALIGN_END ? (rr ? ALIGN_LEFT : ALIGN_RIGHT)
                                                                : align;
-  for (int i = 0; i < nl; i++) /* x is the anchor, as in text_draw: the left edge, the centre or the right edge */
-    draw_at(lines[i], x, y + i * lh, px, weight, color, tracking, (i == nl - 1 && ell) ? maxW : 0, al);
+  float widest = 0;
+  for (int i = 0; i < nl; i++) { /* x is the anchor, as in text_draw: the left edge, the centre or the right edge */
+    float w = draw_at(lines[i], x, y + i * lh, px, weight, color, tracking, (i == nl - 1 && ell) ? maxW : 0, al);
+    if (w > widest)
+      widest = w;
+  }
+  if (text_seen && widest > 0) /* (a paragraph is one thing to read, and whole: what its last line cuts too) */
+    tell_seen(utf8, x, y, widest, nl * lh, color, al);
   return nl;
 }
 

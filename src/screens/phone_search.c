@@ -167,6 +167,7 @@ static void draw_page(void) {
     gfx_circle(fx + fw - 22, fy + fh / 2, 12, pr ? WHITE_A(90) : WHITE_A(46));
     icon_draw("ph_close", fx + fw - 30, fy + fh / 2 - 8, 16, PAGE | 0xff000000u);
     hit_act(fx + fw - 44, fy, 44, fh, clear_act, 0, 0);
+    reader_name(T("Clear"));
   } else {
     text_draw(search_live_only() ? search_scope_hint() : T("Films, series, people"), tx, ty, PH_TX_BODY + 2, 500,
               PH_TXT2, 0, fw - 60, ALIGN_LEFT);
@@ -174,6 +175,7 @@ static void draw_page(void) {
       gfx_rect(tx, fy + 12, 2, fh - 24, ACC | 0xff000000u);
   }
   hit_act(fx, fy, fw - (*q ? 44 : 0), fh, field_act, 0, 0);
+  hit_text_last();
   float y = fy + fh + 12;
   /* the suggested names */
   const char *sg[8];
@@ -191,6 +193,7 @@ static void draw_page(void) {
       text_draw(w, cx + cw / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600,
                 live ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, cw - 16, ALIGN_CENTER);
       hit_act(cx - 4, y - 6, cw + 8, PH_TOUCH, scope_act, 0, 0);
+      reader_chosen(live);
       cx += cw + 8;
     }
     for (int i = 0; i < ns; i++) {
@@ -235,6 +238,7 @@ static void draw_page(void) {
     if (!live)
       text_draw(phone_name(&l->items[i]), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, res_tap, res_hold, i, 0);
+    reader_name(phone_name(&l->items[i]));
   }
   float end = gy + ((l->n + cols - 1) / cols) * rowH;
   if (!l->n && !*q && search_recent())
