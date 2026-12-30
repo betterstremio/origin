@@ -1,6 +1,7 @@
 /* The card menu (hold OK on any card or episode): a glass card as tall as its options, centred on its side, the
    accent highlight gliding under the focus. */
 #include "core/saved_collections.h"
+#include "core/addons.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "ui/osk.h"
@@ -469,6 +470,11 @@ static void act(int a) {
       collection_apply(saved_collection_name(entry));
     return;
   }
+  if ((a == A_WATCHED || a == A_LIB) && addon_id_lost(it.id)) { /* (the library refuses it: no chip says it did) */
+    menu_close();
+    toast(T("Could not load title"), 2200, NULL);
+    return;
+  }
   switch (a) {
   case A_COLLECTIONS:
     M.collectionPage = 0;
@@ -779,6 +785,10 @@ static Screen menu = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
 /* the same chip for an action taken elsewhere (the title page's Library button): added flies to the Library tab,
    removed comes down from it, from the focused element */
 void cwmenu_fx_lib(int added, const Item *it) {
+  if (it && addon_id_lost(it->id)) {
+    toast(T("Could not load title"), 2200, NULL);
+    return;
+  }
   app_overlay_keep(&menu);
   fx_start(added ? 1 : 2, added ? "plus" : "minus", T(added ? "Added to Library" : "Removed from Library"));
   if (it)
