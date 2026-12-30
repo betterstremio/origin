@@ -30,6 +30,7 @@ static struct {
   int idx;
   char title[300];
   int loading, empty, person;
+  int failed; /* no list came; said, with Try again */
   char personLang[16];
   double loadT0;
   struct {
@@ -190,7 +191,7 @@ static struct {
 static int *simDis, nDis; /* "Not interested" as builds before core/hidden.c kept it (TMDB keys), read on entering */
 static struct {
   unsigned gen;
-  int on, base, ng, answered; /* answered: a bit per genre list that has come */
+  int on, base, ng, answered, bad; /* a bit per genre list: it has come; it could not be had */
   char ge[3][128];
   ItemList l[3];
 } FB;
@@ -330,6 +331,7 @@ static void fb_merge(void) {
     G.idx = G.items.n ? G.items.n - 1 : 0;
   if (G.items.n || FB.answered == (1 << nl) - 1)
     sim_shown(); /* ("Nothing found" only once every list has answered) */
+  G.failed = G.empty && FB.bad;
 }
 static void on_fb(ItemList *l, int cached, void *ud) {
   uintptr_t u = (uintptr_t)ud;
@@ -347,6 +349,10 @@ static void on_fb(ItemList *l, int cached, void *ud) {
     FB.l[s].total = -1;
   }
   (void)cached;
+  if (!FB.l[s].n && FB.l[s].total == -1)
+    FB.bad |= 1 << s;
+  else
+    FB.bad &= ~(1 << s);
   FB.answered |= 1 << s; /* (a kept answer may be all that comes: it counts; a fresh one after it replaces it) */
   fb_merge();
 }
@@ -742,7 +748,7 @@ static void start(const void *pp, const cJSON *meta) {
   G.idx = 0;
   G.loading = 1;
   G.loadT0 = app_now();
-  G.empty = 0;
+  G.empty = G.failed = 0;
   G.ring.shown = 0;
   tween_set(&G.gridY, 0);
   G.person = !strcmp(G.p.it.type, "person");
@@ -826,6 +832,12 @@ static void open_it(const Item *it) {
   p.it = *it;
   app_go(SCR_DETAIL, &p, 0);
 }
+static void again(int i, int b) {
+  (void)i;
+  (void)b;
+  if (G.failed)
+    start(NULL, NULL);
+}
 static int key(int k) {
   want[0] = 0; /* (the viewer has chosen where to be) */
   if (k == K_BACK && nvisit)
@@ -833,6 +845,8 @@ static int key(int k) {
   if (!G.items.n) {
     if (k == K_UP)
       topnav_focus();
+    else if (k == K_OK)
+      again(0, 0);
     return k != K_BACK;
   }
   int i0 = G.idx;
@@ -972,7 +986,17 @@ static void draw(void) {
       gfx_opacity_pop();
     }
   } /* the stroke enters and leaves at the line's ends */
-  if (G.empty && !G.loading)
+  if (G.failed && !G.loading) {
+    const char *b = T("Try again");
+    float bw = text_width(b, 26, 600, 0) + 56, bh = 60, bx = rtl ? SB_W - 48 - 40 - bw : 48 + 40;
+    int on = !topNav.active;
+    text_draw(T("Could not load similar titles"), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
+              rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+    gfx_rrect(bx, 96, bw, bh, bh / 2, on ? ACC : WHITE_A(26));
+    text_draw(b, bx + bw / 2, 96 + (bh - text_line_height(26)) / 2, 26, 600, on ? ACC_FG : WHITE_A(230), 0, 0,
+              ALIGN_CENTER);
+    hit_add(bx, 96, bw, bh, sim_focus, again, 0, 0);
+  } else if (G.empty && !G.loading)
     text_draw(T("Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
               rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   /* the cards; the focused one last, over its neighbours as it grows */

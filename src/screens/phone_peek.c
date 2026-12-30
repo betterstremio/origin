@@ -127,9 +127,8 @@ static void info_act(int a, int b) {
 static void list_act(int a, int b) {
   (void)a;
   (void)b;
-  int had = lib_has(K.it.id);
-  lib_toggle(&K.it);
-  toast(T(had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
+  int had = lib_has(K.it.id), done = lib_toggle(&K.it);
+  toast(T(!done ? "Could not load title" : had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
 }
 static void hide_act(int a, int b) {
   (void)a;
