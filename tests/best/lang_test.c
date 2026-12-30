@@ -232,8 +232,8 @@ int main(void) {
     tier("Movie 2024\n\xf0\x9f\x97\xa3 EN | \xf0\x9f\x92\xac ES", &es, 2);
     tier("Movie 2024\nAudio: EN | Subs: ES", &es, 2);
     /* a two-letter word of a sentence is no code */
-    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &pt, 2); /* no German */
-    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &de, 2);
+    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &pt, 0);
+    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &de, 3); /* no German */
     tier("Movie 2024\nAudio: Latino, pista de 5.1", &es, 0);
     tier("Movie 2024\nAudio: Latino, pista de 5.1", &de, 3);
     tier("Movie 2024\nAudio: no info", &no, 2);
@@ -289,6 +289,38 @@ int main(void) {
     { "Jackettio", "Movie 2024 1080p \xf0\x9f\x87\xa6\xf0\x9f\x87\xaa", "ara", 0 },
     { "Torrentio", "Movie 2024 1080p \xf0\x9f\x87\xb9\xf0\x9f\x87\xbc", "chi", 0 },
     /* two languages in one run of tags: neither alone */
+    /* Spanish sites and trackers */
+    { "Addon", "Film 2023 BDRip 1080p Espa\xc3\xb1ol Ingl\xc3\xa9s AC3 5.1", "spa", 0 },
+    { "Addon", "Film 2023 BDRip 1080p Espa\xc3\xb1ol Ingl\xc3\xa9s AC3 5.1", "eng", 0 },
+    { "Addon", "Film 2023 ESPA\xc3\x91OL", "spa", 0 },
+    { "Addon", "Film 2024 1080p WEB-DL Cast-Ing", "spa", 0 },
+    { "Addon", "Film 2024 1080p WEB-DL Cast-Ing", "eng", 0 },
+    { "Addon", "Film 1080p WEB-DL Cast/Ing", "spa", 0 },
+    { "Addon", "Film.S03E01.1080p.WEB-DL.Lat-Ing", "spa", 0 },
+    { "Addon", "Film 2024 1080p [Cast]", "spa", 0 },
+    { "Addon", "Film 1080p WEB-DL (ES)", "spa", 0 },
+    { "Addon", "Film.2023.1080p.WEB-DL.ES-EN.x264.mkv", "spa", 0 },
+    { "Addon", "Film.2023.1080p.WEB-DL.ES-EN.x264.mkv", "eng", 0 },
+    { "Addon", "Film 2024 1080p Castellano-Catal\xc3\xa1n", "spa", 0 },
+    { "Addon", "Film 2024 1080p Catal\xc3\xa1n", "spa", 3 },
+    { "Addon", "Film 2024 1080p Catal\xc3\xa0", "cat", 0 },
+    { "Addon", "Film 2024 1080p Gallego", "spa", 3 },
+    { "Addon", "Film 2024 1080p Euskera", "spa", 3 },
+    { "Addon", "Film 2024 1080p Ingl\xc3\xa9s", "spa", 2 },
+    { "Addon", "Film 2024 1080p VOSE Castellano", "spa", 2 },
+    { "Addon", "Film 2024 1080p Subt\xc3\xadtulos en Espa\xc3\xb1ol", "spa", 2 },
+    { "Addon", "Film 2024 1080p Subs Espa\xc3\xb1ol", "spa", 2 },
+    { "Addon", "Film S03E01 1080p\nDual Audio / \xf0\x9f\x87\xac\xf0\x9f\x87\xa7 / \xf0\x9f\x87\xaa\xf0\x9f\x87\xb8",
+      "spa", 0 },
+    { "Addon", "The Latino List 2011 1080p WEB-DL", "spa", 2 },
+    { "Addon", "Un italiano en Madrid 2015 1080p WEB-DL", "ita", 2 },
+    { "Addon", "Dune Castellano 2024 1080p", "spa", 0 },
+    { "Addon", "Cast.Away.2000.1080p.BluRay.x264-GRP.mkv", "spa", 2 },
+    { "Addon",
+      "Film 2024 1080p Fran\xc3\xa7"
+      "ais",
+      "fre", 0 },
+    { "Addon", "Film 2024 1080p HI-FI", "hin", 2 },
     { "Addon", "Film (1977)(CZ/EN)[1080p]", "eng", 0 },
     { "Addon", "Film (1977)(CZ/SK/EN)[1080p]", "eng", 0 },
     { "Addon", "Film 1977 1080p CZ, EN", "eng", 0 },
