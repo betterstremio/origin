@@ -27,6 +27,25 @@ time_t sb_airs_change(time_t now, time_t at); /* when that answer changes next; 
 int sb_video_is_tba(const cJSON *v);
 /* the latest valid released or firstAired of an episode, a date alone being midnight UTC */
 int sb_video_release_at(const cJSON *v, time_t *out);
+int sb_video_out(const cJSON *v, time_t now); /* not one still to air: a date to come, or no date and named TBA */
+/* the day it airs where the viewer is, as "2026-12-28" (a date alone: the day written); 0 and "": no date */
+int sb_video_air_day(const cJSON *v, char out[16]);
+
+/* a place this far into a film or an episode is its end: it counts as watched, and is nowhere "being watched" */
+int sb_at_end(double at, double length);
+/* the episode a series goes on with, for Play on its page: the one being watched; else the first not seen after the
+   last one watched (as Continue Watching, where one without a date is left out); else one missed before it, one still
+   to air, or the first of all. The specials count only when there is nothing else. NULL: no episodes. l may be NULL */
+const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now);
+
+/* The episodes to mark in one go, for flags as sb_watched_map gives them; ids holds one per video, and points into the
+   list. Only what has aired is marked as watched.
+   before: those not seen before episode vid, in the order a series is watched in (its specials left out). 0 too when
+   the one right before it is seen
+   season: *on = 1 and those not seen; with all of them seen *on = 0 and every one that is marked. An episode without a
+   season belongs to season 0 */
+int sb_eps_before(const cJSON *videos, const int *flags, const char *vid, time_t now, const char **ids);
+int sb_eps_season(const cJSON *videos, const int *flags, int season, time_t now, const char **ids, int *on);
 
 /* each video's place in the order the watched bitfield counts in, which is stremio-core's: by season and episode, the
    specials (season 0) after the last season, then those without both numbers by release date. An id listed twice has

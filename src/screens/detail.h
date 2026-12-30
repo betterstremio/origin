@@ -4,6 +4,7 @@
 extern Screen detailScreen;
 void detail_open_streams(const char *vid);
 void detail_refresh_watched(void); /* after a watched change elsewhere */
+void detail_played(const char *id); /* an episode of this title was played: on to the one it goes on with */
 void detail_paint_lib(void);
 const char *detail_id(void);
 int detail_is_channel(void); /* the page is a Live TV channel's (screens/livepage.c) */

@@ -4,12 +4,14 @@
    logo or name, the words, every source's score in a ring; right: the score with its spread, the comments' tabs and
    the comments (Up / Down through them, OK opens a long one whole or shows a spoiler). */
 #include "screens/revpanel.h"
+#include "screens/markeps.h"
 #include "screens/detail.h"
 #include "screens/sheet.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
+#include "core/upnext.h"
 #include "core/tmdb.h"
 #include "core/hit.h"
 #include "core/epid.h"
@@ -287,6 +289,8 @@ static void toggle_watched(void) {
     detail_refresh_watched();
   if (ep_watched() && !is_ep())
     card_mark_pop(it.id);
+  if (is_ep())
+    markeps_earlier(&it);
 }
 static void close_panel(void) {
   if (!R.open || R.closing)
@@ -549,8 +553,9 @@ static void layout(void) {
     text_upper(R.tag, sizeof R.tag);
     const char *en = js_str(v, "name", js_str(v, "title", R.it.epName));
     snprintf(R.title, sizeof R.title, "%s%s%s", T2("S{s}E{e}", "s", s, "e", n), *en ? "  \xc2\xb7  " : "", en);
-    char d[64], rt[32] = "";
-    date_of(js_str(v, "released", js_str(v, "firstAired", NULL)), d, sizeof d);
+    char d[64], day[16], rt[32] = "";
+    sb_video_air_day(v, day);
+    date_of(day, d, sizeof d);
     int mn = sb_runtime_min(js_str(v, "runtime", ""));
     if (mn)
       sb_fmt_runtime(mn, rt, sizeof rt);
