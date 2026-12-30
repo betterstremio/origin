@@ -54,7 +54,7 @@ static void on_lib(int changed, void *ud) {
 }
 static void on_addons(int changed, void *ud) {
   (void)ud;
-  if (!changed)
+  if (changed <= 0)
     return;
   toast(T("Addons updated"), 2600, NULL);
   board_addons_changed();
