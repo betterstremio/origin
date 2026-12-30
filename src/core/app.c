@@ -3137,7 +3137,8 @@ void app_tick(float dt) {
     tick_regular_input_and_page(dt);
   sync_tick();
   partyapp_tick();
-  recs_tick();
+  if (!player_open() || player_page_under())
+    recs_tick(); /* (its hundreds of requests wait while a film loads and plays) */
   anilist_tick();
   if (app_splash_done && !player_open() && app_anime_on())
     lib_anime_tick();

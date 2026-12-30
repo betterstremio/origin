@@ -302,7 +302,7 @@ static unsigned settings_sig(char *buf, size_t cap) {
 typedef struct Want {
   struct Want *next;
   unsigned gen;
-  int tag, low;
+  int tag, low, tries;
   char path[400];
 } Want;
 typedef struct Msg {
@@ -1334,6 +1334,7 @@ typedef struct {
 static int keyBad; /* TMDB turned the key down (401) in the last run (with atomics) */
 static struct {
   int requests, cached, fails, netfail, tfail; /* tfail: no answer, 429 or 5xx (a 404 is an answer) */
+  int heard; /* answers TMDB gave, in this run or kept from another */
 } st;
 typedef struct {
   const char *path, *key;
@@ -1342,8 +1343,8 @@ typedef struct {
 /* 0: a 200 that is no answer (a filter's or a front's web page, one cut short): not kept, and counted as a failure */
 typedef int (*Got)(int i, int status, const unsigned char *b, size_t n, void *ud);
 /* Asks for every request (the disk cache first, then TMDB through M), calls got for each answer as it comes, returns
-   when all are in. 0: the run was cancelled, or the network is gone (6 failures in a row: the rest would each wait 20
-   s). */
+   when all are in. 0: the run was cancelled, or nobody answers (6 failures in a row: the rest would each wait 20 s, or
+   be refused the same). */
 static int fetch(unsigned G, const Req *rq, int n, Got got, void *ud, int low) {
   char *seen = calloc((size_t)(n ? n : 1), 1);
   int wait = 0, ok = 1;
@@ -1358,6 +1359,7 @@ static int fetch(unsigned G, const Req *rq, int n, Got got, void *ud, int low) {
         free(b);
         if (read) {
           st.cached++;
+          st.heard++;
           seen[i] = 1;
           continue;
         } /* (kept by an older version: asked for) */
@@ -1391,17 +1393,21 @@ static int fetch(unsigned G, const Req *rq, int n, Got got, void *ud, int low) {
             ok = 0;
         } else {
           st.netfail = 0;
+          st.heard++;
           if (rq[m->tag].key)
             cache_write(rq[m->tag].key, m->body, m->len);
         }
       } else {
         st.fails++;
-        st.tfail += m->status == 0 || m->status == 429 || m->status >= 500;
+        int away = m->status == 0 || m->status == 429 || m->status >= 500;
+        st.tfail += away;
         if (m->status == 401) { /* (every other request would get the same) */
           __atomic_store_n(&keyBad, 1, __ATOMIC_RELEASE);
           ok = 0;
         }
-        st.netfail = m->status == 0 ? st.netfail + 1 : 0;
+        st.heard += !away;
+        /* (a server that answers others and always fails at the same few titles is no server that is down) */
+        st.netfail = m->status >= 500 && st.heard ? 0 : away ? st.netfail + 1 : 0;
         got(m->tag, m->status, NULL, 0, ud);
         if (st.netfail >= 6)
           ok = 0;
@@ -1593,8 +1599,8 @@ static int got_ext(int i, int status, const unsigned char *b, size_t n, void *ud
     } else
       ids_apply(key, 0, 0, 1); /* TMDB has no IMDb id for it */
     cJSON_Delete(j);
-  } else if (status == 404)
-    ids_apply(key, 0, 0, 1);
+  } else if (status == 404 || !rs.pageMode)
+    ids_apply(key, 0, 0, 1); /* (no answer: the next title takes its place in the page being made; the next run asks) */
   return 1;
 }
 static void need_add(char kind, int tmdb) {
@@ -2406,14 +2412,29 @@ static void *worker_main(void *a) {
    M: the requests W asks for, gathering the seeds, the old id map, the tick
    ===================================================================================================== */
 static int inflight, inflightLow;
-typedef struct {
-  unsigned gen;
-  int tag, low;
-} RCtx;
+/* TMDB says "too many" (429): nothing is asked for a moment, twice as long at each one that follows, and the request it
+   turned away goes first after that */
+#define BUSY_S 2
+#define BUSY_MAX_S 30
+#define BUSY_TRIES 4 /* of one request, the first included */
+static double busyTill, busyFor;
 static void on_resp(int status, const unsigned char *body, size_t len, void *ud) {
-  RCtx *c = ud;
+  Want *c = ud;
   inflight--;
   inflightLow -= c->low;
+  if (status == 429 && app_now() >= busyTill) { /* (those that were on their way with it say the same) */
+    busyFor = fmin(busyFor > 0 ? busyFor * 2 : BUSY_S, BUSY_MAX_S);
+    busyTill = app_now() + busyFor;
+    fprintf(stderr, "[recs] TMDB is busy: nothing asked for %.0f s\n", busyFor);
+  } else if (status == 200 && app_now() >= busyTill)
+    busyFor = 0;
+  if (status == 429 && c->gen == gen_now() && ++c->tries < BUSY_TRIES) {
+    pthread_mutex_lock(&mu);
+    c->next = wH;
+    wH = c;
+    pthread_mutex_unlock(&mu);
+    return;
+  }
   if (c->gen == gen_now()) {
     Msg *m = calloc(1, sizeof *m); /* (the body is freed after this returns: a copy goes to W, which parses it) */
     if (m) {
@@ -2436,6 +2457,8 @@ static void on_resp(int status, const unsigned char *body, size_t len, void *ud)
   free(c);
 }
 static void pump_wants(void) {
+  if (app_now() < busyTill)
+    return;
   while (inflight < INFLIGHT) {
     int idle = app_idle() >= 0.5f;
     Want *w = NULL;
@@ -2458,19 +2481,10 @@ static void pump_wants(void) {
     pthread_mutex_unlock(&mu);
     if (!w)
       return;
-    RCtx *c = malloc(sizeof *c);
-    if (!c) {
-      free(w);
-      return;
-    }
-    c->gen = w->gen;
-    c->tag = w->tag;
-    c->low = w->low;
     inflight++;
-    inflightLow += c->low;
-    if (!tmdb_request(w->path, on_resp, c))
-      on_resp(0, NULL, 0, c);
-    free(w);
+    inflightLow += w->low;
+    if (!tmdb_request(w->path, on_resp, w))
+      on_resp(0, NULL, 0, w);
   }
 }
 /* the library's strongest seeds, in slices of SLICE_US (a big library is hundreds of entries). If the library or the
@@ -2790,7 +2804,10 @@ void recs_tick(void) {
       for (int pg = 0; pg < NPG_SAVED; pg++)
         shaky |= pgs[pg] && (pgs[pg]->h.ver & PG_SHAKY);
       pthread_mutex_unlock(&mu);
-      startAt = now + (__atomic_load_n(&wlastOk, __ATOMIC_ACQUIRE) && !shaky ? RESULT_AGE : 300);
+      static int shakyN; /* pages in a row with something missing: the same few titles may never be answered */
+      int ok = __atomic_load_n(&wlastOk, __ATOMIC_ACQUIRE);
+      startAt = now + (!ok ? 300 : !shaky ? RESULT_AGE : 300 << shakyN);
+      shakyN = !ok ? shakyN : !shaky ? 0 : shakyN < 5 ? shakyN + 1 : 5;
     }
   }
   if (!on) {
