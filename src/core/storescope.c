@@ -377,7 +377,7 @@ int store_disconnect_scoped_key(const char *key) {
 static const char *const SEEN_KEYS[] = { "adOn_*",     "hrow_*",      "heroSource",   "liveAddon", "showsTab",
                                          "moviesTab",  "animeTab",    "catalogueTab", "liveTab",   "homeCollections",
                                          "homeMyList", "recsNoAnime", "recsOn",       "seOn_*",    "sugLang",
-                                         "addonMeta",  "videosTab",    "cwUpcoming" };
+                                         "addonMeta",  "videosTab",   "cwUpcoming",   "recsPauses" };
 /* These came to the list later: a file without them leaves the ones in use too. (But a paused history is the choice of
    who paused it: a profile opened for the first time learns from what is watched there, see store_scope_swap) */
 static const char *const SEEN_LATER[] = { "recsPaused", "recsHideCinema" };

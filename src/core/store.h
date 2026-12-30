@@ -21,6 +21,8 @@ unsigned store_serial(void); /* bumps on every change: a value read once stays g
 int store_write_atomic(const char *path, const void *data, size_t len);
 int store_flush(void); /* persists the latest state, including queued saves; 0 on failure */
 void store_pump(void); /* writes a little after the last change; call per frame */
+void store_soon(void); /* what is waiting to be saved goes with the next frame, off this thread: for an answer that must
+                          not be lost, and for which the picture must not stop as it does in store_flush */
 /* a node changed in place that can wait a minute to reach the disk (store_flush and any other change take it sooner) */
 void store_touch_lazy(void);
 
