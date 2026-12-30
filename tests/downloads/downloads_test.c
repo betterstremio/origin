@@ -797,6 +797,8 @@ int main(int argc, char **argv) {
   SDL_Delay(1000);
   downloads_pump();
   CHECK(settle(2) == DL_READY, "once there is room it goes on by itself");
+  downloads_shutdown();
+
   /* saved by an older version, which cut the description inside an emoji: its source is still the same one */
   write_index(
       "{\"next\":90,\"items\":[{\"key\":80,\"owner\":\"stremio:u1\",\"id\":\"tt8\",\"vid\":\"tt8\",\"type\":\"movie\",\"title\":\"E\","
