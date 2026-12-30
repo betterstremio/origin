@@ -8056,6 +8056,16 @@ static void on_best_status(const char *t, void *ud) {
     set_status(t);
 }
 static void choose_go(void);
+static Stream brokeSt; /* the stream that broke while it played */
+static int same_file(const Stream *s) {
+  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
+}
+/* the choice after a remembered link that has run out: that file under another link first */
+static unsigned relinkSess;
+static int relinkAsk;
+static int new_link(const Stream *s) {
+  return strcmp(s->url, brokeSt.url) ? same_file(s) : 0;
+}
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
@@ -8107,6 +8117,8 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (r && !kids_restricted() && !live_channel())
     set_status(r->sum);
   Stream c = *s;
+  if (relinkSess == bestSess && brokeSt.picked && new_link(s))
+    c.picked = 1; /* (the file the viewer chose: Resume keeps it as chosen) */
   double at = 0;
   if (partyapp_active()) {
     PartyMedia media;
@@ -8285,10 +8297,6 @@ static void channel_again(void) {
   snprintf(vid, sizeof vid, "%s", P.vid);
   play_stream(&again, vid, 0);
 }
-static Stream brokeSt; /* the stream that broke while it played */
-static int same_file(const Stream *s) {
-  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
-}
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out). One that broke
    while it played: the same file under a new link first */
 static void try_next(void) {
@@ -8367,6 +8375,8 @@ static int notice_moves_on(void) { /* 1: the sources are asked anew */
   sb_forget_stream(P.id, P.vid); /* (Resume would play it again) */
   if (fromMemory) { /* its link has most likely run out: the add-ons have a new one, often to this same file */
     streams_invalidate_cache();
+    brokeSt = P.st;
+    relinkAsk = P.st.filename[0] && P.st.size > 0;
     choose_again();
     return 1;
   }
@@ -8375,8 +8385,12 @@ static int notice_moves_on(void) { /* 1: the sources are asked anew */
 }
 static void choose_go(void) {
   bestSess++;
+  int relink = relinkAsk;
+  relinkAsk = 0;
+  if (relink)
+    relinkSess = bestSess;
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
-                           (void *)(uintptr_t)bestSess, NULL, kids_active());
+                           (void *)(uintptr_t)bestSess, relink ? new_link : NULL, kids_active());
 }
 static void choose_ready(const char *vid, int fromStart) {
   autoPick = 1;
@@ -8474,7 +8488,7 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
-  fromMemory = app_play_auto_pick;
+  fromMemory = app_play_auto_pick == 1;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
