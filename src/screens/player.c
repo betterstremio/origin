@@ -974,6 +974,7 @@ static void set_status(const char *t) {
 #define AUTO_TRIES 5
 static int noticeN; /* notice clips passed over since the viewer pressed Play (notice_moves_on) */
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
+static int fromMemory; /* the stream is the one Resume remembers, not a choice made now */
 static int one_source(void) { /* a playlist's channel is one address: there is no other to try or to choose */
   return iptv_is_id(P.id);
 }
@@ -1315,10 +1316,12 @@ static struct {
   char url[256];
 } earlyEnd;
 /* this stream's picture has run: in this load, or in the one before it, when it was asked for again as it had ended
-   early (mpv says that of a link that has run out, and only the second load fails) */
+   early (mpv says that of a link that has run out, and only the second load fails), or the last time, when it is the
+   one Resume remembers: a debrid link of yesterday has run out, and the file is as good as it was */
 static int had_played(void) {
-  return P.pictured || (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
-                        !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
+  return P.pictured || fromMemory ||
+         (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
+          !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
 }
 static double ended_early(void) {
   double d = dur(), at = fmax(video_time(), P.lastPos);
@@ -5636,7 +5639,7 @@ static void src_choose(int i) {
     return;
   }
   s.picked = 1;
-  autoPick = autoFromStart = 0; /* (picked from the tray) */
+  autoPick = autoFromStart = fromMemory = 0; /* (picked from the tray) */
   play_stream(&s, v, same ? place_now() : 0);
 }
 /* alternate audio rows of the Audio tray (none unless the platform offers it) */
@@ -6469,7 +6472,7 @@ static void choose(TItem *it) {
     const char *vid = same ? P.vid : P.tray.epvid;
     Stream s = *it->st;
     s.picked = 1;
-    autoPick = autoFromStart = 0; /* (picked from the tray) */
+    autoPick = autoFromStart = fromMemory = 0; /* (picked from the tray) */
     play_stream(&s, vid, same ? place_now() : 0);
   }
 }
@@ -8042,6 +8045,10 @@ static void on_best_status(const char *t, void *ud) {
       !live_channel())
     set_status(t);
 }
+static Stream brokeSt; /* the stream that broke while it played */
+static int same_file(const Stream *s) {
+  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
+}
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
@@ -8074,6 +8081,8 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (r && !kids_restricted() && !live_channel())
     set_status(r->sum);
   Stream c = *s;
+  if (failedSess == bestSess && brokeSt.picked && same_file(s))
+    c.picked = 1; /* (the file the viewer chose, by its new link: Resume keeps it as chosen) */
   double at = 0;
   if (partyapp_active()) {
     PartyMedia media;
@@ -8112,6 +8121,7 @@ static void next_auto(void) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -8251,10 +8261,6 @@ static void channel_again(void) {
   snprintf(vid, sizeof vid, "%s", P.vid);
   play_stream(&again, vid, 0);
 }
-static Stream brokeSt; /* the stream that broke while it played */
-static int same_file(const Stream *s) {
-  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
-}
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out). One that broke
    while it played: the same file under a new link first */
 static void try_next(void) {
@@ -8263,6 +8269,9 @@ static void try_next(void) {
   int broke = had_played() && P.st.filename[0] && P.st.size > 0;
   if (broke)
     brokeSt = P.st;
+  else
+    brokeSt.picked = 0;
+  fromMemory = 0;
   fprintf(stderr, "[player] trying the next stream\n");
   P.autoNextAt = 0;
   if (autoPick)
@@ -8299,6 +8308,7 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   toast(lb, 4000, NULL);
   Stream c = *s;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   play_stream(&c, P.vid, place_now());
 }
@@ -8329,6 +8339,7 @@ static void notice_moves_on(void) {
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
+  fromMemory = 0;
   autoTries = noticeN = 0;
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
@@ -8409,6 +8420,7 @@ void player_play(const Stream *s, const char *type, const char *id, const char *
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
+  fromMemory = app_play_auto_pick;
   autoTries = 0;
   autoFromStart = fromStart;
   open_title(type, id, 0);
@@ -8455,7 +8467,7 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
-  autoPick = autoFromStart = 0; /* (a phone casting picked it) */
+  autoPick = autoFromStart = fromMemory = 0; /* (a phone casting picked it) */
   open_title(type, id, 0);
   castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
@@ -8551,6 +8563,7 @@ static void episode_step(int dir) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -9605,6 +9618,7 @@ void player_tick(float dt) {
   VidState vs = video_state();
   if (P.started && !P.failed && !P.pictured && video_live()) {
     P.pictured = 1;
+    fromMemory = 0;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
     if (!P.isTrailer && strcmp(P.type, "other"))
       sb_remember_stream(P.id, P.vid, &P.st); /* only a stream that played is Resume's (the P2P one itself, resolved
