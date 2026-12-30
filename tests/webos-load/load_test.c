@@ -1,7 +1,9 @@
 /* The webOS load request (src/platform/webos/loadjson.h): whatever the stream's address holds, the JSON stays valid and
-   carries the address back unchanged, with no key of an address's own. */
+   carries the address back unchanged, with no key of an address's own. And the space of the TV's video plane
+   (planespace.h). */
 #include "cJSON.h"
 #include "loadjson.h"
+#include "planespace.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -40,7 +42,22 @@ static void round_trip(const char *start, const char *url) {
   free(out);
 }
 
+static void space(const char *forced, int mw, int mh, int w, int h) {
+  PlaneSpace s = webos_plane_space(forced, mw, mh);
+  CHECK(s.w == w && s.h == h, "display mode %dx%d (forced %s): %dx%d, want %dx%d", mw, mh, forced ? forced : "no", s.w,
+        s.h, w, h);
+}
+
 int main(void) {
+  /* the space of the video plane on webOS 3/4: the TV's display mode */
+  space(NULL, 1280, 720, 1280, 720); /* a webOS 4.4 set */
+  space(NULL, 1920, 1080, 1920, 1080); /* an OLED55C9 */
+  space(NULL, 3840, 2160, 1920, 1080);
+  space(NULL, 1366, 768, 1366, 768);
+  space(NULL, 0, 0, 1280, 720); /* no answer */
+  space("1920x1080", 1280, 720, 1920, 1080);
+  space("nonsense", 1920, 1080, 1920, 1080);
+  space("0x0", 0, 0, 1280, 720);
   round_trip("", "http://127.0.0.1:11470/hlsv2/abc/master.m3u8");
   round_trip("\"transmission\":{\"playTime\":{\"start\":65000}},", "https://host.example/a%20b.mkv?x=1&y=2");
   round_trip("", "http://h/Movie \"Title\".mkv");
@@ -59,6 +76,6 @@ int main(void) {
     fprintf(stderr, "%d failed\n", fails);
     return 1;
   }
-  puts("webos load json: ok");
+  puts("webos load json and plane space: ok");
   return 0;
 }

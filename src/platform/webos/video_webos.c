@@ -12,10 +12,9 @@
      mediaId as "context" and the stream's real size/rate from videoInfo);
    - AcbAPI_initialize needs a real callback: the first ACB event jumps to it;
    - the plane's rectangle must stay inside the screen (a larger one blanks it): zoom is a source crop;
-   - the rectangle is read in the drawable's pixels, not in 1920x1080 units; on a webOS 4.4 set with a 1920x1080
-     drawable the TV still reports its full-screen window as 1280x720 and a crop to 0,0 1920x809 played sound over
-     black: a partial rectangle is only safe where its space is known (the exported window), so the background
-     trailer takes the whole screen on the ACB path;
+   - the rectangle is read in the drawable's pixels, not in 1920x1080 units; on the ACB path in the TV's display mode
+     instead, 1280x720 on some webOS 4.4 sets with a 1920x1080 drawable (a crop to 0,0 1920x809 played sound over
+     black there) and 1920x1080 on others (planespace.h); the background trailer takes the whole screen on that path;
    - "com.webos.pipeline.<id> is not running" (seen about a minute after some seeks) means the
      pipeline died: the same source is loaded again at the same moment with the same tracks;
    - errorCode 200 is "Audio Codec Not Supported": the picture goes on;
@@ -26,6 +25,7 @@
 #include "core/logurl.h"
 #include "platform/plat.h"
 #include "loadjson.h"
+#include "planespace.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -236,20 +236,19 @@ static SDL_Rect to_surface(int x, int y, int w, int h) {
   SDL_Rect r = { x * surfW / 1920, y * surfH / 1080, w * surfW / 1920, h * surfH / 1080 };
   return r;
 }
-/* the ACB path (webOS 3/4) reads a partial rectangle in the TV's own video space, 1280x720 on the sets measured, not in
-   the drawable's pixels: a 1920-wide rectangle there falls outside it and the picture blanks while the sound plays.
-   A full-screen one is flagged as such and is not affected. SB_PLANE=WxH overrides (development) */
+/* the ACB path (webOS 3/4) reads a partial rectangle in the TV's own video space, not in the drawable's pixels
+   (planespace.h): asked of the TV when the first one is needed. A full-screen one is flagged as such and is not
+   affected. SB_PLANE=WxH overrides (development) */
 static SDL_Rect to_plane(int x, int y, int w, int h) {
-  static int pw, ph;
-  if (!pw) {
-    const char *e = getenv("SB_PLANE");
-    if (!e || sscanf(e, "%dx%d", &pw, &ph) != 2 || pw <= 0 || ph <= 0) {
-      pw = 1280;
-      ph = 720;
-    }
-    fprintf(stderr, "[video] partial rectangles in a %dx%d video space\n", pw, ph);
+  static PlaneSpace p;
+  if (!p.w) {
+    SDL_DisplayMode m = { 0 };
+    if (SDL_GetDesktopDisplayMode(0, &m))
+      m.w = m.h = 0;
+    p = webos_plane_space(getenv("SB_PLANE"), m.w, m.h);
+    fprintf(stderr, "[video] partial rectangles in a %dx%d video space (display mode %dx%d)\n", p.w, p.h, m.w, m.h);
   }
-  SDL_Rect r = { x * pw / 1920, y * ph / 1080, w * pw / 1920, h * ph / 1080 };
+  SDL_Rect r = { x * p.w / 1920, y * p.h / 1080, w * p.w / 1920, h * p.h / 1080 };
   return r;
 }
 static int screensaverHeld(void) {
