@@ -1658,6 +1658,7 @@ void bg_draw(void) {
 }
 
 /* ---- screens, keys ---- */
+static void hold_drop(void);
 static double lastNav;
 static int curKey; /* the trailer's own idleness: OK (a tap, a hold) neither counts nor stops it */
 static void idle_touch(void) {
@@ -1686,11 +1687,17 @@ static int disc_cur(void) {
   int t = board_disc_type();
   return t ? t : 1;
 }
+#if SB_WINDOWED
+static unsigned pageNo; /* one more each time a page opens (app_pointer_stale) */
+#endif
 void app_go(Scr s, const void *params, int noStack) {
   if (kids_active() && app_splash_done)
     return;
 #if SB_PRECISE_POINTER_NAV
   wheelPage++;
+#endif
+#if SB_WINDOWED
+  pageNo++;
 #endif
   idle_touch();
   static DetailParams atSimilar;
@@ -1703,7 +1710,7 @@ void app_go(Scr s, const void *params, int noStack) {
   int gone = (s == SCR_DISC && !app_disc_tab_on(disc_cur())) || (s == SCR_VIDS && !app_disc_tab_on(6));
   if (gone)
     s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
-  if (!noStack && SCR != s) {
+  if (!noStack && (SCR != s || (s == SCR_SIM && params))) { /* (from one title's similar ones to another's too) */
     float ox, oy;
     int has = 1;
     if (navf.kind == NAV_ZOOM) {
@@ -1729,6 +1736,8 @@ void app_go(Scr s, const void *params, int noStack) {
   }
   topNav.active = 0;
   Scr old = SCR;
+  if (old != s)
+    hold_drop();
   if ((s == SCR_SET || s == SCR_SEARCH) && old != SCR_SET && old != SCR_SEARCH && old != SCR_LOGIN) {
     colorFrom = old;
     colorFromSet = 1;
@@ -1981,6 +1990,12 @@ static int link_title(const char *u, char *t, size_t cap, char *id, size_t idCap
     snprintf(id, idCap, "%.*s", (int)strcspn(t + idAt, "/"), t + idAt);
   return ok;
 }
+#if SB_WINDOWED
+static int link_says(const char *u) { /* more than the bare "stremio://", which only opens the app */
+  const char *rest = strstr(u, "://");
+  return !rest || rest[3 + strspn(rest + 3, "/")];
+}
+#endif
 void app_link_tick(void) {
   if (!app_splash_done || SCR == SCR_LOGIN || (app_overlay && !app_overlay->light) ||
       welcome_is_open()) /* (the first start's guide lies over every page) */
@@ -2003,6 +2018,10 @@ void app_link_tick(void) {
     linkPending[0] = 0;
   SDL_AtomicUnlock(&linkLock);
   fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
+#if SB_WINDOWED
+  if (!ok && !player_open() && link_says(u))
+    toast(T("Origin cannot open this"), 3000, NULL); /* (a file or an address dropped on the window) */
+#endif
   if (!ok || player_open())
     return; /* (a broken link, any app can send one, or the link of the film that is on: the film goes on) */
   for (int i = 0; i < 8 && app_overlay && app_overlay->light; i++)
@@ -2066,6 +2085,10 @@ static void ok_up(void) {
     else
       app_open_item(&it);
   }
+}
+static void hold_drop(void) { /* another page while OK is held on a card: that card's menu does not open over it */
+  if (!okHold.menu)
+    memset(&okHold, 0, sizeof okHold);
 }
 static void key_core(int k, int down, int repeat);
 /* ---- the Magic Remote pointer. How it behaves (timings as measured on LG TVs):
@@ -2537,6 +2560,25 @@ void app_pointer_wheel(float dx, float dy) {
 #endif
 #endif
 }
+#if SB_WINDOWED
+/* 1: this press is the second of a double click whose first one changed the page (or opened a sheet, or a film). It was
+   meant for what was there, not for what lies in that place now */
+int app_pointer_stale(int clicks) {
+  static struct {
+    double at;
+    unsigned page;
+    Screen *overlay;
+    int player;
+  } was;
+  if (clicks > 1 && NOW - was.at < 0.6) /* (a first one that went elsewhere, or long ago, changed nothing) */
+    return was.page != pageNo || was.overlay != app_overlay || was.player != player_open();
+  was.at = NOW;
+  was.page = pageNo;
+  was.overlay = app_overlay;
+  was.player = player_open();
+  return 0;
+}
+#endif
 /* a desktop's right button: the menu of the card under it (as holding OK on it); where there is none it does nothing */
 int app_pointer_menu(float x, float y) {
   if (saver_on() || player_open())
@@ -2547,6 +2589,10 @@ int app_pointer_menu(float x, float y) {
   const Hit *d = hit_at(x, y);
   if (!d || d->shield || !d->focus || d->nav || !sc || topNav.active)
     return 0;
+#if SB_WINDOWED
+  if (d->focus == fs_none)
+    return 0; /* the window's own button, not the card that has the focus */
+#endif
   PTR.hold = 0;
   d->focus(d->a, d->b);
   ptr_keep(d);
@@ -2852,6 +2898,17 @@ static void key_dispatch(int k, int repeat) {
       return;
     }
   }
+#if !SB_WINDOWED /* (a computer's Space is this key too, and starts nothing) */
+  if ((k == K_PLAY || k == K_PLAYPAUSE) && !form_touch() && screens[SCR] && screens[SCR]->focused) {
+    const Item *fi = screens[SCR]->focused(); /* the remote's Play on a Continue Watching card: it goes on */
+    if (fi && fi->cw) {
+      Item it = *fi;
+      if (!repeat)
+        app_open_item(&it);
+      return;
+    }
+  }
+#endif
   if (screens[SCR] && screens[SCR]->key)
     screens[SCR]->key(k);
 }
