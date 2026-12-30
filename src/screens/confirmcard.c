@@ -29,9 +29,10 @@ static struct {
 } C;
 static SGlass glass;
 #define CW 1040.0f
-#define CH0 380.0f /* the question card's height */
+#define CH0 380.0f /* the question card's height (taller only for a text that would reach the answers) */
 #define PAD 56.0f
 #define INFO_LINES 12 /* a page: text_draw_wrapped's most */
+#define ASK_LINES 8
 static void info_free(void) {
   free(C.full);
   C.full = NULL;
@@ -169,7 +170,7 @@ static void draw(void) {
   gfx_ring(x, y, CW, CH, 32, 1, WHITE_A(22));
   text_draw(C.title, tx, ty, 40, 700, WHITE_A(255), -0.5f, tw, al);
   ty += text_line_height(40) + 18;
-  text_draw_wrapped(C.info ? C.page : C.body, tx, ty, tw, C.info ? INFO_LINES : 5, 28, 400, WHITE_A(215), 0, al,
+  text_draw_wrapped(C.info ? C.page : C.body, tx, ty, tw, C.info ? INFO_LINES : ASK_LINES, 28, 400, WHITE_A(215), 0, al,
                     28 * 1.42f);
   float hy = y + CH - P + 6;
   if (C.info) { /* Back closes (OK too); with several pages, the page number says which one and Down turns it */
@@ -245,6 +246,9 @@ static void show(int info, const char *title, const char *body, const char *yes,
     glass.ok = 0; /* a solid card: the bake would rebuild its targets for the new height before the card shows */
   } else {
     snprintf(C.body, sizeof C.body, "%s", body);
+    float lh = fmaxf(28 * 1.42f, text_line_height(28)); /* (a larger Text size: as text_draw_wrapped spaces them) */
+    C.ch = fmaxf(CH0, 2 * PAD + text_line_height(40) + 18 +
+                          text_wrap_count(C.body, CW - 2 * PAD, ASK_LINES, 28, 400, 0) * lh + 40);
     if (!form_touch())
       sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - C.ch / 2, CW, C.ch);
   }

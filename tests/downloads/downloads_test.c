@@ -797,6 +797,16 @@ int main(int argc, char **argv) {
   SDL_Delay(1000);
   downloads_pump();
   CHECK(settle(2) == DL_READY, "once there is room it goes on by itself");
+  /* saved by an older version, which cut the description inside an emoji: its source is still the same one */
+  write_index(
+      "{\"next\":90,\"items\":[{\"key\":80,\"owner\":\"stremio:u1\",\"id\":\"tt8\",\"vid\":\"tt8\",\"type\":\"movie\",\"title\":\"E\","
+      "\"season\":-1,\"state\":0,\"addon\":\"7\",\"link\":\"old\",\"name\":\"Cut\",\"description\":\"4K \xf0\x9f\"}]}");
+  memset(offered, 0, sizeof offered);
+  offered[0] = src("Cut", "https://x/new.mkv");
+  snprintf(offered[0].title, sizeof offered[0].title, "4K ");
+  downloads_count();
+  downloads_retry(downloads_at(0)->key);
+  CHECK(settle(0) == DL_READY && !strcmp(lastUrl, "https://x/new.mkv"), "a source saved with half a character");
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");
