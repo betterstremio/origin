@@ -1080,6 +1080,7 @@ int main(int argc, char **argv) {
                                   This wins over target.h's SB_IMG_BUDGET_MB, the size when the RAM cannot be read */
   if (fill_dev_budget_pct() != 100 && img_budget_mb() > 0)
     img_set_budget_mb(img_budget_mb() * fill_dev_budget_pct() / 100); /* development: SB_DEV_BUDGET_PCT */
+  settings_art_apply(); /* (after the budget and the draw scale: High depends on both) */
   i18n_init(plat_asset_dir(),
             getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto")); /* SB_LANG=ar: development */
 #if SB_MAC_MENU
@@ -1192,6 +1193,7 @@ int main(int argc, char **argv) {
     if (app_away_take_input_leave())
       away_input_reset(); /* (also when no event is waiting: the finger state is clear by the time the app is back) */
     Uint32 tEv0 = SDL_GetTicks();
+    static Uint32 scaleAt; /* the window changed size then: settings_scale_apply waits for it to rest */
     unsigned cutoffSeen = touch_cutoff_get(); /* the leave whose queued touches this drain throws away */
     static int winWake; /* a window event (maximised, restored, moved to another display) ends a rest at once */
     while (SDL_PollEvent(&e)) {
@@ -1498,6 +1500,7 @@ int main(int argc, char **argv) {
           dw = nw;
           dh = nh;
           gfx_resize(dw, dh);
+          scaleAt = SDL_GetTicks() | 1;
           applog_display(dw, dh, memMb);
 #if SB_WEBOS
           video_set_surface(dw, dh); /* the plane's rectangle is read in the drawable's pixels */
@@ -1522,6 +1525,11 @@ int main(int argc, char **argv) {
       else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED)
         desktop_rate(win);
 #endif
+    }
+    if (scaleAt &&
+        SDL_GetTicks() - scaleAt > 400) { /* (once it rests: a window being pulled has a new size each frame) */
+      scaleAt = 0;
+      settings_scale_apply();
     }
     if (!app_away())
       touch_cutoff_retire(cutoffSeen); /* the queue is read: later touches are new, whatever the clock says */

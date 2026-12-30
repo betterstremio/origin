@@ -1371,7 +1371,16 @@ static void query_clear(int a, int b) {
   query_focus(a, b);
   type_key(NK + 2);
 }
+static void posters_again(void) { /* Artwork quality was changed: the results' posters have other addresses */
+  static unsigned rev;
+  if (rev == sb_art_rev())
+    return;
+  rev = sb_art_rev();
+  for (int i = 0; i < S.items.n && i < SMAX; i++)
+    sb_poster_of(&S.items.items[i], S.pu[i], sizeof S.pu[i]);
+}
 static void draw(void) {
+  posters_again();
   int rtl = app_rtl();
   float ia = ease_apply(EASE_CSS_EASE, timer_x(&S.in)), iy = 22 * (1 - ia);
   int act = !topNav.active;

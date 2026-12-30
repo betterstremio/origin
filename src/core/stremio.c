@@ -1871,11 +1871,36 @@ int sb_video_search_available(void) {
 }
 
 /* ---- pictures ------------------------------------------------------------------------------ */
-/* The picture sizes asked for: the big ones where the device can afford them. A desktop always (its screen is bigger
-   and finer than a TV's share of it); a webOS TV with the memory the Home billboard asks for (board.c bill_hi: over 2.5
-   GB). The pictures are decoded at the size they are drawn whatever the source's, so this costs the network, the disk
-   cache and a little decoding time, not the picture memory. Any other TV keeps the small sizes. */
+/* Settings > Appearance > Artwork quality (this device's own, never a profile's): SB_ART_LOW the small sizes,
+   SB_ART_HIGH the big ones, SB_ART_AUTO what the device can afford. Read again only when a setting changes */
+int sb_art_quality(void) {
+  static unsigned ser = ~0u;
+  static int v;
+  if (store_serial() != ser) {
+    ser = store_serial();
+    const char *s = store_get("artQuality", "auto");
+    v = !strcmp(s, "low") ? SB_ART_LOW : !strcmp(s, "high") ? SB_ART_HIGH : SB_ART_AUTO;
+  }
+  return v;
+}
+static int artFine; /* High, on a screen where a poster covers more than 375 px: TMDB's 780 px, not 500 */
+static unsigned artRev;
+void sb_art_applied(int fine) {
+  artFine = fine;
+  artRev++;
+}
+unsigned sb_art_rev(void) {
+  return artRev;
+}
+/* The picture sizes asked for when the setting is Automatic: the big ones where the device can afford them. A desktop
+   always (its screen is bigger and finer than a TV's share of it); a webOS TV with the memory the Home billboard asks
+   for (board.c bill_hi: over 2.5 GB). The pictures are decoded at the size they are drawn whatever the source's, so
+   this costs the network, the disk cache and a little decoding time, not the picture memory. Any other TV keeps the
+   small sizes. */
 int sb_img_hiq(void) {
+  int q = sb_art_quality();
+  if (q != SB_ART_AUTO)
+    return q == SB_ART_HIGH;
 #if SB_IMG_HIQ
   return 1;
 #elif SB_WEBOS
@@ -1898,6 +1923,8 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
         const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
         for (int i = 0; i < 6; i++)
           replace_in(buf, cap, k[i], "/t/p/w500/");
+        if (artFine)
+          replace_in(buf, cap, "/t/p/w500/", "/t/p/w780/");
       }
     } else if (find_in(buf, "images.metahub.space/poster/")) {
       replace_in(buf, cap, "/poster/small/", "/poster/medium/");
@@ -1910,7 +1937,8 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
     return buf;
   }
   if (sb_is_imdb(it->id)) {
-    snprintf(buf, cap, "https://images.metahub.space/poster/medium/%s/img", it->id);
+    snprintf(buf, cap, "https://images.metahub.space/poster/%s/%s/img",
+             sb_art_quality() == SB_ART_HIGH ? "large" : "medium", it->id);
     return buf;
   }
   if (sb_is_channel(it) && it->logo[0]) {
