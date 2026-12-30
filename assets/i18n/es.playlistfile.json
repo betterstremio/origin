@@ -1,0 +1,12 @@
+{
+  "Its copy here is gone: choose the file again": "Su copia ya no está aquí: vuelve a elegir el archivo",
+  "An M3U link, typed here. To add an M3U file, drop it on this window": "Un enlace M3U, escrito aquí. Para añadir un archivo M3U, suéltalo en esta ventana",
+  "Open the page and paste your M3U link, choose a playlist file or type your Xtream login": "Abre la página y pega tu enlace M3U, elige un archivo de lista o escribe tu acceso Xtream",
+  "Paste an M3U link, choose a playlist file or type an Xtream login on your phone": "Pega un enlace M3U, elige un archivo de lista o escribe un acceso Xtream en el teléfono",
+  "Scan with your phone and paste your M3U link, choose a playlist file or type your Xtream login": "Escanea con el teléfono y pega tu enlace M3U, elige un archivo de lista o escribe tu acceso Xtream",
+  "Rename playlist": "Cambiar el nombre de la lista",
+  "Or choose a file": "O elige un archivo",
+  "That file is not a list of channels": "Ese archivo no es una lista de canales",
+  "That file is one video stream, not a list of channels": "Ese archivo es una sola emisión de vídeo, no una lista de canales",
+  "Could not read the file": "No se pudo leer el archivo"
+}

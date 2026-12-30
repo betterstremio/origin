@@ -2,6 +2,8 @@
 #include "core/collections.h"
 #include "core/app.h"
 #include "core/i18n.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include "core/applog.h"
 #include "core/logseal.h"
 #include "core/sockgone.h"
@@ -42,6 +44,8 @@ static struct {
 } typed;
 static unsigned hits;
 static int (*keyFn)(const char *key), (*traktFn)(const char *key), (*iptvFn)(const char *body);
+static int (*iptvFileFn)(const char *name, const char *file, const char *text, size_t len);
+static int fileBusy; /* (under mu) a playlist file is coming in: one at a time, as each is held whole */
 
 /* the pages speak the app's language: its translations of these, taken when a screen asks for the server
    (the server thread never reads the dictionaries, which a language change rebuilds) */
@@ -86,7 +90,11 @@ static const char *PK[] = {
   "Add the login",
   "Added. You can close this page.",
   "That is not a playlist link or a login the TV can use.",
-  "The TV keeps up to 3 playlists. Remove one in Settings first."
+  "The TV keeps up to 3 playlists. Remove one in Settings first.",
+  "Or choose a file",
+  "That file is not a list of channels",
+  "That file is one video stream, not a list of channels",
+  "Could not save the playlist"
 };
 #define NPK (int)(sizeof PK / sizeof PK[0])
 static struct {
@@ -301,6 +309,34 @@ static void tmdb_page(Buf *b) {
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
   b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
 }
+/* a playlist's file is sent as it is chosen: the name typed and its own in two lines, then its text. No more of a very
+   large one than is kept (IPTV_MAX_BYTES, and one byte that says there was more) */
+static void iptv_file_js(Buf *b) {
+  char max[24];
+  snprintf(max, sizeof max, "%u", IPTV_MAX_BYTES + 1);
+  b_s(b, "document.getElementById(\"f\").onchange=function(){var i=this,f=i.files[0],s=document.getElementById(\"fs\");"
+         "if(!f)return;var x=new XMLHttpRequest();s.textContent=");
+  js(b, pt("Checking\xe2\x80\xa6"));
+  b_s(b, ";x.open(\"POST\",location.pathname+\"/file\");"
+         "x.upload.onprogress=function(e){if(e.lengthComputable)s.textContent=");
+  js(b, pt("Checking\xe2\x80\xa6"));
+  b_s(b,
+      "+\" \"+Math.floor(e.loaded*100/e.total)+\"%\";};x.onload=function(){i.value=\"\";s.textContent=x.status===204?");
+  js(b, pt("Added. You can close this page."));
+  b_s(b, ":x.status===507?");
+  js(b, pt("The TV keeps up to 3 playlists. Remove one in Settings first."));
+  b_s(b, ":x.status===415?");
+  js(b, pt("That file is one video stream, not a list of channels"));
+  b_s(b, ":x.status===400?");
+  js(b, pt("That file is not a list of channels"));
+  b_s(b, ":");
+  js(b, pt("Could not save the playlist"));
+  b_s(b, ";};x.onerror=function(){i.value=\"\";s.textContent=");
+  js(b, pt("Can\xe2\x80\x99t reach the TV"));
+  b_s(b, ";};x.send(new Blob([v(\"n\")+\"\\n\"+f.name.replace(/[\\r\\n]+/g,\" \")+\"\\n\",f.slice(0,");
+  b_s(b, max);
+  b_s(b, ")]));};");
+}
 static void iptv_page(Buf *b) {
   head(b, pt("Live TV playlists"));
   b_s(b, "<h1>");
@@ -315,7 +351,9 @@ static void iptv_page(Buf *b) {
   hx(b, pt("Playlist link"));
   b_s(b, "\"><button id=\"b\">");
   hx(b, pt("Add the link"));
-  b_s(b, "</button><p></p><h1>");
+  b_s(b, "</button><p></p><p>");
+  hx(b, pt("Or choose a file"));
+  b_s(b, " (.m3u, .m3u8)</p><input id=\"f\" type=\"file\"><small id=\"fs\"></small><p></p><h1>");
   hx(b, pt("Xtream login"));
   b_s(b,
       "</h1><input id=\"h\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
@@ -342,8 +380,9 @@ static void iptv_page(Buf *b) {
   b_s(b,
       ";};x.send(t);}"
       "document.getElementById(\"b\").onclick=function(){send(\"m3u\\n\"+v(\"n\")+\"\\n\"+v(\"u\"));};"
-      "document.getElementById(\"c\").onclick=function(){send(\"xtream\\n\"+v(\"n\")+\"\\n\"+v(\"h\")+\"\\n\"+v(\"x\")+\"\\n\"+document.getElementById(\"w\").value);};"
-      "</script></body></html>");
+      "document.getElementById(\"c\").onclick=function(){send(\"xtream\\n\"+v(\"n\")+\"\\n\"+v(\"h\")+\"\\n\"+v(\"x\")+\"\\n\"+document.getElementById(\"w\").value);};");
+  iptv_file_js(b);
+  b_s(b, "</script></body></html>");
 }
 static void trakt_page(Buf *b) {
   head(b, pt("Ratings and reviews"));
@@ -474,6 +513,60 @@ static void col_set(int fd, const char *got, size_t have, long want) {
   pthread_mutex_unlock(&mu);
   reply(fd, 204, NULL, NULL, 0);
 }
+/* a playlist's file (iptv_file_js): its start is held, what comes after that is read and dropped, so that whoever sends
+   all of a large one gets an answer too */
+#define FILE_HEAD 1200 /* the two names before the text */
+#define FILE_KEEP (IPTV_MAX_BYTES + 1 + FILE_HEAD)
+#define FILE_MAX (256L << 20)
+static int iptv_file_in(int fd, const char *got, size_t have, size_t want,
+                        int (*fn)(const char *name, const char *file, const char *text, size_t len)) {
+  size_t keep = want < FILE_KEEP ? want : FILE_KEEP, n = have < keep ? have : keep;
+  char *t = malloc(keep + 1), drop[4096];
+  if (!t)
+    return 500;
+  memcpy(t, got, n);
+  while (n < want) {
+    size_t room = n < keep ? keep - n : want - n < sizeof drop ? want - n : sizeof drop;
+    ssize_t r = recv(fd, n < keep ? t + n : drop, room, 0);
+    if (r < 0 && errno == EINTR)
+      continue;
+    if (r <= 0)
+      break;
+    n += (size_t)r;
+  }
+  t[n < keep ? n : keep] = 0;
+  char *file = NULL, *text = NULL;
+  size_t head = keep < FILE_HEAD ? keep : FILE_HEAD;
+  if (n >= want && (file = memchr(t, '\n', head)) && (text = memchr(file + 1, '\n', head - (size_t)(file + 1 - t))))
+    *file++ = *text++ = 0;
+  int r = text ? fn(t, file, text, keep - (size_t)(text - t)) : IPTV_FILE_NOT_A_LIST;
+  free(t);
+  return r == IPTV_FILE_TAKEN        ? 204
+         : r == IPTV_FILE_HLS        ? 415
+         : r == IPTV_FILE_NO_ROOM    ? 507
+         : r == IPTV_FILE_NOT_A_LIST ? 400
+                                     : 500;
+}
+static void iptv_file(int fd, const char *got, size_t have, long want) {
+  if (want <= 0 || want > FILE_MAX) {
+    reply(fd, want > 0 ? 413 : 400, NULL, NULL, 0);
+    return;
+  }
+  pthread_mutex_lock(&mu);
+  int busy = fileBusy;
+  fileBusy = 1;
+  int (*fn)(const char *, const char *, const char *, size_t) = iptvFileFn;
+  pthread_mutex_unlock(&mu);
+  if (busy) {
+    reply(fd, 503, NULL, NULL, 0);
+    return;
+  }
+  int code = fn ? iptv_file_in(fd, got, have, (size_t)want, fn) : 500;
+  pthread_mutex_lock(&mu);
+  fileBusy = 0;
+  pthread_mutex_unlock(&mu);
+  reply(fd, code, NULL, NULL, 0);
+}
 char *httpd_take_collections(void) {
   pthread_mutex_lock(&mu);
   char *t = colPend;
@@ -592,7 +685,7 @@ static void handle(int fd) {
   char *target = sp1 + 1, *q = strchr(target, '?');
   if (q)
     *q++ = 0;
-  /* /t/<token>, then nothing, /q, /tmdb, /tmdb/set, /trakt, /trakt/set, /iptv or /iptv/set */
+  /* /t/<token>, then nothing, /q, /tmdb, /tmdb/set, /trakt, /trakt/set, /iptv, /iptv/set or /iptv/file */
   const char *rest = NULL;
   if (!strncmp(target, "/t/", 3) && strlen(target) >= 19 && !strncmp(target + 3, tok, 16)) {
     rest = target + 19;
@@ -604,8 +697,8 @@ static void handle(int fd) {
         rest = NULL;
     } else if (*rest && strcmp(rest, "/q") && strcmp(rest, "/tmdb") && strcmp(rest, "/tmdb/set") &&
                strcmp(rest, "/trakt") && strcmp(rest, "/trakt/set") && strcmp(rest, "/iptv") &&
-               strcmp(rest, "/iptv/set") && strcmp(rest, "/collections") && strcmp(rest, "/collections/set") &&
-               strcmp(rest, "/collections/clear"))
+               strcmp(rest, "/iptv/set") && strcmp(rest, "/iptv/file") && strcmp(rest, "/collections") &&
+               strcmp(rest, "/collections/set") && strcmp(rest, "/collections/clear"))
       rest = NULL;
   }
   if (!rest && !post && !strcmp(target, "/logs")) {
@@ -615,12 +708,17 @@ static void handle(int fd) {
     pthread_mutex_unlock(&mu);
   } /* the log has a plain address too: the token changes at every launch, and a test script must find it by itself */
   int keyPost = rest && (!strcmp(rest, "/tmdb/set") || !strcmp(rest, "/trakt/set") || !strcmp(rest, "/iptv/set"));
-  if (!rest || post != (keyPost || !strcmp(rest, "/collections/set") || !strcmp(rest, "/collections/clear"))) {
+  if (!rest || post != (keyPost || !strcmp(rest, "/iptv/file") || !strcmp(rest, "/collections/set") ||
+                        !strcmp(rest, "/collections/clear"))) {
     reply(fd, 404, NULL, NULL, 0);
     return;
   }
   if (!strcmp(rest, "/collections/set")) {
     col_set(fd, req + bodyAt, got - bodyAt, want);
+    return;
+  }
+  if (!strcmp(rest, "/iptv/file")) {
+    iptv_file(fd, req + bodyAt, got - bodyAt, want);
     return;
   }
   if (!strcmp(rest, "/collections/clear")) {
@@ -953,6 +1051,11 @@ void httpd_set_key_handler(int (*fn)(const char *key)) {
 void httpd_set_iptv_handler(int (*fn)(const char *body)) {
   pthread_mutex_lock(&mu);
   iptvFn = fn;
+  pthread_mutex_unlock(&mu);
+}
+void httpd_set_iptv_file_handler(int (*fn)(const char *name, const char *file, const char *text, size_t len)) {
+  pthread_mutex_lock(&mu);
+  iptvFileFn = fn;
   pthread_mutex_unlock(&mu);
 }
 void httpd_set_trakt_handler(int (*fn)(const char *key)) {

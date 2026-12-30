@@ -486,6 +486,45 @@ nomem:
   return -1;
 }
 
+int iptv_is_hls(const char *text, size_t len) {
+  const char *p = text, *end = text + (len < 64 * 1024 ? len : 64 * 1024); /* (its tags come first) */
+  while (p < end) {
+    if (line_starts_ci(p, end, "#EXT-X-TARGETDURATION:") || line_starts_ci(p, end, "#EXT-X-STREAM-INF:"))
+      return 1;
+    while (p < end && *p != '\n' && *p != '\r')
+      p++;
+    while (p < end && is_ws((unsigned char)*p) + (*p == '\n') + (*p == '\r'))
+      p++;
+  }
+  return 0;
+}
+int iptv_header_guide(const char *text, size_t len, char *out, size_t cap) {
+  const char *p = text, *end = text + len;
+  if (len >= 3 && !memcmp(p, "\xef\xbb\xbf", 3))
+    p += 3;
+  while (p < end && (is_ws((unsigned char)*p) || *p == '\n' || *p == '\r'))
+    p++;
+  if (!line_starts_ci(p, end, "#EXTM3U"))
+    return 0;
+  for (p += 7; p < end && *p != '\n' && *p != '\r'; p++) {
+    if (!is_ws((unsigned char)p[-1]) || !(line_starts_ci(p, end, "x-tvg-url=") || line_starts_ci(p, end, "url-tvg=")))
+      continue;
+    p = (const char *)memchr(p, '=', (size_t)(end - p)) + 1;
+    char q = p < end && (*p == '"' || *p == '\'') ? *p++ : 0;
+    const char *a = p;
+    while (p < end && *p != '\n' && *p != '\r' && !(*p == ',' && line_scheme_ok(p + 1, end)) &&
+           (q ? *p != q : !is_ws((unsigned char)*p)))
+      p++;
+    if ((size_t)(p - a) < cap) {
+      clean(a, p, out, cap);
+      if (iptv_url_ok(out))
+        return 1;
+    }
+    p--;
+  }
+  return 0;
+}
+
 static const char *at(const IptvList *l, unsigned off) {
   return l->arena + off;
 }

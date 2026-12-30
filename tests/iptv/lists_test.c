@@ -1,6 +1,8 @@
 /* The playlists kept for Live TV (core/iptv_lists.c) with the store, the network and the cache stubbed: a playlist kept
    from an earlier run answers with no network, adding by link, login and phone, the rows and their pages, a channel's
-   details and stream, ids that stay the same through a fetch, a failed fetch that keeps the copy, removal. */
+   details and stream, ids that stay the same through a fetch, a failed fetch that keeps the copy, removal; and a
+   playlist from a file: kept, replaced by a file of the same name, renamed, never fetched, said when its copy is gone.
+ */
 #include "core/iptv_lists.h"
 #include "core/iptv.h"
 #include "core/iptv_guide.h"
@@ -148,6 +150,13 @@ static void *httpHandler;
 void httpd_set_iptv_handler(int (*fn)(const char *body)) {
   httpHandler = (void *)fn;
 }
+static void *fileHandler;
+void httpd_set_iptv_file_handler(int (*fn)(const char *name, const char *file, const char *text, size_t len)) {
+  fileHandler = (void *)fn;
+}
+void plat_thread_background(int nice) {
+  (void)nice;
+}
 const char *T(const char *en) {
   return en;
 }
@@ -210,8 +219,133 @@ void itemlist_free(ItemList *l) {
   free(l);
 }
 static const char *LID = "aaaaaaaa";
+static int send_file(const char *name, const char *file, const char *text) {
+  return iptv_from_file(name, file, text, strlen(text));
+}
+static int there(const char *id) { /* the kept text of a playlist from a file */
+  char p[300];
+  snprintf(p, sizeof p, "%s/iptv-%s.m3u", dir, id);
+  return access(p, F_OK) == 0;
+}
+/* two playlists are kept when this begins, and when it ends */
+static void files(void) {
+  IptvInfo in;
+  int fetched = fetches;
+  char *a = playlist(6, 0, 1), *b = playlist(9, 1, 2);
+  CHECK(iptv_count() == 2);
+  CHECK(send_file("", "x.m3u", "<html>nothing</html>") == IPTV_FILE_NOT_A_LIST);
+  CHECK(send_file("", "x.m3u", "#EXTM3U\n#EXTINF:-1,Here\nchannels/one.ts\n") == IPTV_FILE_NOT_A_LIST);
+  CHECK(send_file("", "x.m3u8", "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttp://h/1.ts\n") == IPTV_FILE_HLS);
+  CHECK(iptv_from_file("", "x.m3u", "", 0) == IPTV_FILE_NOT_A_LIST);
+  failWrite = 1;
+  CHECK(send_file("", "x.m3u", a) == IPTV_FILE_NOT_SAVED);
+  failWrite = 0;
+  iptv_tick(1);
+  CHECK(iptv_count() == 2);
 
-int main(void) {
+  /* taken in by the next frame, named after the file; a name typed goes first; the same file sent twice is one */
+  CHECK(send_file("", "C:\\Lists\\My channels.v2.m3u", a) == IPTV_FILE_TAKEN && iptv_count() == 2);
+  CHECK(send_file("", "/lists/My channels.v2.m3u", a) == IPTV_FILE_TAKEN);
+  CHECK(send_file("", "other.m3u", a) == IPTV_FILE_NO_ROOM);
+  unsigned pg = iptv_phone_generation();
+  iptv_tick(1);
+  CHECK(iptv_count() == 3 && iptv_phone_generation() == pg + 1 && iptv_info(2, &in) && in.file && !in.refreshing);
+  CHECK(!strcmp(in.name, "My channels.v2") && in.channels == 6 && in.state == IPTV_OK && there(in.id));
+  char id[9], ch[64];
+  snprintf(id, sizeof id, "%s", in.id);
+  CHECK(iptv_info(0, &in) && !in.file);
+  IptvChoice c = { .favorite = 1 };
+  Item it;
+  CHECK(iptv_customize(id, 0, 0, &c) && iptv_item(id, 0, 0, &it));
+  snprintf(ch, sizeof ch, "%s", it.id);
+
+  /* never asked of the network, neither when it is old nor by Refresh; not a failed one */
+  iptv_refresh_now();
+  for (int i = 0; i < 6; i++) {
+    iptv_tick(0);
+    if (fetchCb)
+      answer_fetch(0, NULL);
+    CHECK(strncmp(lastFetchUrl, "file:", 5));
+  }
+  CHECK(iptv_info(2, &in) && in.state == IPTV_OK && !in.refreshing && in.channels == 6);
+  CHECK(fetches == fetched + 2); /* (the two links) */
+
+  /* chosen again: the new channels, the same playlist with its favourites; there is room for that with three kept */
+  CHECK(send_file("Sofa", "My channels.v2.m3u", b) == IPTV_FILE_TAKEN);
+  iptv_tick(1);
+  CHECK(iptv_count() == 3 && iptv_info(2, &in) && !strcmp(in.id, id) && !strcmp(in.name, "Sofa") && in.channels == 9);
+  CHECK(iptv_channel_favorite(ch, -1) == 1);
+  cJSON *m = iptv_meta(ch);
+  char *t = m ? cJSON_PrintUnformatted(m) : NULL;
+  CHECK(t && strstr(t, "?t=2"));
+  free(t);
+  cJSON_Delete(m);
+
+  /* a new name, for any playlist */
+  CHECK(iptv_rename(id, "  Living room ") && iptv_info(2, &in) && !strcmp(in.name, "Living room"));
+  CHECK(!iptv_rename(id, "  ") && !iptv_rename("nope", "x"));
+  failWrite = 1;
+  CHECK(!iptv_rename(id, "Lost") && iptv_info(2, &in) && !strcmp(in.name, "Living room"));
+  failWrite = 0;
+
+  /* removed: its text goes too */
+  iptv_remove(id);
+  CHECK(iptv_count() == 2 && !there(id) && !iptv_meta(ch));
+
+  /* the guide its first line names is fetched; a long name is not cut inside a letter */
+  char g[400], longName[200] = "";
+  snprintf(g, sizeof g, "#EXTM3U x-tvg-url=\"https://tv.example/file.xml,https://b.example/2.xml\"\n%s",
+           strchr(a, '\n') + 1);
+  for (int i = 0; i < 40; i++)
+    strcat(longName, "\xc3\xa9");
+  strcat(longName, ".m3u8");
+  CHECK(send_file("", longName, g) == IPTV_FILE_TAKEN);
+  iptv_tick(0);
+  CHECK(iptv_info(2, &in) && in.guideState == 1 && !strcmp(lastFetchUrl, "https://tv.example/file.xml"));
+  CHECK(strlen(in.name) == 62);
+  answer_fetch(0, NULL);
+  iptv_remove(in.id);
+  free(a);
+  free(b);
+
+  /* more than is kept: the start of it */
+  size_t cap = IPTV_MAX_BYTES + 4000000, o = 0;
+  char *big = malloc(cap);
+  for (int i = 0; o + 1200 < cap; i++)
+    o += (size_t)snprintf(big + o, cap - o, "#EXTINF:-1 tvg-logo=\"http://l/%0900d.png\",Big %d\nhttp://b/%d.ts\n", i,
+                          i, i);
+  CHECK(iptv_from_file("", "big.m3u", big, o) == IPTV_FILE_TAKEN);
+  free(big);
+  iptv_tick(1);
+  CHECK(iptv_info(2, &in) && in.truncated && in.channels > 10000 && in.file && there(in.id));
+  iptv_remove(in.id);
+  CHECK(iptv_count() == 2);
+}
+/* a later start of the app, in a process of its own: the file's playlist reads its kept text with no network; without
+   it, its row says so */
+static int again(const char *data, int gone) {
+  snprintf(dir, sizeof dir, "%s", data);
+  IptvInfo in;
+  CatalogDef defs[40];
+  CHECK(iptv_count() == 1 && iptv_info(0, &in) && in.file && !strcmp(in.name, "Kept file"));
+  CHECK(gone ? in.state == IPTV_FILE_GONE && !in.channels : in.state == IPTV_OK && in.channels == 6);
+  int n = iptv_live_defs(defs, 40, "");
+  iptv_tick(0);
+  CHECK(fetches == 0 && iptv_info(0, &in));
+  CHECK(gone ? in.state == IPTV_FILE_GONE && !in.channels : in.state == IPTV_OK && n == 3);
+  if (gone) { /* chosen again: there again */
+    char *a = playlist(6, 0, 1);
+    CHECK(send_file("", "kept.m3u", a) == IPTV_FILE_TAKEN);
+    free(a);
+    iptv_tick(0);
+    CHECK(iptv_count() == 1 && iptv_info(0, &in) && in.state == IPTV_OK && in.channels == 6);
+  }
+  return fails != 0;
+}
+
+int main(int argc, char **argv) {
+  if (argc > 2)
+    return again(argv[1], atoi(argv[2]));
   snprintf(dir, sizeof dir, "/tmp/iptv_lists_test_%d", (int)getpid());
   mkdir(dir, 0700);
   /* a playlist kept from an earlier run: its file and its copy */
@@ -602,7 +736,7 @@ int main(void) {
   /* the phone page: checked on its thread, added by the main thread */
   CHECK(iptv_from_phone("m3u\nName\nhttp://phone.example/l.m3u") == -2); /* (no room: three are kept) */
   iptv_phone_ready();
-  CHECK(httpHandler != NULL);
+  CHECK(httpHandler != NULL && fileHandler == (void *)iptv_from_file);
   char delId[9];
   CHECK(iptv_info(2, &in));
   snprintf(delId, sizeof delId, "%s", in.id);
@@ -653,6 +787,7 @@ int main(void) {
   CHECK(iptv_count() == 2 && iptv_meta(firstId) == NULL);
   iptv_remove("zzzzzzzz");
   CHECK(iptv_count() == 2);
+  files();
 
   /* what is kept holds the addresses, in a file of its own; the store (state.json) was never given any */
   CHECK(storeSets == 0);
@@ -664,7 +799,25 @@ int main(void) {
   buf[got_n] = 0;
   CHECK(strstr(buf, "http://phone.example:99/get.php") != NULL && !strstr(buf, "kept.example"));
   unlink(path);
-  rmdir(dir);
+  for (int gone = 0; gone < 2; gone++) {
+    char text[300], cmd[800];
+    snprintf(text, sizeof text, "%s/iptv-0badf00d.m3u", dir);
+    f = fopen(path, "wb");
+    fputs("[{\"id\":\"0badf00d\",\"name\":\"Kept file\",\"url\":\"file:kept.m3u\",\"at\":1000,\"n\":6}]", f);
+    fclose(f);
+    char *six = playlist(6, 0, 1);
+    f = fopen(text, "wb");
+    fputs(six, f);
+    fclose(f);
+    free(six);
+    if (gone)
+      unlink(text);
+    snprintf(cmd, sizeof cmd, "'%s' '%s' %d", argv[0], dir, gone);
+    CHECK(system(cmd) == 0);
+    unlink(text);
+    unlink(path);
+  }
+  CHECK(rmdir(dir) == 0); /* (nothing left behind) */
   if (fails) {
     fprintf(stderr, "%d check(s) failed\n", fails);
     return 1;

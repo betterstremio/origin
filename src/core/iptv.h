@@ -41,6 +41,12 @@ typedef struct {
    0 when the text is no playlist, -1 when memory ran out (out is then empty). Free with iptv_free. */
 int iptv_parse(const char *text, size_t len, const char *listId, IptvList *out);
 void iptv_free(IptvList *l);
+/* 1 when the text is one HLS stream (a film or a channel cut in pieces), which also begins with #EXTM3U: not a list of
+   channels. Told by the two tags one of them must have: lists of channels carry other #EXT-X- lines of their makers' */
+int iptv_is_hls(const char *text, size_t len);
+/* the guide's address in the list's first line (#EXTM3U x-tvg-url="..." or url-tvg="..."; the first of several): 1 and
+   it in out, or 0 */
+int iptv_header_guide(const char *text, size_t len, char *out, size_t cap);
 const char *iptv_name(const IptvList *l, int i);
 const char *iptv_logo(const IptvList *l, int i);
 const char *iptv_url(const IptvList *l, int i);

@@ -17,5 +17,10 @@ void settings_ui_size_apply(int pct); /* Interface size / Text size, in percent 
 #if SB_WINDOWED
 void settings_ui_size_step(int dir); /* Command or Control with + (1), - (-1) or 0 (0) */
 #endif
+#if SB_WINDOWED
+int settings_playlist_file(const char *path); /* a file dropped on the window: 1 when it is a playlist's by its name,
+                                                 which is then read and added for Live TV */
+void settings_playlist_file_tick(void); /* every frame: says how that went */
+#endif
 /* the USB notices: Playback, the USB drive's row */ /* the update notice: About, its first row */
 #endif

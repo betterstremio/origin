@@ -1285,7 +1285,9 @@ int main(int argc, char **argv) {
       } else if (e.type == SDL_TEXTINPUT)
         app_text(e.text.text);
       else if (e.type == SDL_DROPFILE || e.type == SDL_DROPTEXT) {
-#if !SB_WINDOWED
+#if SB_WINDOWED
+        if (e.type != SDL_DROPFILE || !settings_playlist_file(e.drop.file))
+#else
         if (e.drop.file && !SDL_strncasecmp(e.drop.file, "origin:", 7))
 #endif
           app_link(e.drop.file);
@@ -1760,6 +1762,9 @@ int main(int argc, char **argv) {
         app_open_external(getenv("SB_OPEN"), "");
     }
     app_link_tick();
+#if SB_WINDOWED
+    settings_playlist_file_tick();
+#endif
 #if SB_SHORTCUTS
     shortcuts_tick();
 #endif

@@ -353,8 +353,36 @@ static void garbage(void) {
   }
 }
 
+static int header_guide(const char *t, char *out) { /* (the text ends where its memory does) */
+  size_t n = strlen(t);
+  char *m = malloc(n ? n : 1);
+  memcpy(m, t, n);
+  (void)iptv_is_hls(m, n);
+  int r = iptv_header_guide(m, n, out, 64);
+  free(m);
+  return r;
+}
+static void file_heads(void) {
+  char g[64];
+  CHECK(header_guide("#EXTM3U x-tvg-url=\"http://g/a.xml.gz\" m3u-autoload=1\n#EXTINF:-1,A\nhttp://a/1\n", g) &&
+        !strcmp(g, "http://g/a.xml.gz"));
+  CHECK(header_guide("\xef\xbb\xbf#EXTM3U cache=5 URL-TVG='https://g/b?x=1,2,http://g/c'\r\n", g) &&
+        !strcmp(g, "https://g/b?x=1,2"));
+  CHECK(header_guide("#EXTM3U url-tvg=\"\" x-tvg-url=http://g/d", g) && !strcmp(g, "http://g/d"));
+  CHECK(!header_guide("#EXTM3U\n#EXTINF:-1 x-tvg-url=\"http://g/e\",A\nhttp://a/1\n", g));
+  CHECK(!header_guide("#EXTM3U x-tvg-url=\"guide.xml\"\n", g) && !header_guide("#EXTM3U x-tvg-url=", g));
+  CHECK(
+      !header_guide("#EXTM3U x-tvg-url=\"http://g/0123456789012345678901234567890123456789012345678901234567890\"", g));
+  CHECK(!header_guide("", g) && !header_guide("#EXTM3", g) && !header_guide("x-tvg-url=http://g/f", g));
+#define HLS(t) iptv_is_hls(t, strlen(t))
+  CHECK(HLS("#EXTM3U\r\n#EXT-X-VERSION:3\r\n#EXT-X-TARGETDURATION:6\r\n#EXTINF:6,\r\na.ts\r\n"));
+  CHECK(HLS("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://a/1.m3u8\n"));
+  CHECK(!HLS("#EXTM3U\n#EXTINF:-1,A #EXT-X-STREAM-INF:\n#EXT-X-SESSION-DATA:X=1\nhttp://a/1.m3u8\n") && !HLS(""));
+}
+
 int main(void) {
   basics();
+  file_heads();
   line_ends_and_bom();
   attribute_forms();
   odd_lines();
