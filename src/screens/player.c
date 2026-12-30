@@ -605,6 +605,7 @@ static struct {
   int subEnc; /* the code page the chosen external subtitle is read in when it is not UTF-8: a SUBS_CS_ value */
   double subDelay;
   VidTrack emb[EMB_MAX];
+  unsigned long long embBad; /* those (by idx) whose lines could not be read: not chosen by itself again */
   int nEmb;
   int subAutoReady;
   enum { SUB_SEARCH, SUB_INTERIM, SUB_AUTO_PICKED, SUB_MANUAL } subMode;
@@ -1573,7 +1574,7 @@ static int sub_lang_shown(const char *lang) {
       if (!cJSON_IsString(entry) || !*entry->valuestring)
         continue;
       any = 1;
-      if (subs_lang_match(lang, entry->valuestring))
+      if (subs_lang_reads(entry->valuestring, lang))
         return 1;
     }
     return !any;
@@ -1590,7 +1591,7 @@ static int sub_lang_shown(const char *lang) {
     if (!mine[i] || !*mine[i])
       continue;
     any = 1;
-    if (subs_lang_match(lang, mine[i]))
+    if (subs_lang_reads(mine[i], lang))
       return 1;
   }
   return !any;
@@ -2051,9 +2052,16 @@ static void sub_check(void) {
         video_select_text(-1);
         SL.tv = 0;
       }
-      toast(T("Subtitle extraction failed"), 3000, NULL);
       snprintf(P.curSub, sizeof P.curSub, "off");
       mkv_select(mkv, -1);
+      if (P.subMode != SUB_MANUAL && n >= 0 && n < 64) { /* the app's own choice: it looks for another one */
+        P.embBad |= 1ULL << n;
+        P.subMode = SUB_SEARCH;
+        P.tm.subDone = 1; /* (the series' remembered track was this one, or was not found) */
+        auto_sub();
+      }
+      if (!strcmp(P.curSub, "off"))
+        toast(T("Subtitle extraction failed"), 3000, NULL);
     }
     refresh_tray(4);
   } else if (!st && SL.wait && !SL.tv && now_() - (SL.ready ? SL.waitAt : SL.at) > 6 && k >= 0 && embKind[k] == 1 &&
@@ -2209,6 +2217,13 @@ static int tm_auto_sub(void) {
   return 0;
 }
 static void audio_lang_now(char *out, size_t cap);
+static int emb_usable(VidTrack *out) { /* the file's tracks the app may choose by itself */
+  int n = 0;
+  for (int i = 0; i < P.nEmb; i++)
+    if (P.emb[i].idx < 0 || P.emb[i].idx > 63 || !(P.embBad >> P.emb[i].idx & 1))
+      out[n++] = P.emb[i];
+  return n;
+}
 /* "Forced subtitles": when nothing else was found (or Subtitles is Off), the file's forced track in the language of the
    sound playing. 1 when it decides: that track on, or the file's list still to come */
 static int auto_forced_sub(void) {
@@ -2216,7 +2231,8 @@ static int auto_forced_sub(void) {
     return 0;
   char audio[32];
   audio_lang_now(audio, sizeof audio);
-  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
+  VidTrack emb[EMB_MAX];
+  const VidTrack *track = find_forced_sub(emb, emb_usable(emb), audio);
   if (!track)
     return *audio && wait_for_embedded_sub(P.embKnown);
   fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
@@ -2252,8 +2268,12 @@ static void auto_sub(void) {
   }
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
+  VidTrack emb[EMB_MAX];
+  int nEmb = emb_usable(emb);
+  char audio[32];
+  audio_lang_now(audio, sizeof audio);
   if (fileFirst) {
-    const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
+    const VidTrack *track = file_first_track(emb, nEmb, want);
     if (track) {
       set_emb_sub(track->idx, SUB_AUTO_PICKED);
       return;
@@ -2261,14 +2281,17 @@ static void auto_sub(void) {
     if (wait_for_embedded_sub(!P.embMayGrow) || P.subMode == SUB_INTERIM)
       return;
   }
-  for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
+  for (const char *w = want; w; w = subs_lang_after(want, w)) {
     if (P.adxUsePreference && auto_preferred(w))
       return;
     if (P.subMode == SUB_INTERIM)
       return;
     if (!fileFirst) {
-      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
-      if (track) {
+      const VidTrack *track = w == want ? find_embedded_sub(emb, nEmb, w) : find_fallback_sub(emb, nEmb, w);
+      /* forced lines alone are enough with the sound in that language; with another one the add-ons may have it all */
+      if (SB_WINDOWED && track && track_is_partial(track) && !*audio && wait_for_embedded_sub(0))
+        return; /* (a computer's player may list the sound a moment after the file's head is read) */
+      if (track && (!track_is_partial(track) || !*audio || subs_lang_match(audio, w))) {
         int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
         fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
                 interim ? "waiting for preferred add-on" : "in file", track->lang);
@@ -2296,8 +2319,15 @@ static void auto_sub(void) {
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
       return;
   }
-  if (P.subMode == SUB_SEARCH && !P.adxRetryAt && !P.extRetryAt) /* (a list asked again may still have the language) */
-    auto_forced_sub();
+  if (P.subMode != SUB_SEARCH || P.adxRetryAt || P.extRetryAt) /* (a list asked again may still have the language) */
+    return;
+  const VidTrack *part = file_first_track(emb, nEmb, want);
+  if (part) { /* nobody has the whole: the forced lines of the file */
+    fprintf(stderr, "[subs] auto: only a part, in file -> embedded/%s\n", part->lang);
+    set_emb_sub(part->idx, SUB_AUTO_PICKED);
+    return;
+  }
+  auto_forced_sub();
 }
 /* a trailer's captions (IMDb's or YouTube's): handed over with the trailer, read when the CC button turns them on */
 static TrailerSub trSubs[TRAILER_MAX_SUBS], trNext[TRAILER_MAX_SUBS];
@@ -2844,8 +2874,8 @@ static void sync_tick(void) {
     sync_by_ref("not a file whose tracks can be read");
     return;
   }
-  MkvTrack tr[16];
-  int nt = listed ? mkv_tracks(mkv, tr, 16) : 0, ntext = 0;
+  MkvTrack tr[EMB_MAX];
+  int nt = listed ? mkv_tracks(mkv, tr, EMB_MAX) : 0, ntext = 0;
   double lo = SY.center - SYNC_BEHIND_S, hi = SY.center + SYNC_AHEAD_S;
   int best = -1, bestN = 0;
   for (int i = 0; i < nt; i++) {
@@ -3050,14 +3080,16 @@ static int want_order(const char *out[4]) {
 }
 /* how much a track is wanted, for every place that picks one: this series' own track (its language, its label among
    those) above everything, then the app's languages in their order (a language always above the file's own default
-   flag, def), then the flag alone; 0 when none of those. The order of the app's languages is never changed by what a
-   series remembers: a track of neither stays where it was */
+   flag, def), then the flag alone; 0 when none of those, -1 for a commentary or a description of the picture. The order
+   of the app's languages is never changed by what a series remembers: a track of neither stays where it was */
 static int audio_rank(const char *const *want, int nw, const char *lang, const char *name, int def) {
   tm_load();
   const TmCand candidate = { lang, name, NULL, 0 };
   int own = P.tm.aOn ? tm_match_score(&P.tm.a, &candidate) : 0;
   if (own)
     return 10 + 2 * (own - 1) + def;
+  if (track_is_comment(name))
+    return -1; /* (below every other track, flagged as the default or not) */
   for (int k = 0; k < nw; k++)
     if (lang_match(lang, want[k]))
       return 2 * (4 - k) + def;
@@ -5722,7 +5754,8 @@ static void tray_data(void) {
           for (int i = 0; i < P.nEmb; i++) {
             char k[16];
             snprintf(k, sizeof k, "emb:%d", P.emb[i].idx);
-            if (!sub_lang_shown(P.emb[i].lang) && strcmp(P.curSub, k))
+            const char *said = track_lang(&P.emb[i]); /* (Brazil's, when only its name says so) */
+            if (!sub_lang_shown(strcmp(said, "pob") ? P.emb[i].lang : said) && strcmp(P.curSub, k))
               continue; /* (Subtitles shown: the one on stays) */
             x = col_add(c1, 4);
             emb_label(i, x->lb, 200);
