@@ -1,4 +1,8 @@
 {
   "Seek previews": "Aperçu sur la barre de lecture",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Affiche des images lors du déplacement dans les fichiers compatibles. Consomme plus de données et de mémoire."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Affiche des images lors du déplacement dans les fichiers compatibles. Consomme plus de données et de mémoire.",
+  "Preview size": "Taille des aperçus",
+  "Small": "Petite",
+  "Large": "Grande",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Grande : la scène au milieu de l’écran, avec la précédente et la suivante à côté"
 }

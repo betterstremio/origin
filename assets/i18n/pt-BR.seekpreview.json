@@ -1,4 +1,8 @@
 {
   "Seek previews": "Miniaturas ao avançar e voltar",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Mostra imagens em arquivos compatíveis. Consome mais dados e memória."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Mostra imagens em arquivos compatíveis. Consome mais dados e memória.",
+  "Preview size": "Tamanho das miniaturas",
+  "Small": "Pequeno",
+  "Large": "Grande",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Grande: a cena no centro da tela, com a anterior e a próxima ao lado"
 }

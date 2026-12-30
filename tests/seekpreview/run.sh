@@ -8,6 +8,7 @@ for fmt in mkv mp4; do
     -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,noise=alls=20:allf=t' -c:v "$codec" -crf 12 -g 25 -pix_fmt yuv420p -preset ultrafast \
     "$d/test.$fmt"
 done
+ffmpeg -v error -f lavfi -i color=blue:s=320x180:d=120:r=5 -c:v libx264 -g 25 -pix_fmt yuv420p -preset ultrafast "$d/ahead.mkv"
 python3 tests/seekpreview/decode.py "$1" "$d/test.mkv" "$d/test.mp4"
 suffix=so
 if [ "$(uname)" = Darwin ]; then suffix=dylib; fi

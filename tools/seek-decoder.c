@@ -51,20 +51,20 @@ static int sample(const AVFrame *f, int p, int x, int y, int ten) {
   return ten ? AV_RL16(row + 2 * x) >> 2 : row[x];
 }
 /* Read only the pixels needed for a small, letterboxed thumbnail. */
-static int scale_frame(const AVFrame *f, unsigned char *rgb) {
+static int scale_frame(const AVFrame *f, int tw, int th, unsigned char *rgb) {
   int ten = f->format == AV_PIX_FMT_YUV420P10LE;
   if ((!ten && f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P) || f->width <= 0 ||
       f->height <= 0 || f->width > 4096 || f->height > 4096) {
     WHY("picture not supported: pixel format %d, %dx%d", f->format, f->width, f->height);
     return 0;
   }
-  double scale = fmin((double)SP_WIDTH / f->width, (double)SP_HEIGHT / f->height);
+  double scale = fmin((double)tw / f->width, (double)th / f->height);
   int w = (int)(f->width * scale + .5), h = (int)(f->height * scale + .5);
   if (!w || !h)
     return 0;
-  memset(rgb, 0, SP_BYTES);
+  memset(rgb, 0, (size_t)tw * th * 3);
   for (int y = 0; y < h; ++y) {
-    unsigned char *p = rgb + 3 * ((y + (SP_HEIGHT - h) / 2) * SP_WIDTH + (SP_WIDTH - w) / 2);
+    unsigned char *p = rgb + 3 * ((y + (th - h) / 2) * tw + (tw - w) / 2);
     for (int x = 0; x < w; ++x) {
       int sx = x * f->width / w, sy = y * f->height / h;
       int l = 298 * (sample(f, 0, sx, sy, ten) - 16) + 128;
@@ -190,7 +190,7 @@ EXPORT int sp_need_v2(const SpFile *f) {
   int hevc = par->codec_id == AV_CODEC_ID_HEVC, deep = hevc && par->profile != AV_PROFILE_HEVC_MAIN;
   return (int)((px * (deep ? 3 : 1.5) + (hevc ? px * 4.2 : px)) / (1 << 20)) + 8;
 }
-EXPORT int sp_frame_v2(SpFile *f, double seconds, unsigned char *rgb) {
+EXPORT int sp_frame_sized_v2(SpFile *f, double seconds, int w, int h, unsigned char *rgb) {
   why[0] = 0;
   if (!isfinite(seconds) || seconds < 0 || seconds > 86400) {
     WHY("time out of range");
@@ -241,7 +241,7 @@ EXPORT int sp_frame_v2(SpFile *f, double seconds, unsigned char *rgb) {
         avcodec_send_packet(dec, NULL);
         if (avcodec_receive_frame(dec, frame) >= 0) {
           why[0] = 0;
-          ok = scale_frame(frame, rgb);
+          ok = scale_frame(frame, w, h, rgb);
         }
       }
       break;
@@ -254,6 +254,10 @@ done:
   avcodec_free_context(&dec);
   av_frame_free(&kept);
   return ok;
+}
+
+EXPORT int sp_frame_v2(SpFile *f, double seconds, unsigned char *rgb) {
+  return sp_frame_sized_v2(f, seconds, SP_WIDTH, SP_HEIGHT, rgb);
 }
 
 /* The reason for the last empty answer on this thread ("" after a good one) */

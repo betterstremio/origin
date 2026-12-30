@@ -12,6 +12,7 @@ def call(name, result, *args):
 sp_open = call('sp_open_v2', c.c_void_p, reader, c.c_void_p)
 sp_need = call('sp_need_v2', c.c_int, c.c_void_p)
 sp_frame = call('sp_frame_v2', c.c_int, c.c_void_p, c.c_double, c.c_void_p)
+sp_sized = call('sp_frame_sized_v2', c.c_int, c.c_void_p, c.c_double, c.c_int, c.c_int, c.c_void_p)
 sp_close = call('sp_close_v2', None, c.c_void_p)
 sp_why = call('sp_why_v2', c.c_char_p)
 
@@ -37,6 +38,10 @@ class Film:
         assert ok or sp_why()
         return pixels.raw if ok else None
 
+    def big(self, seconds):
+        pixels = c.create_string_buffer(480 * 270 * 3)
+        return pixels.raw if sp_sized(self.f, seconds, 480, 270, pixels) else None
+
 red = lambda p: p and p[0] > 180 and p[2] < 60
 blue = lambda p: p and p[2] > 180 and p[0] < 60
 for name in sys.argv[2:]:
@@ -48,6 +53,8 @@ for name in sys.argv[2:]:
     assert film.frame(4) is None
     film.fail = False
     assert blue(film.frame(4)), name
+    large = film.big(4) # (the last pixel too: the whole of it is drawn)
+    assert blue(large) and blue(large[-3:]), name
     sp_close(film.f)
     assert not Film(data[:32]).f and sp_why()
     print(name, 'two distinct keyframes, read failures and going on after them OK')

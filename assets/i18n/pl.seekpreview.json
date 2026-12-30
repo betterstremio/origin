@@ -1,4 +1,8 @@
 {
   "Seek previews": "Podgląd przewijania",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Pokazuje klatki podczas przewijania obsługiwanych plików. Zużywa więcej danych i pamięci."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Pokazuje klatki podczas przewijania obsługiwanych plików. Zużywa więcej danych i pamięci.",
+  "Preview size": "Rozmiar podglądu",
+  "Small": "Mały",
+  "Large": "Duży",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Duży: scena na środku ekranu, a obok poprzednia i następna"
 }

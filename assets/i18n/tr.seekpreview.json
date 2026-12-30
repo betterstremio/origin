@@ -1,4 +1,8 @@
 {
   "Seek previews": "Sararken önizleme",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Desteklenen dosyalarda sararken kareleri gösterir. Daha fazla veri ve bellek kullanır."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Desteklenen dosyalarda sararken kareleri gösterir. Daha fazla veri ve bellek kullanır.",
+  "Preview size": "Önizleme boyutu",
+  "Small": "Küçük",
+  "Large": "Büyük",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Büyük: sahne ekranın ortasında, önceki ve sonraki sahneler yanlarında"
 }

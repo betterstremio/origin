@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static struct {
@@ -20,7 +21,7 @@ static struct {
   int pvWarm;
   double pvAt;
 } P;
-static const char *setting;
+static const char *setting, *size;
 static int buffering, touch, settings_reads, freeMb = 300;
 __attribute__((unused)) static int plat_mem_free_mb(void) {
   return freeMb;
@@ -40,9 +41,16 @@ void seek_preview_note(const char *key, const char *fmt, ...) {
   va_end(ap);
   notes++;
 }
-static double waited;
+static double waited, waitedAt;
+static double ahead;
+static int aheads;
+void seek_preview_ahead(const char *url, double place, double length) {
+  assert(url == P.url && length == 100);
+  ahead = place;
+  aheads++;
+}
 int seek_preview_wait(double seconds, double late) {
-  assert(seconds == P.seekT);
+  waitedAt = seconds;
   waited = late;
   return 1;
 }
@@ -54,6 +62,10 @@ void seek_preview_warm(const char *url) {
 #endif
 enum { VID_BUFFERING = 1, VID_PLAYING = 2 };
 static const char *store_get(const char *k, const char *fallback) {
+  if (!strcmp(k, "seekPreviewSize"))
+    return size ? size : fallback;
+  if (!strcmp(k, "seekStep"))
+    return fallback;
   ++settings_reads;
   assert(!strcmp(k, "seekPreview"));
   return setting ? setting : fallback;
@@ -71,7 +83,10 @@ static int form_touch(void) {
 static double dur(void) {
   return 100;
 }
-static double at;
+static double at, buffered;
+__attribute__((unused)) static double video_buffered_end(void) {
+  return buffered;
+}
 static double video_time(void) {
   return at;
 }
@@ -105,10 +120,41 @@ static void budget_checks(void) {
   assert(sp_memory_ok(-1, 160) && sp_memory_ok(110, 110) && sp_memory_ok(4096, 110));
   assert(!sp_memory_ok(109, 110) && !sp_memory_ok(0, 1));
   puts("seek previews: budget and memory limits OK");
+  /* the pictures made ahead: a minute apart in a short film, over all of a long one, the nearest to the place first */
+  assert(sp_ahead_place(0, 600) == 30 && sp_ahead_place(9, 600) == 570 && sp_ahead_place(10, 600) == -1);
+  assert(sp_ahead_place(0, 9000) == 150 && sp_ahead_place(SP_AHEAD - 1, 9000) == 8850);
+  assert(sp_ahead_place(-1, 9000) == -1 && sp_ahead_place(SP_AHEAD, 9000) == -1 && sp_ahead_place(0, 0) == -1);
+  assert(sp_ahead_next(0, 100, 600) == 1 && sp_ahead_next(2, 100, 600) == 2 && sp_ahead_next(6, 100, 600) == 0);
+  assert(sp_ahead_next(~0u, 100, 600) == -1 && sp_ahead_next(0x3ff, 100, 600) == -1 && sp_ahead_next(0, 9, 20) == -1);
+  puts("seek previews: the places of the pictures made ahead OK");
+}
+
+/* the large layout: the scenes at and beside a place */
+static void scene_checks(void) {
+  assert(sp_scene(100, 0, 10, 600) == 100 && sp_scene(100, -1, 10, 600) == 90 && sp_scene(100, 1, 10, 600) == 110);
+  assert(sp_scene(306, 0, 10, 600) == 310 && sp_scene(304.9, 0, 10, 600) == 300);
+  /* the scene beside is what the next press shows: made once */
+  for (int step = 5; step <= 30; step += 5)
+    for (double t = 0; t < 599; t += .7) {
+      int next = sp_scene(t, 1, step, 600), before = sp_scene(t, -1, step, 600), here = sp_scene(t, 0, step, 600);
+      assert(here >= 0 && here <= 599 && here % SP_SCENE_S == 0 && fabs(here - t) <= SP_SCENE_S);
+      assert(next < 0 || (next > here && next <= 599));
+      assert(before < here);
+      if (step >= SP_SCENE_S && t + step <= 599)
+        assert(next == sp_scene(t + step, 0, step, 600) || next < 0);
+    }
+  /* a short step: ten seconds apart all the same, or the three would be one picture */
+  assert(sp_scene(100, 1, 5, 600) == 110 && sp_scene(100, 1, 30, 600) == 130);
+  /* the ends: none, where a press goes nowhere else */
+  assert(sp_scene(3, -1, 10, 600) == -1 && sp_scene(8, -1, 10, 600) == 0);
+  assert(sp_scene(598, 1, 10, 600) == -1 && sp_scene(598, 0, 10, 600) == 590 && sp_scene(585, 1, 10, 600) == -1);
+  assert(!sp_scene(0, 0, 10, 0) && sp_scene(0, 1, 10, 0) == -1);
+  puts("seek previews: the scenes of the large layout OK");
 }
 
 int main(void) {
   budget_checks();
+  scene_checks();
   P.type = "movie";
   P.open = P.started = 1;
   P.seekT = 23;
@@ -125,6 +171,7 @@ int main(void) {
   preview_warm();
   clock_s = 60;
   preview_warm();
+  preview_ahead();
   assert(P.pvWarm);
   puts("seek previews: unsupported target skips settings and decoder OK");
 #else
@@ -178,7 +225,10 @@ int main(void) {
   touch = 0;
   P.seekCommitAt = 10;
   clock_s = 10.5;
-  assert(preview_holds() && waited == .5);
+  assert(preview_holds() && waited == .5 && waitedAt == 42);
+  size = "large"; /* (it waits for the picture of the scene that place shows) */
+  assert(preview_holds() && waitedAt == 40);
+  size = NULL;
   party = 1;
   assert(!preview_holds());
   party = 0;
@@ -253,5 +303,37 @@ int main(void) {
   }
   P.isHls = 0;
   puts("seek previews: the index is read once, while the film plays OK");
+
+  /* pictures made ahead: once a second at the most, with enough buffered, and only while the film just plays */
+  P.seekT = -1;
+  at = 40;
+  buffered = 54;
+  clock_s = 1000;
+  touch = 0;
+  preview_ahead();
+  buffered = 56;
+  clock_s += .5;
+  preview_ahead();
+  assert(!aheads);
+  clock_s += .6;
+  preview_ahead();
+  assert(aheads == 1 && ahead == 40);
+  at = 95; /* the end is buffered: there is no more to have */
+  buffered = 99.5;
+  clock_s += 1;
+  preview_ahead();
+  assert(aheads == 2);
+  for (int why = 0; why < 6; why++) {
+    P.pvWarm = why != 0;
+    touch = why == 1;
+    P.seekT = why == 2 ? 50 : -1;
+    buffering = why == 3 ? VID_BUFFERING : VID_PLAYING;
+    P.isP2p = why == 4;
+    setting = why == 5 ? "false" : "true";
+    clock_s += 2;
+    preview_ahead();
+  }
+  assert(aheads == 2);
+  puts("seek previews: pictures are made ahead only while the film plays with enough buffered OK");
 #endif
 }

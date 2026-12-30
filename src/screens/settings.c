@@ -362,6 +362,7 @@ static int prepare_language_picker(const Setting *o, int all) {
   languagePicker.nopts = n;
   return 1;
 }
+static const Opt PVSIZE[] = { { "small", "Small" }, { "large", "Large" } };
 static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "20", "20s" }, { "30", "30s" } };
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
@@ -514,7 +515,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[22], playS[23]; /* (and the Trailer row) */
+static Setting playBase[23], playS[24]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
@@ -1791,6 +1792,8 @@ static void play_layout(void) {
       playS[n++] = playBase[10];
     if (i == 0 && seek_preview_available())
       playS[n++] = playBase[16];
+    if (i == 0 && seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true"))
+      playS[n++] = playBase[22]; /* how large they are, right under them while they are on */
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && !form_touch())
@@ -2023,6 +2026,9 @@ static void build(void) {
         2, "false");
   set_s(&playBase[16], "seekPreview", "Seek previews",
         "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
+  set_s(&playBase[22], "seekPreviewSize", "Preview size",
+        "Large: the scene in the middle of the screen, with the ones before and after it", PVSIZE, 2, "small");
+  playBase[22].sub = 1;
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
@@ -2747,10 +2753,10 @@ int settings_apply_pref(const char *k, const char *v) {
   } /* no language twice; the rows for more languages come and go */
   if (!strcmp(k, "bingeWatch"))
     store_set("enableNextVideo", v);
-  if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
-      !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
-      !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
-      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
+  if (!strcmp(k, "bgTrailer") || !strcmp(k, "seekPreview") || !strcmp(k, "autoBestMode") ||
+      !strcmp(k, "autoBestRank") || !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") ||
+      !strcmp(k, "defaultAudioTrack") || !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") ||
+      !strcmp(k, "prefRes") || !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
     play_layout();
   if (!strcmp(k, "accent"))
     accent_apply();
@@ -2922,7 +2928,7 @@ static void set_val(Setting *o, const char *v, int dir) {
       !strcmp(o->k, "enableDefaultAudioTrack") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
       !strcmp(o->k, "prefStreamType"))
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
-  if (!strcmp(o->k, "bgTrailer"))
+  if (!strcmp(o->k, "bgTrailer") || !strcmp(o->k, "seekPreview"))
     play_layout(); /* its volume row comes and goes with it, right under it */
   if (!strcmp(o->k, "addonMeta"))
     sb_meta_addons_changed();
