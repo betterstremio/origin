@@ -175,7 +175,8 @@ cJSON *sb_meta_cached(const char *type, const char *id);
 void sb_meta_addons_changed(void);
 int sb_meta_choice(void); /* Cinemeta is among them and so is another: which goes first is worth asking */
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
-int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
+int sb_video_unreleased(
+    const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA with none) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
 void sb_item_id(Item *it, const char *type,
                 const char *id); /* its id alone (a channel's may be a stand-in: addons.h) */
@@ -239,8 +240,11 @@ void sb_meta_warm(const char *type, const char *id); /* the title's metadata int
 unsigned sb_meta_version(void); /* bumps when a title's metadata comes into (or leaves) memory */
 int sb_series_ended(const cJSON *meta); /* 1 ended, 0 still going, -1 can't tell */
 void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on); /* every aired episode watched / not */
+int lib_item_is_ep(const Item *it); /* it stands for one episode, not for its title */
 int lib_is_marked_watched(const Item *it);
 void lib_toggle_watched(const Item *it, const cJSON *videos);
+/* episodes of the title it (videoId: the one it stands for, or empty) watched or not; its entry is made if need be */
+void lib_mark_eps(const Item *it, const cJSON *videos, const char **epIds, int n, int on);
 int lib_movie_watched(const cJSON *lit);
 int lib_item_is_anime(const cJSON *lit);
 void lib_anime_tick(void); /* classify older IMDb Continue Watching entries when the Anime tab is enabled */
@@ -249,6 +253,7 @@ void lib_anime_changed(void); /* library titles may have changed kind (the anime
 int lib_series_watched(const cJSON *lit, const cJSON *videos); /* every aired episode, the specials aside */
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on);
 void lib_set_movie_watched(cJSON *lit, int on);
+void lib_mark_movie(cJSON *lit, int on); /* the same as a press of the viewer's, which the next one takes back whole */
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags); /* flags[i] per videos[i] */
 cJSON *lib_new_item(const Item *it); /* NULL: a channel whose id is no longer known (addons.h) */
 const char *lib_vid(const cJSON *l); /* the video last played of a library entry; "": none, or a channel itself */

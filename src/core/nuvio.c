@@ -436,7 +436,7 @@ static const char *const ACCT_KEYS[] = {
   "recsDismissedTT",   "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem",
   "watchHistoryGrant", "homeRows",    "nvHomeCats", "recsLang1",  "recsLang2", "recsLang3",
   "recsLang4",         "recsLang5",   "recsLang6",  "recsLang7",  "recsLang8", "recentSearches",
-  "catalogueRows"
+  "catalogueRows",     "libNoted"
 }; /* (a Stremio account's profiles go with it. What a Nuvio profile keeps for itself, SCOPED, is all here too) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {

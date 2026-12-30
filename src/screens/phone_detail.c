@@ -3,6 +3,7 @@
    cast's names, and for a series its seasons and episodes. The page scrolls; a tap on an episode plays it, a long
    press lists its streams. The data is the TV page's (the addons' details, the library, the best pick). */
 #include "screens/phone.h"
+#include "screens/markeps.h"
 #include "screens/player.h"
 #include "screens/detail.h"
 #include "screens/faces.h"
@@ -40,10 +41,12 @@ static struct {
   Item it;
   Season s[MAXS];
   int ns, si;
+  int siFollows; /* the season goes to the next episode's: as the page opens and after a play from it, not by a sync */
   int siToView; /* the season's pill is to be brought into view */
   int *watched;
   unsigned watchedVer;
   int seenAll; /* a series: its Watched button's state (made with the flags above) */
+  char next[80]; /* and the episode it goes on with */
   const cJSON *const *vids;
   int nvids;
   Scroller page, seasons;
@@ -135,17 +138,9 @@ static void build_seasons(void) {
     }
   for (int i = 0; i < D.ns; i++)
     qsort(D.s[i].eps, (size_t)D.s[i].neps, sizeof *D.s[i].eps, cmp_ep);
-  /* the season being watched */
-  const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
-  for (int i = 0; i < D.ns && *cur; i++)
-    for (int e = 0; e < D.s[i].neps; e++)
-      if (!strcmp(js_str(D.s[i].eps[e], "id", ""), cur))
-        D.si = i;
+  D.siFollows = 1;
+  D.next[0] = 0; /* (watched_check opens the season of the episode it goes on with) */
   D.siToView = 1;
-}
-static int unreleased(const cJSON *v) { /* (by the time it airs, as the countdown on its card) */
-  time_t at;
-  return sb_video_release_at(v, &at) && at > time(NULL);
 }
 static void watched_check(void) { /* one flag per video, made again when the library moves */
   if (!D.meta || D.watchedVer == lib_version() + 1)
@@ -160,6 +155,22 @@ static void watched_check(void) { /* one flag per video, made again when the lib
     lib_ep_watched_map(lit, videos, D.watched);
   /* (a walk over every episode, with the account's marks unpacked: not for each frame) */
   D.seenAll = is_series() && lib_series_watched(lit, videos);
+  if (!is_series())
+    return;
+  const char *next = js_str(sb_series_next(lit, videos, time(NULL)), "id", "");
+  if (!strcmp(next, D.next))
+    return;
+  snprintf(D.next, sizeof D.next, "%s", next);
+  if (!D.siFollows)
+    return;
+  D.siFollows = 0;
+  for (int i = 0; i < D.ns; i++)
+    for (int e = 0; e < D.s[i].neps; e++)
+      if (!strcmp(js_str(D.s[i].eps[e], "id", ""), next)) {
+        D.si = i;
+        D.siToView = 1;
+        return;
+      }
 }
 static int ep_watched(const cJSON *v) {
   if (!D.watched)
@@ -325,10 +336,11 @@ static const cJSON *resume_state(void) { /* a live channel has nothing to resume
 }
 static void play_vid(const char *vid) {
   const cJSON *v = is_series() ? video_of(vid) : NULL;
-  if (v && unreleased(v)) {
+  if (v && sb_video_unreleased(v)) {
     toast(T("This episode has not aired yet"), 2200, NULL);
     return;
   }
+  D.siFollows = 1;
   const cJSON *st = resume_state();
   Stream r;
   if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
@@ -341,32 +353,12 @@ static void play_vid(const char *vid) {
   else
     open_list(vid);
 }
-/* what Play plays: the film, or the episode being watched, else the first not yet seen */
+/* what Play plays: the film, or the episode the series goes on with (the TV's page asks the same) */
 static int play_target(char *vid, size_t cap) {
-  if (!is_series()) {
-    snprintf(vid, cap, "%s", film_vid());
-    return 1;
-  }
-  const char *c = js_str(js_obj(lib_get(ID()), "state"), "video_id", NULL);
-  if (c && *c && video_of(c)) {
-    snprintf(vid, cap, "%s", c);
-    return 1;
-  }
-  watched_check();
-  for (int i = 0; i < D.ns; i++) {
-    if (!D.s[i].n && D.ns > 1)
-      continue;
-    for (int e = 0; e < D.s[i].neps; e++)
-      if (!ep_watched(D.s[i].eps[e]) && !unreleased(D.s[i].eps[e])) {
-        snprintf(vid, cap, "%s", js_str(D.s[i].eps[e], "id", ""));
-        return 1;
-      }
-  }
-  if (D.ns && D.s[0].neps) {
-    snprintf(vid, cap, "%s", js_str(D.s[0].eps[0], "id", ""));
-    return 1;
-  }
-  return 0;
+  if (is_series())
+    watched_check();
+  snprintf(vid, cap, "%s", is_series() ? D.next : film_vid());
+  return !is_series() || vid[0];
 }
 /* "Watch from the beginning", as on the TV's page: there is a place to go on from, and the stream it was playing is
    remembered (that one plays, from 0) */
@@ -472,10 +464,36 @@ static void more_act(int a, int b) {
 }
 static void season_act(int i, int b) {
   (void)b;
+  D.siFollows = 0; /* (the viewer chose one) */
   if (i >= 0 && i < D.ns && i != D.si) {
     plat_haptic(HAPTIC_TICK);
     D.si = i;
   }
+}
+static void season_hold(int i, int b) {
+  (void)b;
+  season_act(i, 0);
+  Item it = D.it;
+  snprintf(it.id, sizeof it.id, "%s", ID());
+  if (!it.type[0])
+    snprintf(it.type, sizeof it.type, "%s", D.p.it.type);
+  if (i >= 0 && i < D.ns)
+    markeps_season(&it, D.s[i].n);
+}
+static void ep_mark(int s, int e) { /* the eye at the end of an episode's line */
+  if (s >= D.ns || e >= D.s[s].neps)
+    return;
+  Item it = D.it;
+  snprintf(it.id, sizeof it.id, "%s", ID());
+  if (!it.type[0])
+    snprintf(it.type, sizeof it.type, "%s", D.p.it.type);
+  snprintf(it.videoId, sizeof it.videoId, "%s", js_str(D.s[s].eps[e], "id", ""));
+  it.ep = 1;
+  plat_haptic(HAPTIC_TICK);
+  lib_toggle_watched(&it, js_arr(D.meta, "videos"));
+  app_refresh_boards();
+  D.watchedVer = 0;
+  markeps_earlier(&it);
 }
 static void ep_tap(int s, int e) {
   if (s < D.ns && e < D.s[s].neps)
@@ -656,7 +674,7 @@ static float episodes_draw(float y, float bottom) {
         gfx_rrect(x, y, w, 36, 18, on ? WHITE_A(255) : pr ? WHITE_A(50) : WHITE_A(24));
         text_draw(t, x + w / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700,
                   on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
-        hit_act(x - 4, y - 4, w + 8, PH_TOUCH, season_act, i, 0); /* (a 36 pill, a 44 target) */
+        hit_add_hold(x - 4, y - 4, w + 8, PH_TOUCH, NULL, season_act, season_hold, i, 0); /* (a 36 pill, a 44 target) */
       }
       x += w + 8;
     }
@@ -709,7 +727,7 @@ static float episodes_draw(float y, float bottom) {
       if (!*thumb)
         thumb = sb_bg_mid(&D.it, bb, sizeof bb);
       phone_art(thumb, CL, y, tw, th, 6);
-      if (unreleased(v)) {
+      if (sb_video_unreleased(v)) {
         gfx_rrect(CL, y, tw, th, 6, BLACK_A(140));
         text_draw(T("Soon"), CL + tw / 2, y + th / 2 - 8, PH_TX_SMALL, 700, PH_TXT, 0, 0, ALIGN_CENTER);
       } else {
@@ -719,7 +737,7 @@ static float episodes_draw(float y, float bottom) {
       if (!strcmp(cur, js_str(v, "id", ""))) {
         double off = js_num(js_obj(lib_get(ID()), "state"), "timeOffset", 0),
                dur = js_num(js_obj(lib_get(ID()), "state"), "duration", 0);
-        if (dur > 0) {
+        if (dur > 0 && off > 0) {
           float k = (float)(off / dur);
           if (k > 1)
             k = 1;
@@ -734,18 +752,24 @@ static float episodes_draw(float y, float bottom) {
       char t[300];
       int num = (int)js_num(v, "episode", js_num(v, "number", e + 1));
       snprintf(t, sizeof t, "%d. %s", num, js_str(v, "name", js_str(v, "title", "")));
-      float tx = CL + tw + 12, tww = CL + CW - tx;
+      int out = !sb_video_unreleased(v);
+      float tx = CL + tw + 12, tww = CL + CW - tx - (out ? 40 : 0);
       text_draw_wrapped(t, tx, y + 2, tww, 2, PH_TX_BODY, 700, PH_TXT, 0, ALIGN_LEFT, 19);
-      char rel[32] = "";
-      const char *r = js_str(v, "released", js_str(v, "firstAired", ""));
-      if (strlen(r) >= 10)
-        snprintf(rel, sizeof rel, "%.10s", r);
-      if (rel[0])
+      char rel[16];
+      if (sb_video_air_day(v, rel))
         text_draw(rel, tx, y + 44, PH_TX_SMALL, 500, PH_TXT2, 0, tww, ALIGN_LEFT);
       const char *ov = js_str(v, "overview", js_str(v, "description", ""));
       if (*ov)
         text_draw_wrapped(ov, CL, y + th + 8, CW, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
       hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
+      if (out) { /* seen or not, by hand */
+        int seen = ep_watched(v), prm = touch_pressed(NULL, ep_mark, D.si, e);
+        icon_draw(seen ? "eye" : "eyeOff", CL + CW - 28, y + th / 2 - 12, 24,
+                  prm    ? WHITE_A(255)
+                  : seen ? ACC | 0xff000000u
+                         : WHITE_A(120));
+        hit_act(CL + CW - 38, y + th / 2 - PH_TOUCH / 2.0f, PH_TOUCH, PH_TOUCH, ep_mark, D.si, e);
+      }
     }
     y += *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;
   }
@@ -906,16 +930,21 @@ static void draw_page(void) {
     char vid[80] = "";
     int has = D.meta && play_target(vid, sizeof vid);
     char pl[160];
+    int soon = 0; /* all seen, and the next one is still to air: named, not played */
     const cJSON *st = resume_state();
     int resume =
         st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
     if (is_series() && has) {
       const cJSON *v = video_of(vid);
-      snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),
-               (int)js_num(v, "episode", js_num(v, "number", 0)));
+      soon = sb_video_unreleased(v);
+      snprintf(pl, sizeof pl, "%s S%d:E%d",
+               T(soon     ? "Upcoming"
+                 : resume ? "Resume"
+                          : "Play"),
+               (int)js_num(v, "season", 0), (int)js_num(v, "episode", js_num(v, "number", 0)));
     } else
       snprintf(pl, sizeof pl, "%s", T(resume ? "Resume" : "Play"));
-    gfx_opacity_push(has || !D.meta ? 1 : 0.4f);
+    gfx_opacity_push((has && !soon) || !D.meta ? 1 : 0.4f);
     phone_button(pl, "play", CL, y, CW, 48, 1, play_act, 0, 0);
     gfx_opacity_pop();
     y += 48 + 10;

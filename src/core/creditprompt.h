@@ -13,4 +13,9 @@ static inline int credit_prompt_due(double duration, double position, int next, 
   double left = duration - position;
   return duration > 600 && left > 2 && left <= (next ? episode_credit_lead(0) : 90);
 }
+/* An episode is over once its credits have started, where a source says when (credits > 0), or by the part of it that
+   is gone (the caller's rule). A film waits for that part: more of them have scenes after the credits. */
+static inline int episode_over(int episode, double position, double credits, int atEnd) {
+  return atEnd || (episode && credits > 0 && position >= credits);
+}
 #endif
