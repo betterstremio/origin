@@ -202,7 +202,7 @@ void sb_fmt_runtime(int mn, char *out, size_t cap);
 cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to the store) */
 cJSON *lib_get(const char *id); /* the account's item or NULL (belongs to the store) */
 int lib_has(const char *id); /* in the Library (not removed) */
-void lib_toggle(const Item *it);
+int lib_toggle(const Item *it); /* 0: left as it was (the card of a channel whose id is no longer known: addons.h) */
 /* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out. LIB_CW_UPCOMING adds,
    after everything that can be played, the series whose next episode airs within two weeks (Settings > Appearance >
    Upcoming episodes): for a list drawn with card_ep_tag only */
@@ -250,7 +250,7 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
 void lib_set_movie_watched(cJSON *lit, int on);
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags); /* flags[i] per videos[i] */
 cJSON *lib_new_item(const Item *it);
-const char *lib_vid(const cJSON *l); /* the video last played of a library entry; "": none, or the title itself */
+const char *lib_vid(const cJSON *l); /* the video last played of a library entry; "": none, or a channel itself */
 void lib_save(cJSON *lit); /* mtime, store, push */
 /* force = push to the account now (pause, close, end); otherwise at most once a minute */
 void lib_set_progress(const char *id, const Item *it, const char *vid, double timeOffsetMs, double durationMs,

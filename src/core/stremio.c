@@ -2617,15 +2617,15 @@ cJSON *lib_new_item(const Item *it) {
   libIxGen++;
   return o;
 }
-void lib_toggle(const Item *it) {
+int lib_toggle(const Item *it) {
   if (addon_id_lost(it->id))
-    return;
+    return 0;
   cJSON *l = lib_get(it->id);
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
     lib_save(l);
-    return;
+    return 1;
   } /* removing leaves temp as it was */
   if (!l)
     l = lib_new_item(it);
@@ -2645,10 +2645,11 @@ void lib_toggle(const Item *it) {
   set_str(l, "logo", it->logo[0] ? it->logo : js_str(l, "logo", ""));
   set_str(l, "year", yr[0] ? yr : js_str(l, "year", ""));
   lib_save(l);
+  return 1;
 }
 const char *lib_vid(const cJSON *l) {
   const char *vid = js_str(js_obj(l, "state"), "video_id", "");
-  return strcmp(vid, js_str(l, "_id", "")) ? vid : "";
+  return !strcmp(js_str(l, "type", ""), "tv") && !strcmp(vid, js_str(l, "_id", "")) ? "" : vid;
 }
 static void item_from_lib(Item *out, const cJSON *l) {
   memset(out, 0, sizeof *out);

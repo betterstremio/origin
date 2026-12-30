@@ -313,10 +313,22 @@ static void long_channel(void) {
   assert(!strcmp(cJSON_GetObjectItem(st, "video_id")->valuestring, ID) && !cJSON_GetObjectItem(dismissed, ID));
   /* a stand-in whose id was pushed out by many others is kept nowhere */
   Item lost = { .id = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef", .type = "tv", .name = "Lost" };
-  lib_toggle(&lost);
+  assert(!lib_toggle(&lost));
   lib_toggle_watched(&lost, NULL);
   lib_set_progress(lost.id, &lost, lost.id, 400, 1000, 1);
   assert(cJSON_GetArraySize(lib) == 1);
+  /* a video's own id, longer than a card's and not than a video's, stays whole */
+  static const char VID[] = "YouTube:a-video-with-an-id-of-its-own-that-is-a-little-longer-than-a-card-s";
+  assert(strlen(VID) > 63 && strlen(VID) < sizeof card.videoId);
+  cJSON *v = cJSON_Duplicate(cJSON_GetObjectItem(lib, ID), 1);
+  cJSON_ReplaceItemInObject(v, "_id", cJSON_CreateString(VID));
+  cJSON_ReplaceItemInObject(v, "type", cJSON_CreateString("YouTube"));
+  cJSON_ReplaceItemInObject(cJSON_GetObjectItem(v, "state"), "video_id", cJSON_CreateString(VID));
+  cJSON_DeleteItemFromObject(lib, ID);
+  cJSON_AddItemToObject(lib, VID, v);
+  lib_invalidate();
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1 && !strcmp(l.items[0].videoId, VID));
+  free(l.items);
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
