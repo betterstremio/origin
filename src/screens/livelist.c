@@ -49,11 +49,11 @@
 #define G_HEAD 136.0f
 #define G_SPAN (150 * 60) /* two and a half hours across */
 #define G_STEP (30 * 60)
-#define NCAT 64 /* (the board's rows) */
+#define NCAT LIVE_ROWS_MAX
 #define RED RGB(0xe5, 0x48, 0x4d)
 
 /* ---- what is on ---- */
-#define NSHOW 24
+#define NSHOW 48 /* (the hours in view, of shows of three or four minutes) */
 #define NCACHE 64
 typedef struct {
   char id[64];
@@ -203,19 +203,18 @@ void live_card_size(float *w, float *h, int *n) {
   *n = cols;
 }
 static void cats_make(void) {
-  static unsigned sig;
+  static unsigned sig, secSig; /* (several times a frame, over hundreds of categories: only what changed) */
   LiveRow r;
-  unsigned s = board_live_gen() * 31 + i18n_gen() * 7 + (unsigned)text_line_height(22);
-  ncat = 0;
-  for (int i = 0, n = board_live_rows(); i < n && ncat < NCAT; i++)
-    if (board_live_row(i, &r)) {
-      cats[ncat] = i;
-      cat[ncat++] = (LiveCat){ T(r.title), r.fav };
-      s = (s ^ (unsigned)i) * 16777619u;
-    }
+  unsigned s = (board_live_sig() * 31 + i18n_gen() * 7 + (unsigned)text_line_height(22)) | 1;
   measure();
   if (s != sig) {
     sig = s;
+    ncat = 0;
+    for (int i = 0, n = board_live_rows(); i < n && ncat < NCAT; i++)
+      if (board_live_row(i, &r)) {
+        cats[ncat] = i;
+        cat[ncat++] = (LiveCat){ T(r.title), r.fav };
+      }
     nchip = live_chips(cat, ncat, chips, NCAT + 2, chipOf);
     for (int i = 0; i <= nchip; i++)
       chipW[i] = text_width(chip_label(i), 22, 600, 0) + (i == nchip ? 86 : 52);
@@ -234,7 +233,11 @@ static void cats_make(void) {
       tween_set(&L.off[i], 0);
     }
   }
-  int at[NCAT];
+  unsigned t = ((s * 31 + (unsigned)L.chip) * 31 + (unsigned)cols) * 31 + (unsigned)(cardH * 8 + headH);
+  if (t == secSig)
+    return;
+  secSig = t;
+  static int at[NCAT];
   nsec = live_rows(cat, chipOf, ncat, L.chip, at);
   float y = 0;
   for (int i = 0; i < nsec; i++) {
@@ -385,7 +388,7 @@ static void guide_open_here(void) {
   LiveRow r;
   int row, col;
   if (focus_row(&r, &row, &col) && col < r.n)
-    guide_open(&r.items[col]);
+    guide_open(board_live_item(&r, col));
 }
 static int key_chips(int k) {
   if (k == K_BACK)
@@ -416,7 +419,7 @@ static int key_chips(int k) {
 }
 static int key_cards(int k, const LiveRow *r, int row, int col) {
   if (k == K_OK) {
-    livelist_open(col < r->n ? &r->items[col] : NULL);
+    livelist_open(col < r->n ? board_live_item(r, col) : NULL);
     return 1;
   }
   if (k == K_BACK) {
@@ -425,7 +428,8 @@ static int key_cards(int k, const LiveRow *r, int row, int col) {
     sound_focus();
     return 1;
   }
-  int count[NCAT], s = sec_of(row), c = col;
+  static int count[NCAT];
+  int s = sec_of(row), c = col;
   if (s < 0)
     return 1;
   for (int i = 0; i < nsec; i++)
@@ -447,7 +451,7 @@ static int key_cards(int k, const LiveRow *r, int row, int col) {
   return 1;
 }
 static int key_guide(int k, const LiveRow *r, int row, int col, time_t now) {
-  const Item *it = col < r->n ? &r->items[col] : NULL;
+  const Item *it = col < r->n ? board_live_item(r, col) : NULL;
   if (k == K_BACK) {
     guide_close();
     return 1;
@@ -469,7 +473,7 @@ static int key_guide(int k, const LiveRow *r, int row, int col, time_t now) {
       to = k == K_UP ? t.n - 1 : 0;
     }
     board_live_go(row, to);
-    const Shows *e = shows_of(&t.items[to], now);
+    const Shows *e = shows_of(board_live_item(&t, to), now);
     show_set(e, show_at(e, L.at > now ? L.at : now));
     sound_focus();
     return 1;
@@ -503,13 +507,15 @@ int livelist_key(int k) {
   if (k == K_CH_UP || k == K_CH_DOWN) { /* the next or previous channel, as the player switches */
     if (!r.n)
       return 0;
-    board_live_go(row, ((col + (k == K_CH_UP ? 1 : -1)) % r.n + r.n) % r.n);
+    /* (round at the end, unless an addon's catalogue goes on there: its next page is asked) */
+    board_live_go(row,
+                  k == K_CH_UP && r.more && col + 1 >= r.n ? col : ((col + (k == K_CH_UP ? 1 : -1)) % r.n + r.n) % r.n);
     if (L.pane == ON_CHIPS)
       L.pane = ON_CARDS;
     return 1;
   }
   if (k == K_PLAY || k == K_PLAYPAUSE) {
-    watch(col < r.n ? &r.items[col] : NULL);
+    watch(col < r.n ? board_live_item(&r, col) : NULL);
     return 1;
   }
   return L.pane == ON_CHIPS   ? key_chips(k)
@@ -544,7 +550,7 @@ static void show_focus(int col, int show) {
   LiveRow r;
   if (board_live_row(row, &r) && col < r.n) {
     time_t now = time(NULL);
-    const Shows *e = shows_of(&r.items[col], now);
+    const Shows *e = shows_of(board_live_item(&r, col), now);
     show_set(e, show);
     if (show < e->n)
       L.at = e->s[show].start > now ? e->s[show].start : now;
@@ -556,7 +562,7 @@ static void open_click(int a, int b) {
   LiveRow r;
   int row, col;
   if (focus_row(&r, &row, &col) && col < r.n)
-    livelist_open(&r.items[col]);
+    livelist_open(board_live_item(&r, col));
 }
 static void back_click(int a, int b) {
   (void)a;
@@ -852,7 +858,7 @@ void live_card(const Item *it, float x, float y, float w, float h, int on, time_
   card_parts(it, &l, x, y, w, h, on, now, LAY_ALL);
 }
 static void card_at(const Item *it, int row, int i, float x, float y, int on, time_t now) {
-  unsigned long long lk = lift_key(secs, row * 1000 + i);
+  unsigned long long lk = lift_key(secs, row * 0x10000 + i);
   float hp = on ? app_hold_progress() : 0;
   lift_begin(lk, on, hp, x, y, cardW, cardH, CARD_R);
   live_card(it, x, y, cardW, cardH, on, now);
@@ -912,12 +918,12 @@ static void rows_draw(int row, int col, float a, time_t now) {
           fx = x;
         } else if (x > SB_W - X0 + 2) { /* (the next one: only its edge shows) */
           gfx_opacity_push(clampf((SB_W - x) / (cardW * 0.5f), 0, 1));
-          card_at(&r.items[i], c->row, i, x, ly, 0, now);
+          card_at(board_live_item(&r, i), c->row, i, x, ly, 0, now);
           gfx_opacity_pop();
-        } else if (nback < 8 && lift_of(lift_key(secs, c->row * 1000 + i)) > 0.002f)
+        } else if (nback < 8 && lift_of(lift_key(secs, c->row * 0x10000 + i)) > 0.002f)
           back[nback++] = i;
         else if (nrest < 24) {
-          rest[nrest].it = &r.items[i];
+          rest[nrest].it = board_live_item(&r, i);
           rest[nrest++].x = x;
         }
         hit_add(x, ly, cardW, cardH, ch_focus, NULL, c->row, i);
@@ -928,10 +934,10 @@ static void rows_draw(int row, int col, float a, time_t now) {
         for (int i = 0; i < nrest; i++)
           card_parts(rest[i].it, &rest[i].l, rest[i].x, ly, cardW, cardH, 0, now, part);
       for (int i = 0; i < nback; i++)
-        card_at(&r.items[back[i]], c->row, back[i], X0 + (back[i] - (L.chip ? i0 : 0)) * (cardW + GAP) - ox, ly, 0,
-                now);
+        card_at(board_live_item(&r, back[i]), c->row, back[i], X0 + (back[i] - (L.chip ? i0 : 0)) * (cardW + GAP) - ox,
+                ly, 0, now);
       if (fi >= 0) {
-        card_at(&r.items[fi], c->row, fi, fx, ly, act, now);
+        card_at(board_live_item(&r, fi), c->row, fi, fx, ly, act, now);
         L.ox = mirrored ? SB_W - fx - cardW / 2 : fx + cardW / 2;
         L.oy = ly + cardH / 2;
       }
@@ -984,7 +990,7 @@ static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) 
   float top = L.gTop.v;
   gfx_opacity_push(a);
   /* the header: the focused show, its times and its channel */
-  const Item *fi = &r->items[col];
+  const Item *fi = board_live_item(r, col);
   const Shows *fe = shows_of(fi, now);
   const LiveShow *fs = fe->n ? &fe->s[L.show < fe->n ? L.show : fe->n - 1] : NULL;
   char t0[8], t1[8], line[200];
@@ -1019,7 +1025,7 @@ static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) 
   for (int i = (int)top; i < r->n && i <= (int)top + fit; i++) {
     if (i < 0)
       continue;
-    const Item *it = &r->items[i];
+    const Item *it = board_live_item(r, i);
     float y = rowsTop + (i - top) * gH, h = gH - 10;
     if (i == col)
       gfx_rrect(X0, y, G_CH_W - 16, h, 16, WHITE_A(26));
@@ -1059,12 +1065,26 @@ static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) 
   (void)row;
   gfx_opacity_pop();
 }
+void live_why_draw(float x, float y, float w, int px, uint32_t c) {
+  char why[1000];
+  float lh = text_line_height(px) * 1.2f;
+  board_live_why(why, sizeof why);
+  for (char *p = why, *e; *p; p = e) {
+    e = p + strcspn(p, "\n");
+    if (*e)
+      *e++ = 0;
+    text_draw_wrapped(p, x, y, w, 3, px, 400, c, 0, ALIGN_CENTER, lh);
+    y += (float)text_wrap_count(p, w, 3, px, 400, 0) * lh + lh * 0.4f;
+  }
+}
 void livelist_draw(void) {
   cats_make();
   time_t now = time(NULL);
   if (!ncat) {
-    if (board_live_nothing())
+    if (board_live_nothing()) {
       text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
+      live_why_draw(SB_W / 2, SB_H / 2 + 64, 1100, 28, WHITE_A(160));
+    }
     return;
   }
   LiveRow r;
@@ -1078,7 +1098,7 @@ void livelist_draw(void) {
   if (g < 0.999f) {
     gfx_offset_push(-60 * g, 0);
     if (has && col < r.n)
-      hero_draw(&r, &r.items[col], 1 - g, now);
+      hero_draw(&r, board_live_item(&r, col), 1 - g, now);
     rows_draw(row, col, (1 - g) * L.rowsA.v, now);
     chips_draw(1 - g);
     gfx_offset_pop();
@@ -1177,7 +1197,7 @@ void livelist_tick(float dt) {
   if (nsec)
     rows_tick(row, col);
   if (n && col < n)
-    hero_tick(&r.items[col], dt);
+    hero_tick(board_live_item(&r, col), dt);
   float x = 0, vw = SB_W - 2 * X0 - chipW[nchip] - GAP, tot = -CHIP_GAP;
   int at = L.pane == ON_CHIPS && L.hl < nchip ? L.hl : L.chip;
   for (int i = 0; i < nchip; i++) {
@@ -1202,7 +1222,7 @@ void livelist_tick(float dt) {
       L.hours = base;
     if (L.at < now)
       L.at = now;
-    const Shows *e = shows_of(&r.items[col], now);
+    const Shows *e = shows_of(board_live_item(&r, col), now);
     if (L.show >= e->n || e->s[L.show].start != L.start) { /* the list moved up, or another channel (Channel +) */
       int i = 0;
       while (i < e->n && e->s[i].start != L.start)

@@ -382,8 +382,9 @@ static int script_key(const char *name) {
   static const struct {
     const char *n;
     int k;
-  } M[] = { { "left", K_LEFT }, { "right", K_RIGHT }, { "up", K_UP },       { "down", K_DOWN },     { "ok", K_OK },
-            { "back", K_BACK }, { "red", K_RED },     { "green", K_GREEN }, { "play", K_PLAYPAUSE } };
+  } M[] = { { "left", K_LEFT },      { "right", K_RIGHT }, { "up", K_UP },       { "down", K_DOWN },
+            { "ok", K_OK },          { "back", K_BACK },   { "red", K_RED },     { "green", K_GREEN },
+            { "play", K_PLAYPAUSE }, { "chup", K_CH_UP },  { "chdn", K_CH_DOWN } };
   for (size_t i = 0; i < sizeof M / sizeof M[0]; i++)
     if (!strcmp(M[i].n, name))
       return M[i].k;

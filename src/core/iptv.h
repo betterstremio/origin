@@ -6,7 +6,7 @@
 #define SB_IPTV_H
 #include <stddef.h>
 
-#define IPTV_MAX_CHANNELS 20000 /* a playlist keeps this many channels; the rest is dropped (truncated) */
+#define IPTV_MAX_CHANNELS 50000 /* a playlist keeps this many channels; the rest is dropped (truncated) */
 #define IPTV_MAX_BYTES (16u * 1024 * 1024) /* and reads this much of its text */
 #define IPTV_MAX_ARENA (12u * 1024 * 1024) /* the names, logos and addresses kept for all of them */
 #define IPTV_MAX_GROUPS 500 /* the categories (group-title) told apart; later new ones count as no category */

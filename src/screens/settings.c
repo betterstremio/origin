@@ -1116,16 +1116,12 @@ static int iptv_can_type(void) {
   return osk_system() || plat_text_input();
 }
 static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
-  const char *st = in->refreshing                 ? T("Updating\xe2\x80\xa6")
-                   : in->state == IPTV_NO_ANSWER  ? T("Could not reach it")
-                   : in->state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
-                   : in->state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
-                                                  : "";
+  const char *st = in->refreshing ? T("Updating\xe2\x80\xa6") : iptv_state_words(in->state);
   char n[192] = "", num[16];
   if (in->channels > 0) {
     snprintf(num, sizeof num, "%d", in->channels);
     snprintf(n, sizeof n, "%s", T1("Channels: {n}", "n", num));
-    if (in->truncated) /* (over 16 MiB or 20,000 channels: the first ones are kept) */
+    if (in->truncated) /* (over 16 MiB or 50,000 channels: the first ones are kept) */
       snprintf(n + strlen(n), sizeof n - strlen(n), ". %s", T("Too large: only the first channels are kept"));
   }
   if (form_touch()) /* (no OK key there: a tap asks) */
@@ -2979,7 +2975,8 @@ static float right_w(const Setting *o,
 }
 #define DS_PX 24 /* a setting's description: 24 px on 32 px lines, at most 3 lines */
 #define DS_LH 32.0f
-/* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
+/* the words under a row: only About's rows, the best stream's (its connection measured) and a playlist's (why it has
+   no channels, which one a PIN opens) keep them */
 static int keep_ds(const Setting *o) {
   if (o >= searchS && o < searchS + nsearch)
     return 1;
@@ -2988,7 +2985,8 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) || !strncmp(o->k, "__iptvdel", 9) ||
+         !strncmp(o->k, "__tvUnlock", 10) || !strncmp(o->k, "__tvSort", 8) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */

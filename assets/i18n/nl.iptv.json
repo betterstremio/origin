@@ -1,6 +1,8 @@
 {
   "Updating…": "Bijwerken…",
   "Could not reach it": "Niet te bereiken",
+  "Its server refused it: the account may have expired": "De server weigerde hem: het account is misschien verlopen",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} is vergrendeld. De pincode wordt gevraagd bij Instellingen, onder Sleutels.",
   "That link is not a playlist": "Deze link is geen afspeellijst",
   "Getting its channels…": "Zenders ophalen…",
   "Channels: {n}": "Zenders: {n}",

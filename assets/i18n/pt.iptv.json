@@ -1,6 +1,8 @@
 {
   "Updating…": "A atualizar…",
   "Could not reach it": "Não foi possível aceder",
+  "Its server refused it: the account may have expired": "O servidor recusou-a: a conta pode ter expirado",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} está bloqueada. O PIN é pedido nas Definições, em Chaves.",
   "That link is not a playlist": "Esta ligação não é uma lista de reprodução",
   "Getting its channels…": "A obter os canais…",
   "Channels: {n}": "Canais: {n}",

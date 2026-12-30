@@ -100,7 +100,7 @@ static void shows_make(const Item *it, time_t now) {
 static void more_make(const Item *it) {
   LiveRow r;
   static double next;
-  if (P.row >= 0 && board_live_row(P.row, &r) && P.col < r.n && !strcmp(r.items[P.col].id, it->id)) {
+  if (P.row >= 0 && board_live_row(P.row, &r) && P.col < r.n && !strcmp(board_live_item(&r, P.col)->id, it->id)) {
     P.rn = r.n - 1; /* (still there) */
     return;
   }
@@ -120,7 +120,7 @@ static const Item *more_item(int i) {
   LiveRow r;
   if (P.row < 0 || i < 0 || i >= P.rn || !board_live_row(P.row, &r) || r.n < 2)
     return NULL;
-  return &r.items[(P.col + 1 + i) % r.n];
+  return board_live_item(&r, (P.col + 1 + i) % r.n);
 }
 const Item *livepage_focused(void) {
   return P.zone == Z_MORE ? more_item(P.mo) : NULL;
