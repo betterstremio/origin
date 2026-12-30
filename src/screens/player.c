@@ -9618,7 +9618,6 @@ void player_tick(float dt) {
   VidState vs = video_state();
   if (P.started && !P.failed && !P.pictured && video_live()) {
     P.pictured = 1;
-    fromMemory = 0;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
     if (!P.isTrailer && strcmp(P.type, "other"))
       sb_remember_stream(P.id, P.vid, &P.st); /* only a stream that played is Resume's (the P2P one itself, resolved
