@@ -24,6 +24,7 @@
 #include "ui/icon.h"
 #include "ui/palette.h"
 #include "screens/player.h"
+#include "screens/streams.h"
 #include "screens/saver.h"
 #include "core/hit.h"
 #include "core/nuvio.h"
@@ -96,9 +97,9 @@ void app_play_auto(const Stream *s, const char *type, const char *id, const char
   app_play(s, type, id, vid, fromStart);
   app_play_auto_pick = 0;
 }
-void app_play_best(const Stream *s, const char *type, const char *id, const char *vid) {
+void app_play_best(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   app_play_auto_pick = 2;
-  app_play(s, type, id, vid, 0);
+  app_play(s, type, id, vid, fromStart);
   app_play_auto_pick = 0;
 }
 static char fromStartOnce[160];
@@ -115,6 +116,7 @@ void app_play_from_start(const Item *it) {
   if (it->ep) {
     extern void detail_open_streams(const char *vid);
     detail_open_streams(vid);
+    streams_from_start();
     return;
   }
   DetailParams p;

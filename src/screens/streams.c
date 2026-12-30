@@ -556,6 +556,10 @@ static float sheet_x(void) {
   return app_rtl() ? 0 : SB_W - SW;
 }
 static char emptyNote[200]; /* said instead of "No streams found." (an episode that has not aired) */
+static int fromStart; /* opened by "Watch from the beginning" */
+void streams_from_start(void) {
+  fromStart = 1;
+}
 void streams_empty_note(const char *t) {
   snprintf(emptyNote, sizeof emptyNote, "%s", t ? t : "");
 }
@@ -589,6 +593,7 @@ static void ask(void) {
 }
 void streams_show(const char *type, const char *id, const char *vid, const char *title, const char *epLabel) {
   emptyNote[0] = 0;
+  fromStart = 0;
   char k[160];
   snprintf(k, sizeof k, "%s|%s", type, vid);
   float cur = S.closing ? S.out.v : S.open ? S.op.v : 0;
@@ -674,11 +679,12 @@ static void play(int i) {
     return;
   }
   if (S.kind[i] != R_PLAIN) /* the last played and the best rows: chosen by the app, a failure moves on by itself */
-    S.kind[i] == R_BEST ? app_play_best(s, S.type, S.id, S.vid) : app_play_auto(s, S.type, S.id, S.vid, 0);
+    S.kind[i] == R_BEST ? app_play_best(s, S.type, S.id, S.vid, fromStart)
+                        : app_play_auto(s, S.type, S.id, S.vid, fromStart);
   else {
     Stream c = *s;
     c.picked = 1;
-    app_play(&c, S.type, S.id, S.vid, 0);
+    app_play(&c, S.type, S.id, S.vid, fromStart);
   }
 }
 /* the best pick's details: the row grows into a panel that hugs the stream's own words (every line as the addon wrote
