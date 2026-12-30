@@ -2521,6 +2521,36 @@ static int was_passed(const Stream *s) {
       return 1;
   return 0;
 }
+static struct {
+  char vid[80];
+  int is;
+} left;
+int best_lang_left(const char *vid) {
+  return strcmp(left.vid, vid) ? BEST_LEFT_NONE : left.is;
+}
+static int first_usable_and_fresh(const Stream *s);
+/* won: the source that will play */
+static void left_find(const Stream *won) {
+  snprintf(left.vid, sizeof left.vid, "%s", F.vid);
+  left.is = BEST_LEFT_NONE;
+  const TvCaps *c = best_caps() ? best_caps() : &FALLBACK;
+  if (!best_lang_known(F.langs.pri) || !strcmp(F.langs.pri, "eng") || best_lang_tier(won, &F.langs) < 2)
+    return;
+  const BestLangs *langs = curLangs;
+  const BestOrder *ord = curOrd;
+  for (int i = 0; i < F.n && F.all && left.is != BEST_LEFT_LOWER; i++) { /* ("first" mode keeps only its candidate) */
+    const Stream *s = &F.all[i];
+    BestRate r;
+    if (!s->url[0] || sb_stream_is_limit(s) || best_lang_tier(s, &F.langs))
+      continue;
+    curLangs = &F.langs;
+    curOrd = &F.ord;
+    int plays = first_usable_and_fresh(s) && rate(s, c, best_net_mbps(), F.dur, &r, NULL);
+    curLangs = langs;
+    curOrd = ord;
+    left.is = plays && !F.first ? BEST_LEFT_LOWER : BEST_LEFT_UNPLAYED;
+  }
+}
 static int first_usable_and_fresh(const Stream *s) {
   if (sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
     return 0;
@@ -2680,7 +2710,7 @@ static void decide(int force) {
       memset(&none, 0, sizeof none);
       const char *nm = subs_lang_name(F.langs.pri);
       snprintf(none.sum, sizeof none.sum, "%s",
-               T1("No stream in {lang}. Pick one from the list", "lang", nm ? T(nm) : F.langs.pri));
+               T1("No stream in {lang}. Pick one from the list", "lang", nm ? i18n_lang_said(nm) : F.langs.pri));
       F.fin = 1;
       BestDoneCb cb = F.cb;
       void *ud = F.ud;
@@ -2691,6 +2721,7 @@ static void decide(int force) {
       return;
     }
   }
+  left_find(b);
   F.fin = 1;
   char info[2048];
   best_stream_info(b, info, sizeof info);

@@ -8055,6 +8055,34 @@ static void on_best_status(const char *t, void *ud) {
       !live_channel())
     set_status(t);
 }
+/* A film starts in another language though there is a source in the viewer's: it says so. One that only has a lower
+   resolution is for the switch in Settings to prefer: told a few times, not at every film, as some want it so */
+#define LANG_LEFT_TOLD 3
+static void lang_left_note(void) {
+  int is = best_lang_left(P.vid), told = atoi(store_get("langLeftTold", "0"));
+  BestOrder o;
+  best_order_load(&o);
+  if (!is || kids_active() || live_channel() ||
+      (is == BEST_LEFT_LOWER && (told >= LANG_LEFT_TOLD || (o.n && o.c[0] == BEST_C_LANG))))
+    return;
+  BestLangs l;
+  audiolang_langs(P.type, P.vid, &l);
+  const char *name = subs_lang_name(l.pri);
+  if (!name)
+    return;
+  if (is == BEST_LEFT_LOWER) {
+    char n[8];
+    snprintf(n, sizeof n, "%d", told + 1);
+    store_set("langLeftTold", n);
+    toast(
+        T1("There is a source in {lang} too, in a lower resolution. To have it first: Settings \xe2\x80\xba Preferences "
+           "\xe2\x80\xba Prefer audio",
+           "lang", i18n_lang_said(name)),
+        9000, NULL);
+  } else
+    toast(T1("No source in {lang} plays here. This one is probably in another language", "lang", i18n_lang_said(name)),
+          7000, NULL);
+}
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
@@ -8097,6 +8125,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
     }
   }
   play_stream(&c, P.vid, at ? at : autoFromStart ? -1 : 0);
+  lang_left_note();
 }
 static void next_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!s && !r && P.open && !P.closing && (unsigned)(uintptr_t)ud == bestSess) {

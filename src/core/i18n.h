@@ -23,6 +23,9 @@ const char *T2(const char *en, const char *k1, const char *v1, const char *k2, c
 const char *Tn(const char *en, long n);
 enum { PLURAL_OTHER, PLURAL_ZERO, PLURAL_ONE, PLURAL_TWO, PLURAL_FEW, PLURAL_MANY };
 int i18n_plural(const char *lang, long n); /* the CLDR category of a whole number n in a language ("ru", "pl", "ar"...) */
+/* a language's name (its English one) as it stands inside a sentence: "español", not "Español", where the app's
+   language writes them so. Good until the third call after */
+const char *i18n_lang_said(const char *name);
 const char *i18n_lang_name(const char *code); /* the language's own name for the picker */
 int i18n_lang_count(void);
 const char *i18n_lang_code(int i);

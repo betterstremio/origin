@@ -236,6 +236,11 @@ void best_choose_cancel(unsigned tok);
 /* a stream that failed to play: left out of the next choices for half an hour, by its address and by its file
    (filename and size, when the addon gives them: the same file may come back under a new address) */
 void best_skip(const Stream *s);
+/* after a choice that names no wanted language: what became of the sources that do name it */
+enum { BEST_LEFT_NONE = 0, BEST_LEFT_LOWER, BEST_LEFT_UNPLAYED };
+/* LOWER: one plays here and only came second (a lower resolution); UNPLAYED: none plays here, or they were tried. The
+   choice for vid; NONE when it was another one, or when nothing is said of the language (English: most name none) */
+int best_lang_left(const char *vid);
 int best_skipped(const Stream *s); /* best_skip() was told of it within that half hour */
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */

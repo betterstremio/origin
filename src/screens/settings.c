@@ -1667,7 +1667,7 @@ static void rank_name(char *b, size_t cap) { /* the language the rows speak of, 
   if (rank_orig())
     snprintf(b, cap, "%s", T("the original language"));
   else
-    snprintf(b, cap, "%s", val_text(&prefBase[PB_LANG], t, sizeof t));
+    snprintf(b, cap, "%s", i18n_lang_said(val_text(&prefBase[PB_LANG], t, sizeof t)));
 }
 static void rank_set(Setting *s, const char *lb, const char *ds) {
   snprintf(s->lb, sizeof s->lb, "%s", lb);

@@ -56,6 +56,9 @@ int sb_stream_is_limit(const Stream *s) {
 const char *subs_lang_name(const char *code) {
   return code;
 }
+const char *i18n_lang_said(const char *name) {
+  return name;
+}
 /* the addons asked for the title, by the index their answers come with, and the viewer's order of the installed ones */
 static unsigned long long asked[4], prioKeys[8];
 static int nAsked, nPrioKeys;
@@ -569,6 +572,34 @@ int main(void) {
   on_done(2, (void *)(uintptr_t)1);
   assert(calls == 1 && !F.on && strstr(lastTitle, "seeds"));
   p2pOk = 0;
+  /* the wanted language's sources after a choice in another one */
+  static const struct {
+    const char *want, *a, *b, *rank;
+    int left;
+  } LEFT[] = {
+    { "spa", "Movie 1080p WEB-DL English 4 GB", "Movie 720p WEB-DL Castellano 2 GB", "picture", BEST_LEFT_LOWER },
+    { "spa", "Movie 1080p WEB-DL 4 GB", "Movie 2160p WEB-DL Castellano 9 GB", "picture", BEST_LEFT_UNPLAYED },
+    { "spa", "Movie 1080p WEB-DL 4 GB", "Movie 720p WEB-DL French 2 GB", "picture", BEST_LEFT_NONE },
+    { "spa", "Movie 1080p WEB-DL Castellano 4 GB", "Movie 720p WEB-DL Castellano 2 GB", "picture", BEST_LEFT_NONE },
+    { "spa", "Movie 1080p WEB-DL English 4 GB", "Movie 720p WEB-DL Castellano 2 GB", "lang", BEST_LEFT_NONE },
+    { "eng", "Movie 1080p WEB-DL 4 GB", "Movie 720p WEB-DL English 2 GB", "picture", BEST_LEFT_NONE },
+    { "", "Movie 1080p WEB-DL 4 GB", "Movie 720p WEB-DL Castellano 2 GB", "picture", BEST_LEFT_NONE },
+  };
+  for (size_t i = 0; i < sizeof LEFT / sizeof *LEFT; i++) {
+    start("100");
+    snprintf(F.vid, sizeof F.vid, "tt%zu", i);
+    want_lang(LEFT[i].want, 0);
+    want_order(LEFT[i].rank, "");
+    offer_as(LEFT[i].a, 0);
+    offer_as(LEFT[i].b, 1);
+    on_done(2, (void *)(uintptr_t)1);
+    char vid[8];
+    snprintf(vid, sizeof vid, "tt%zu", i);
+    if (calls != 1 || best_lang_left(vid) != LEFT[i].left || best_lang_left("tt")) {
+      printf("FAILED left %zu: %d, want %d (%s)\n", i, best_lang_left(vid), LEFT[i].left, lastTitle);
+      return 1;
+    }
+  }
   /* a failed stream stays out when its addon gives the same file a new address on the next request (#494) */
   {
     Stream a = { 0 }, b = { 0 }, c = { 0 }, d = { 0 };
