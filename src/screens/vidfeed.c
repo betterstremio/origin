@@ -3,17 +3,20 @@
 #include "core/form.h"
 #include "core/i18n.h"
 #include "core/json.h"
+#include "core/reltime.h"
 #include "core/store.h"
 #include "core/videos.h"
 #include "platform/plat.h"
 #include "screens/phone.h"
 #include "screens/player.h"
+#include "screens/revpanel.h"
 #include "screens/search.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #define CATS 24
 #define OPTS 60
@@ -25,8 +28,20 @@ static int items_max(void) { /* (3.6 KB each) */
 static void list_reset(VidList *l, int loading) {
   itemlist_clear(&l->items);
   l->gen++;
+  l->rev++;
   l->loading = loading;
-  l->failed = l->channels = 0;
+  l->failed = l->channels = l->more = l->bare = l->asking = 0;
+}
+static void list_shape(VidList *l) { /* what its entries have in common */
+  char m[200];
+  l->rev++;
+  l->channels = l->bare = l->items.n > 0;
+  for (int i = 0; i < l->items.n && (l->channels || l->bare); i++) {
+    const Item *it = &l->items.items[i];
+    l->channels = l->channels && it->video == VID_CHANNEL;
+    vid_meta(it, !it->ep || it->cw, m, sizeof m);
+    l->bare = l->bare && !m[0];
+  }
 }
 /* what is new of `add` goes to the end of the list; how many that was */
 static int list_add(VidList *l, const ItemList *add) {
@@ -45,25 +60,32 @@ static int list_add(VidList *l, const ItemList *add) {
     a[l->items.n++] = *it;
     n++;
   }
-  l->channels = l->items.n > 0;
-  for (int i = 0; i < l->items.n; i++)
-    l->channels = l->channels && a[i].video == VID_CHANNEL;
+  list_shape(l);
   return n;
 }
 
 /* ---- the tab ---- */
+#define CUR_OWN (-1)
 static struct {
   VideoCat *cat;
-  int n, cur, opt;
+  int n, cur, opt; /* cur: CUR_OWN for Continue Watching, which is no addon's */
   unsigned long long sig; /* the catalogues as last read */
   unsigned serial, lang, tok;
   char opts[OPTS][64];
   int nopts, orders; /* the first, "", is none chosen: "All", or "Default" when they are orders and no subjects */
   CatalogDef def;
   VidList l;
-  int skip, more, paging;
+  int skip, paging;
   double at, pageAt;
 } F;
+/* the videos left half way, newest first: `raw` as the library has them (a channel, for a video of its page), `show`
+   as their cards (that video) */
+static struct {
+  ItemList raw, show;
+  unsigned lib;
+  int read, out, ntried; /* the details the cards miss: a few asked for at once, each once per change of the library */
+  unsigned long long tried[64];
+} W;
 static unsigned long long mix(unsigned long long h, const char *s) {
   for (; *s; s++)
     h = (h ^ (unsigned char)*s) * 1099511628211ull;
@@ -73,12 +95,14 @@ static void opts_read(void) {
   int req = 0;
   const cJSON *opts = NULL, *o;
   F.nopts = F.orders = 0;
-  if (F.cur >= F.n || !addon_cat_extra(F.cat[F.cur].cat, "genre", &req, &opts, NULL) || !opts)
+  if (F.cur < 0 || F.cur >= F.n || !addon_cat_extra(F.cat[F.cur].cat, "genre", &req, &opts, NULL) || !opts)
     return;
   if (!req)
     F.opts[F.nopts++][0] = 0;
   cJSON_ArrayForEach(o, opts)
-    if (F.nopts < OPTS && cJSON_IsString(o) && o->valuestring[0] && strlen(o->valuestring) < sizeof F.opts[0]) {
+    if (!req && cJSON_IsString(o) && (!strcasecmp(o->valuestring, "default") || !strcasecmp(o->valuestring, "all")))
+      continue; /* (the addon's own name for none chosen) */
+    else if (F.nopts < OPTS && cJSON_IsString(o) && o->valuestring[0] && strlen(o->valuestring) < sizeof F.opts[0]) {
       static const char *const K[] = { "revers", "relevan", "upload", "newest", "oldest", "latest" };
       for (size_t i = 0; i < sizeof K / sizeof *K; i++)
         F.orders |= !strncasecmp(o->valuestring, K[i], strlen(K[i]));
@@ -94,12 +118,12 @@ static void page_done(ItemList *l, int more) {
   if (!l || l->total < 0) {
     F.l.failed = first;
     F.pageAt = app_now() + 10;
-    F.more = !first && F.more;
+    F.l.more = !first && F.l.more;
   } else {
     int n = list_add(&F.l, l);
     (void)more; /* (hasMore is not believed: the channels addon says false with hundreds to come) */
     F.skip += l->total;
-    F.more = F.def.skip && n > 0 && F.l.items.n < items_max();
+    F.l.more = F.def.skip && n > 0 && F.l.items.n < items_max();
   }
   itemlist_free(l);
 }
@@ -121,23 +145,142 @@ static void ask(void) {
   else
     sb_search_catalog(F.def.url, F.def.type, items_max(), 0, on_whole, (void *)(uintptr_t)F.tok);
 }
+static int own_there(void) {
+  return W.show.n > 0;
+}
+static void own_show(void) { /* (in place: the page keeps where it was) */
+  itemlist_clear(&F.l.items);
+  F.l.items.items = malloc((size_t)(W.show.n + 1) * sizeof(Item));
+  if (F.l.items.items && W.show.n) {
+    memcpy(F.l.items.items, W.show.items, (size_t)W.show.n * sizeof(Item));
+    F.l.items.n = W.show.n;
+  }
+  F.l.loading = F.l.failed = F.l.more = 0;
+  list_shape(&F.l);
+}
+static void own_read(void);
+static void on_own_meta(cJSON *m, void *ud) {
+  (void)m;
+  if ((unsigned)(uintptr_t)ud != W.lib)
+    return;
+  W.out -= W.out > 0;
+  own_read(); /* (with none too: the next one's turn) */
+}
+/* a card of it: a channel's entry becomes the video that was left, as its page would show it. 0: its details are not
+   at hand */
+static int own_card(Item *it) {
+  const cJSON *m = sb_meta_cached(it->type, it->id), *v;
+  if (!m)
+    return 0;
+  if (it->video == VID_CHANNEL) {
+    cJSON_ArrayForEach(v, js_arr(m, "videos"))
+      if (!strcmp(js_str(v, "id", ""), it->videoId)) {
+        snprintf(it->epName, sizeof it->epName, "%s", js_str(v, "title", js_str(v, "name", "")));
+        if (!it->epName[0])
+          break;
+        const char *th = js_str(v, "thumbnailHigh", js_str(v, "thumbnail", ""));
+        if (*th) /* (else the channel's own) */
+          vid_picture(th, it->poster, sizeof it->poster);
+        vid_line(v, it->metaLine, sizeof it->metaLine);
+        it->ep = 1;
+        it->video = VID_VIDEO;
+        break;
+      }
+  } else {
+    vid_line(m, it->metaLine, sizeof it->metaLine);
+    vid_channel(m, it->channel, sizeof it->channel);
+  }
+  return 1;
+}
+static void own_read(void) {
+  if (!W.read || W.lib != lib_version())
+    W.out = W.ntried = 0;
+  W.read = 1;
+  W.lib = lib_version();
+  itemlist_clear(&W.raw);
+  itemlist_clear(&W.show);
+  lib_cw_items_k(&W.raw, LIB_CW_ALL);
+  int n = 0;
+  for (int i = 0; i < W.raw.n; i++)
+    if (W.raw.items[i].video && !W.raw.items[i].up) {
+      if (n != i)
+        W.raw.items[n] = W.raw.items[i];
+      n++;
+    }
+  W.raw.n = n;
+  W.show.items = malloc((size_t)(n + 1) * sizeof(Item));
+  if (W.show.items) {
+    if (n)
+      memcpy(W.show.items, W.raw.items, (size_t)n * sizeof(Item));
+    W.show.n = n;
+  }
+  int ask[6], na = 0;
+  for (int i = 0; i < W.show.n; i++) {
+    unsigned long long h = 1469598103934665603ull;
+    int k = 0;
+    if (own_card(&W.show.items[i]) || W.out + na >= 6 || W.ntried >= (int)(sizeof W.tried / sizeof *W.tried))
+      continue;
+    for (const char *p = W.show.items[i].id; *p; p++)
+      h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    while (k < W.ntried && W.tried[k] != h)
+      k++;
+    if (k < W.ntried)
+      continue;
+    W.tried[W.ntried++] = h;
+    ask[na++] = i;
+  }
+  W.out += na;
+  for (int i = 0; i < W.show.n; i++) /* (the menu of a channel's entry says which video it is) */
+    if (W.show.items[i].ep)
+      snprintf(W.raw.items[i].epName, sizeof W.raw.items[i].epName, "%s", W.show.items[i].epName);
+  if (F.cur < 0) {
+    if (own_there())
+      own_show();
+    else { /* the last one was finished or taken off: on to the addons' */
+      F.cur = 0;
+      F.opt = 0;
+      opts_read();
+      vf_refresh();
+    }
+  }
+  for (int k = 0; k < na && ask[k] < W.show.n; k++) { /* (an answer at once reads the list again) */
+    char type[16], id[64];
+    snprintf(type, sizeof type, "%s", W.show.items[ask[k]].type);
+    snprintf(id, sizeof id, "%s", W.show.items[ask[k]].id);
+    sb_meta(type, id, on_own_meta, (void *)(uintptr_t)W.lib);
+  }
+}
+const Item *vf_held(const Item *it) {
+  if (it->ep && it->cw && it->video)
+    for (int i = 0; i < W.raw.n; i++)
+      if (!strcmp(W.raw.items[i].id, it->id))
+        return &W.raw.items[i];
+  return it;
+}
 void vf_refresh(void) {
   F.tok++;
   F.skip = 0;
-  F.more = F.paging = 0;
+  F.paging = 0;
   F.at = app_now();
-  list_reset(&F.l, F.n > 0);
+  list_reset(&F.l, F.cur >= 0 && F.n > 0);
+  if (F.cur < 0) { /* (the details that did not come are asked for again) */
+    W.read = 0;
+    own_read();
+    return;
+  }
   if (F.cur >= F.n)
     return;
   F.def = F.cat[F.cur].def;
+  F.l.channels = !strcmp(F.def.type, "channel");
   if (F.nopts && F.opts[F.opt][0])
     sb_video_cat_with(&F.cat[F.cur], F.opts[F.opt], &F.def);
   ask();
 }
 static void cats_read(void) { /* the addons may have changed: the same catalogue goes on when it is still there */
-  char was[96] = "", opt[64] = "";
-  if (F.cur < F.n) {
+  char was[96] = "", url[sizeof F.cat->def.url] = "", opt[64] = "";
+  if (F.cur >= 0 && F.cur < F.n) {
     snprintf(was, sizeof was, "%s", F.cat[F.cur].name);
+    snprintf(url, sizeof url, "%s", F.cat[F.cur].def.url);
     if (F.nopts)
       snprintf(opt, sizeof opt, "%s", F.opts[F.opt]);
   }
@@ -149,19 +292,21 @@ static void cats_read(void) { /* the addons may have changed: the same catalogue
   for (int i = 0; i < F.n; i++)
     h = mix(mix(h, F.cat[i].def.url), F.cat[i].name);
   h = h * 31 + 1;
-  int cur = 0;
-  for (int i = 0; i < F.n; i++)
-    if (*was && !strcmp(F.cat[i].name, was)) {
+  int cur = -1, named = -1; /* (two addons may have one of the same name; an addon's address may change) */
+  for (int i = F.n - 1; i >= 0; i--) {
+    if (*url && !strcmp(F.cat[i].def.url, url))
       cur = i;
-      break;
-    }
+    if (*was && !strcmp(F.cat[i].name, was))
+      named = i;
+  }
+  cur = cur >= 0 ? cur : named >= 0 ? named : 0;
   int same = h == F.sig;
-  if (!same)
+  if (!same && F.cur >= 0)
     F.cur = cur;
   opts_read();
-  if (same)
-    return;
   F.sig = h;
+  if (same || F.cur < 0)
+    return;
   F.opt = 0;
   for (int i = 0; i < F.nopts; i++)
     if (*opt && !strcmp(F.opts[i], opt))
@@ -170,23 +315,29 @@ static void cats_read(void) { /* the addons may have changed: the same catalogue
 }
 void vf_enter(void) {
   cats_read();
-  if (F.n && !F.l.loading && (F.l.failed || app_now() - F.at > OLD_S))
+  if (!W.read || W.lib != lib_version())
+    own_read();
+  if (F.cur >= 0 && F.n && !F.l.loading && (F.l.failed || app_now() - F.at > OLD_S))
     vf_refresh();
 }
 void vf_tick(int last) {
   if (F.serial != store_serial())
     cats_read();
-  if (F.more && !F.paging && last >= F.l.items.n - 12 && app_now() >= F.pageAt)
+  if (W.lib != lib_version())
+    own_read();
+  if (F.l.more && !F.paging && last >= F.l.items.n - 12 && app_now() >= F.pageAt)
     ask();
 }
 const VidList *vf_list(void) {
   return &F.l;
 }
 int vf_cats(void) {
-  return F.n;
+  return F.n ? F.n + own_there() : 0;
 }
 const char *vf_cat_name(int i) {
   static char b[200];
+  if ((i -= own_there()) < 0)
+    return T("Continue Watching");
   const VideoCat *c = &F.cat[i];
   const char *nm = *c->name ? c->name : T(!strcmp(c->def.type, "channel") ? "Channels" : "Videos");
   int twice = 0; /* two addons with a catalogue of one name: each says whose it is */
@@ -198,15 +349,17 @@ const char *vf_cat_name(int i) {
     snprintf(b, sizeof b, "%s", nm);
   return b;
 }
+int vf_own(void) {
+  return own_there();
+}
 int vf_cat(void) {
-  return F.cur;
+  return F.cur + own_there();
 }
 void vf_set_cat(int i) {
-  if (i == F.cur || i < 0 || i >= F.n)
-    return;
   if (F.serial != store_serial())
     cats_read();
-  if (i >= F.n)
+  i -= own_there();
+  if (i == F.cur || i < -own_there() || i >= F.n)
     return;
   F.cur = i;
   F.opt = 0;
@@ -243,7 +396,10 @@ static struct {
   Item it;
   VidList l;
   char *seen; /* one per video */
-  unsigned tok, lib, lang;
+  unsigned tok, lib, lang, ver; /* ver: sb_meta_version() of what is shown */
+  int total; /* the videos the addon lists: the page holds items_max() of them */
+  double at; /* when its addon was asked */
+  const cJSON *src; /* the details shown: only ever compared, they may be gone */
   char count[64];
 } C;
 static void channel_seen(const cJSON *videos) { /* which were watched, as the library has them */
@@ -268,6 +424,14 @@ static void on_channel(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != C.tok)
     return;
   C.l.loading = 0;
+  if (C.l.asking) {
+    C.l.asking = 0;
+    if (!m || C.ver == sb_meta_version())
+      return; /* (nothing newer) */
+    itemlist_clear(&C.l.items);
+  }
+  C.ver = sb_meta_version();
+  C.src = m;
   if (!m) {
     C.l.failed = 1;
     return;
@@ -284,6 +448,7 @@ static void on_channel(cJSON *m, void *ud) {
     snprintf(C.it.poster, sizeof C.it.poster, "%s", f.poster);
   const cJSON *videos = js_arr(m, "videos");
   int max = items_max(), *ix = malloc((size_t)max * sizeof *ix), n = ix ? vid_order(videos, ix, max) : 0;
+  C.total = cJSON_GetArraySize(videos);
   C.l.items.items = calloc((size_t)n + 1, sizeof(Item));
   free(C.seen);
   C.seen = calloc((size_t)n + 1, 1);
@@ -317,6 +482,7 @@ static void on_channel(cJSON *m, void *ud) {
   }
   free(at);
   free(ix);
+  list_shape(&C.l);
   channel_seen(videos);
   C.lang = 0;
 }
@@ -327,18 +493,37 @@ static void channel_ask(void) {
 }
 void vc_open(const Item *it) {
   if (it) {
+    int lately = !strcmp(C.it.id, it->id) && app_now() - C.at < OLD_S;
     C.it = *it;
     C.it.cw = 0;
     C.it.videoId[0] = 0;
     channel_ask();
+    if (C.l.items.n && !lately)
+      vc_refresh(); /* (from memory, whatever its age: its addon may have more by now) */
+    else if (!C.l.items.n)
+      C.at = app_now();
   } else if (C.it.id[0] && (C.l.failed || (!C.l.items.n && !C.l.loading)))
     channel_ask();
 }
 void vc_refresh(void) {
-  if (C.it.id[0])
+  if (C.it.id[0] && C.l.items.n) {
+    C.tok++;
+    C.l.asking = 1;
+    C.at = app_now();
+    sb_meta_again(C.it.type, C.it.id, on_channel, (void *)(uintptr_t)C.tok);
+  } else if (C.it.id[0])
     channel_ask();
 }
 void vc_tick(void) {
+  if (C.l.items.n && !C.l.asking && C.ver != sb_meta_version()) {
+    /* (a list from the disk was shown, and its addon has answered since) */
+    cJSON *now = sb_meta_cached(C.it.type, C.it.id);
+    if (now && now != C.src) {
+      C.l.asking = 1;
+      on_channel(now, (void *)(uintptr_t)C.tok);
+    }
+    C.ver = sb_meta_version();
+  }
   if (C.lib != lib_version() && C.l.items.n) {
     const cJSON *m = sb_meta_cached(C.it.type, C.it.id);
     if (m)
@@ -357,7 +542,8 @@ const char *vc_count(void) {
     return "";
   if (C.lang != i18n_gen()) {
     C.lang = i18n_gen();
-    snprintf(C.count, sizeof C.count, "%s", C.l.items.n == 1 ? T("1 video") : Tn("{n} videos", C.l.items.n));
+    snprintf(C.count, sizeof C.count, "%s",
+             C.l.items.n == 1 ? T("1 video") : Tn("{n} videos", C.l.items.n < items_max() ? C.l.items.n : C.total));
   }
   return C.count;
 }
@@ -366,43 +552,66 @@ const char *vc_count(void) {
 const char *vid_title(const Item *it) {
   return it->ep && it->epName[0] ? it->epName : it->name;
 }
-static void date_text(const char *iso, char *out,
-                      size_t cap) { /* "Dec 3, 2026", as the episodes' dates; a year alone */
+/* how long ago; a date still to come (a premiere) as the episodes' dates, "Dec 3, 2026"; a year alone as it is */
+static void date_text(const char *iso, char *out, size_t cap) {
   static const char *const M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-  int y = 0, m = 0, d = 0;
-  if (sscanf(iso, "%d-%d-%d", &y, &m, &d) != 3 || m < 1 || m > 12) {
+  time_t at, now = time(NULL);
+  if (!sb_parse_release(iso, &at)) {
     snprintf(out, cap, "%s", iso);
     return;
   }
-  char mon[32], ds[16], t[96];
-  snprintf(mon, sizeof mon, "%s", T(M[m - 1]));
-  snprintf(ds, sizeof ds, "%d", d);
-  snprintf(t, sizeof t, "%s", T2("{mon} {d}, {y}", "mon", mon, "d", ds));
-  char *yp = strstr(t, "{y}");
+  struct tm d = *gmtime(&at), t = *localtime(&now);
+  t.tm_hour = t.tm_min = t.tm_sec = 0;
+  int days = (int)((timegm(&t) - at) / 86400);
+  if (days >= -1) { /* (tomorrow's date is today somewhere) */
+    days_ago_text(days < 0 ? 0 : days, out, cap);
+    return;
+  }
+  char mon[32], ds[16], b[96];
+  snprintf(mon, sizeof mon, "%s", T(M[d.tm_mon]));
+  snprintf(ds, sizeof ds, "%d", d.tm_mday);
+  snprintf(b, sizeof b, "%s", T2("{mon} {d}, {y}", "mon", mon, "d", ds));
+  char *yp = strstr(b, "{y}");
   if (yp) {
     *yp = 0;
-    snprintf(out, cap, "%s%d%s", t, y, yp + 3);
+    snprintf(out, cap, "%s%d%s", b, d.tm_year + 1900, yp + 3);
   } else
-    snprintf(out, cap, "%s", t);
+    snprintf(out, cap, "%s", b);
+}
+void vid_length(const Item *it, char *out, size_t cap) {
+  VidLine p;
+  vid_line_parts(it->metaLine, &p);
+  int mn = strchr(p.length, ':') ? 0 : sb_runtime_min(p.length);
+  if (mn > 0)
+    sb_fmt_runtime(mn, out, cap);
+  else
+    snprintf(out, cap, "%s", p.length);
 }
 void vid_meta(const Item *it, int withChannel, char *out, size_t cap) {
   VidLine p;
-  char date[96] = "", len[48] = "";
+  char date[96] = "";
   vid_line_parts(it->metaLine, &p);
+  const char *who = !withChannel ? "" : p.channel[0] ? p.channel : it->ep ? it->name : "";
   if (p.date[0])
     date_text(p.date, date, sizeof date);
-  int mn = sb_runtime_min(p.length);
-  if (mn > 0)
-    sb_fmt_runtime(mn, len, sizeof len);
-  else
-    snprintf(len, sizeof len, "%s", p.length);
-  const char *part[3] = { withChannel ? p.channel : "", date, len };
-  out[0] = 0;
-  for (int i = 0; i < 3; i++) {
-    size_t n = strlen(out);
-    if (part[i][0] && n < cap)
-      snprintf(out + n, cap - n, "%s%s", n ? "  ·  " : "", part[i]);
-  }
+  snprintf(out, cap, "%s%s%s", who, who[0] && date[0] ? "  ·  " : "", date);
+}
+int vid_channel_of(const Item *it, Item *out) {
+  char id[sizeof it->channel], *sl;
+  VidLine p;
+  snprintf(id, sizeof id, "%s", it->channel);
+  if (it->video != VID_VIDEO || it->ep || (!id[0] && !vid_channel(sb_meta_cached(it->type, it->id), id, sizeof id)))
+    return 0;
+  vid_line_parts(it->metaLine, &p);
+  memset(out, 0, sizeof *out);
+  sl = strchr(id, '/');
+  if (sl)
+    *sl++ = 0;
+  snprintf(out->id, sizeof out->id, "%s", sl ? sl : id);
+  snprintf(out->type, sizeof out->type, "%s", sl ? id : it->type);
+  snprintf(out->name, sizeof out->name, "%s", p.channel);
+  out->video = VID_CHANNEL;
+  return 1;
 }
 int vid_state(const VidList *l, int i, float *pct) {
   const Item *it = &l->items.items[i];

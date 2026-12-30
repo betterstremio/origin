@@ -12,5 +12,7 @@
 "Search to find videos and channels": "ابحث لتجد فيديوهات وقنوات",
 "Shown when an addon brings YouTube videos and channels": "تظهر عندما تقدّم إحدى الإضافات فيديوهات وقنوات من YouTube",
 "{n} videos#two": "فيديوهان",
-"{n} videos#few": "{n} فيديوهات"
+"{n} videos#few": "{n} فيديوهات",
+"Next video": "الفيديو التالي",
+"Open channel": "فتح القناة"
 }

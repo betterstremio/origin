@@ -14,17 +14,33 @@
 #include "ui/widgets.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 typedef struct {
   Scroller page, cats, opts;
   unsigned gen;
   int pullArmed, last;
   double refreshAt;
+  /* where each row of cards begins, for what the list, the width and the language were: a row is as tall as its words
+   */
+  float *at;
+  int rows, cap;
+  unsigned rev, lang;
+  float w;
 } Pg;
-static Pg V, H; /* the tab, a channel's page */
+static Pg V, H, S; /* the tab, a channel's page, Search among the videos */
+static const VidList *found; /* what Search has */
+static HitFn foundTap, foundHold;
 
 static const VidList *list(const Pg *p) {
-  return p == &H ? vc_list() : vf_list();
+  return p == &S ? found : p == &H ? vc_list() : vf_list();
+}
+static void again_act(int chan, int b) {
+  (void)b;
+  if (chan)
+    vc_refresh();
+  else
+    vf_refresh();
 }
 void phone_videos_top(int scr) {
   if (scr == SCR_VIDS)
@@ -70,7 +86,7 @@ static void hold(int i, int chan) {
   const VidList *l = list(chan ? &H : &V);
   if (i >= l->items.n)
     return;
-  const Item *it = &l->items.items[i];
+  const Item *it = vf_held(&l->items.items[i]);
   if (it->ep) { /* a channel's video: its sources, with Mark as watched */
     phone_streams_show(it->type, it->id, it->videoId, it->name, it->epName, -1, 0);
     return;
@@ -96,7 +112,7 @@ static void page_tick(Pg *p, float dt) {
     else
       vf_refresh();
   }
-  if (p->refreshAt > 0 && app_now() - p->refreshAt > 0.8 && !list(p)->loading)
+  if (p->refreshAt > 0 && app_now() - p->refreshAt > 0.8 && !list(p)->loading && !list(p)->asking)
     p->refreshAt = 0;
   scroller_tick(&p->page, dt);
   scroller_tick(&p->cats, dt);
@@ -124,20 +140,85 @@ static float chips(Scroller *s, int n, int on, const char *(*name)(int), HitFn a
   scroller_limits(s, 0, cx - c0 - 8 + 2 * PH_M - SB_W);
   return PH_TOUCH;
 }
-static void card(const Pg *p, int i, float x, float y, float w, float h) {
+/* the grid: how many across, how wide a card is and how tall its picture */
+typedef struct {
+  int cols;
+  float w, h, gap;
+} Grid;
+#define ROW_CH 72.0f /* a channel among videos on a phone: a line of its own */
+static Grid grid_of(const VidList *l) {
+  Grid g;
+  float W = SB_W - 2 * PH_M;
+  g.gap = l->channels ? 14 : 16;
+  g.cols = (int)((W + g.gap) / (l->channels ? 128 : 300));
+  if (g.cols < (l->channels ? 3 : 1))
+    g.cols = l->channels ? 3 : 1;
+  g.w = (W - (g.cols - 1) * g.gap) / g.cols;
+  g.h = l->channels ? g.w : g.w * 9 / 16;
+  return g;
+}
+static float card_height(const Item *it, const Grid *g, int channels) {
+  char m[200];
+  if (channels)
+    return g->h + 42;
+  if (it->video == VID_CHANNEL)
+    return g->cols == 1 ? ROW_CH + 18 : g->h + 8 + 20 + 18;
+  vid_meta(it, !it->ep || it->cw, m, sizeof m);
+  return g->h + 8 + 20 * text_wrap_count(vid_title(it), g->w, 2, PH_TX_BODY + 1, 600, 0) + (m[0] ? 20 : 0) + 18;
+}
+static void rows_measure(Pg *p, const VidList *l, const Grid *g) {
+  int rows = (l->items.n + g->cols - 1) / g->cols;
+  if (p->at && p->rev == l->rev && p->lang == i18n_gen() && p->w == g->w && p->rows == rows)
+    return;
+  if (rows + 1 > p->cap) {
+    float *a = realloc(p->at, (size_t)(rows + 64) * sizeof *a);
+    if (!a) {
+      p->rows = 0;
+      return;
+    }
+    p->at = a;
+    p->cap = rows + 64;
+  }
+  p->rev = l->rev;
+  p->lang = i18n_gen();
+  p->w = g->w;
+  p->rows = rows;
+  float y = 0;
+  for (int r = 0; r < rows; r++) {
+    float h = 0;
+    p->at[r] = y;
+    for (int i = r * g->cols; i < l->items.n && i < (r + 1) * g->cols; i++)
+      h = fmaxf(h, card_height(&l->items.items[i], g, l->channels));
+    y += h;
+  }
+  p->at[rows] = y;
+}
+static void card(const Pg *p, int i, float x, float y, const Grid *g) {
   const VidList *l = list(p);
   const Item *it = &l->items.items[i];
   char u[512], m[200];
-  float pct;
-  int seen = vid_state(l, i, &pct), pr = touch_pressed(NULL, tap, i, p == &H);
+  float pct, w = g->w, h = g->h;
+  HitFn press = p == &S ? foundTap : tap, held = p == &S ? foundHold : hold;
+  int seen = vid_state(l, i, &pct), pr = touch_pressed(NULL, press, i, p == &H);
   sb_poster_of(it, u, sizeof u);
+  if (it->video == VID_CHANNEL && !l->channels && g->cols == 1) {
+    phone_press_scale(pr, x, y, w, ROW_CH);
+    phone_art(u, x, y, ROW_CH, ROW_CH, ROW_CH / 2);
+    float tx = x + ROW_CH + 14, tw = w - ROW_CH - 14 - 28;
+    text_draw(it->name, tx, y + ROW_CH / 2 - 21, PH_TX_ROW, 700, PH_TXT, 0, tw, ALIGN_LEFT);
+    text_draw(T("Channel"), tx, y + ROW_CH / 2 + 3, PH_TX_SMALL + 1, 500, PH_TXT2, 0, tw, ALIGN_LEFT);
+    icon_draw_rot("ph_back", x + w - 22, y + ROW_CH / 2 - 10, 20, PH_TXT2, gfx_mirrored() ? 0 : 180); /* (onwards) */
+    gfx_scale_pop();
+    hit_add_hold(x, y, w, ROW_CH, NULL, press, held, i, p == &H);
+    return;
+  }
   phone_press_scale(pr, x, y, w, h);
   if (it->video == VID_CHANNEL) {
     float d = l->channels ? w : h, cx = x + w / 2;
     phone_art(u, cx - d / 2, y, d, d, d / 2);
     gfx_scale_pop();
     text_draw(it->name, cx, y + h + 8, l->channels ? PH_TX_SMALL + 1 : PH_TX_BODY + 1, 600, PH_TXT, 0, w, ALIGN_CENTER);
-    hit_add_hold(x, y, w, h + 28, NULL, tap, hold, i, p == &H);
+    hit_add_hold(x, y, w, h + 28, NULL, press, held, i, p == &H);
     return;
   }
   phone_art(u, x, y, w, h, 12);
@@ -147,48 +228,88 @@ static void card(const Pg *p, int i, float x, float y, float w, float h) {
     gfx_rrect(x + 10, y + h - 9, w - 20, 3, 1.5f, WHITE_A(80));
     gfx_rrect(x + 10, y + h - 9, (w - 20) * pct, 3, 1.5f, WHITE_A(235));
   }
+  vid_length(it, m, sizeof m);
+  if (m[0]) { /* how long it is, over the picture's lower corner (above the bar of what was watched) */
+    float bw = text_width(m, PH_TX_SMALL, 700, 0) + 12, by = y + h - 8 - 21 - (pct > 0.005f ? 8 : 0);
+    gfx_rrect(x + w - 8 - bw, by, bw, 21, 6, BLACK_A(190));
+    text_draw(m, x + w - 8 - bw / 2, by + 10.5f - text_line_height(PH_TX_SMALL) / 2.0f, PH_TX_SMALL, 700, WHITE_A(240),
+              0, bw, ALIGN_CENTER);
+  }
   if (seen) {
     gfx_circle(x + w - 20, y + 20, 11, RGBA(0, 0, 0, 160));
     icon_draw("check", x + w - 28, y + 12, 16, WHITE_A(240));
   }
   gfx_scale_pop();
-  vid_meta(it, !it->ep, m, sizeof m);
+  vid_meta(it, !it->ep || it->cw, m, sizeof m);
   int n = text_draw_wrapped(vid_title(it), x, y + h + 8, w, 2, PH_TX_BODY + 1, 600, PH_TXT, 0, ALIGN_LEFT, 20);
-  text_draw(m, x, y + h + 8 + (n < 2 ? 1 : 2) * 20 + 2, PH_TX_SMALL + 1, 500, PH_TXT2, 0, w, ALIGN_LEFT);
-  hit_add_hold(x, y, w, h + 66, NULL, tap, hold, i, p == &H);
+  text_draw(m, x, y + h + 8 + n * 20 + 2, PH_TX_SMALL + 1, 500, PH_TXT2, 0, w, ALIGN_LEFT);
+  hit_add_hold(x, y, w, h + 8 + n * 20 + (m[0] ? 20 : 0), NULL, press, held, i, p == &H);
+}
+/* the places of cards still to come */
+static float waiting(const VidList *l, const Grid *g, float y, float bottom, int rows) {
+  float row = g->h + (l->channels ? 42 : 66);
+  for (int r = 0; r < rows; r++, y += row)
+    for (int c = 0; c < g->cols && y < bottom; c++) {
+      float x = PH_M + c * (g->w + g->gap);
+      if (l->channels) {
+        ph_circle(x + g->w / 2, y + g->h / 2, g->w / 2);
+        ph_text(x + g->w * 0.2f, y + g->h + 8, g->w * 0.6f, 1, PH_TX_SMALL + 1, 20, ALIGN_LEFT);
+      } else {
+        ph_box(x, y, g->w, g->h, 12);
+        ph_text(x, y + g->h + 8, g->w, 2, PH_TX_BODY + 1, 20, ALIGN_LEFT);
+      }
+    }
+  return y;
 }
 /* the cards from y down, clipped at top; the page's end */
 static float grid(Pg *p, float y, float top, float bottom) {
   const VidList *l = list(p);
-  float W = SB_W - 2 * PH_M, gap = l->channels ? 14 : 16;
-  int cols = (int)((W + gap) / (l->channels ? 128 : 300));
-  if (cols < (l->channels ? 3 : 1))
-    cols = l->channels ? 3 : 1;
-  float w = (W - (cols - 1) * gap) / cols, h = l->channels ? w : w * 9 / 16, row = h + (l->channels ? 42 : 80);
+  Grid g = grid_of(l);
   p->last = 0;
   if (l->loading) {
     phone_pending();
-    for (int i = 0; i < 4 * cols; i++)
-      if (y + (i / cols) * row < bottom)
-        ph_picture(0, PH_M + (i % cols) * (w + gap), y + (i / cols) * row, w, h, 12, WHITE_A(255));
-    return y + row;
+    return fminf(waiting(l, &g, y, bottom, 8), bottom - 12); /* (nothing to scroll to yet) */
   }
-  for (int i = 0; i < l->items.n; i++) {
-    float yy = y + (i / cols) * row;
+  rows_measure(p, l, &g);
+  if (!p->rows)
+    return y;
+  for (int r = 0; r < p->rows; r++) {
+    float yy = y + p->at[r];
     if (yy > bottom)
       break;
-    p->last = i;
-    if (yy + row > top)
-      card(p, i, PH_M + (i % cols) * (w + gap), yy, w, h);
+    for (int c = 0; c < g.cols && r * g.cols + c < l->items.n; c++) {
+      p->last = r * g.cols + c;
+      if (y + p->at[r + 1] > top)
+        card(p, p->last, PH_M + c * (g.w + g.gap), yy, &g);
+    }
   }
-  return y + ((l->items.n + cols - 1) / cols) * row;
+  y += p->at[p->rows];
+  return l->more ? waiting(l, &g, y, bottom, 1) : y; /* the next page's, after the last ones */
 }
-static void empty(const Pg *p, float y) {
+float phone_videos_found(const VidList *l, float y, float top, float bottom, HitFn press, HitFn held) {
+  found = l;
+  foundTap = press;
+  foundHold = held;
+  return grid(&S, y, top, bottom);
+}
+/* nothing to show: why, and a way to ask again when the addon failed */
+static void empty(const Pg *p, float y, float bottom) {
   const VidList *l = list(p);
-  const char *t = l->failed               ? T("The addon did not answer")
-                  : p == &V && !vf_cats() ? T("Search to find videos and channels")
-                                          : T("Nothing found.");
-  text_draw_wrapped(t, SB_W / 2, y + 40, SB_W - 2 * PH_M, 3, PH_TX_BODY + 1, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
+  int none = p == &V && !vf_cats();
+  float cx = SB_W / 2;
+  y = fmaxf(y + 24, y + (bottom - y) / 2 - 100);
+  gfx_circle(cx, y + 32, 32, WHITE_A(16));
+  icon_draw(none ? "ph_search" : "ph_videos", cx - 15, y + 17, 30, PH_TXT2);
+  y += 80;
+  y += 22 * text_draw_wrapped(T(l->failed ? "The addon did not answer"
+                                : none    ? "Search to find videos and channels"
+                                          : "Nothing here yet"),
+                              cx, y, SB_W - 4 * PH_M, 3, PH_TX_ROW, 600, PH_TXT2, 0, ALIGN_CENTER, 22) +
+       16;
+  if (l->failed) {
+    float w = phone_button_w(T("Try again"));
+    phone_button(T("Try again"), "refresh", cx - w / 2, y, w, 44, 0, again_act, p == &H, 0);
+  }
 }
 static void pull(const Pg *p, float top) {
   float pulled = p->page.drag ? -p->page.off / PH_PULL : 0;
@@ -227,7 +348,7 @@ static void v_page(void) {
   gfx_clip_push(0, y, SB_W, bottom - y);
   float end = grid(&V, y + 6 - V.page.off, y, bottom);
   if (!vf_list()->loading && !vf_list()->items.n)
-    empty(&V, y);
+    empty(&V, y, bottom);
   gfx_clip_pop();
   scroller_limits(&V.page, 0, end + V.page.off + 12 - bottom);
   pull(&V, y);
@@ -276,7 +397,7 @@ static void c_page(void) {
   y += 44 + 20;
   float end = grid(&H, y, bar, bottom);
   if (!vc_list()->loading && !vc_list()->items.n)
-    empty(&H, y - 20);
+    empty(&H, y - 20, bottom);
   gfx_clip_pop();
   scroller_limits(&H.page, 0, end + H.page.off + 12 - bottom);
   pull(&H, bar);

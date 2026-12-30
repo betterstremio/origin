@@ -34,4 +34,6 @@ float revpanel_badge(float x, float y, float h, const char *src, float share,
                      int rtl); /* the source's mark (share: its score of 1, for its colour); the width */
 const RevComment *revpanel_sample(int i); /* 0, 2: Trakt comments, 1: a TMDB review (in the app's language) */
 const int *revpanel_sample_dist(void); /* a spread of ratings, 1..10 */
+/* "Today", "Yesterday", "5 days ago", "3 months ago"; "" when below 0 */
+void days_ago_text(int days, char *out, size_t cap);
 #endif

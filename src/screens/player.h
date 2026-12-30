@@ -83,7 +83,8 @@ int player_window_title(char *out, int cap);
 typedef struct {
   char id[64], name[256], epTitle[256], poster[512]; /* the title's id; the film's, the series' or the channel's name; the
                                                         poster's address */
-  int season, episode; /* an episode: episode > 0 (season -1: none); a film: 0 */
+  int season, episode; /* an episode: episode > 0 (season -1: none); a film: 0, and a channel's video, which has its
+                          name in epTitle */
   int channel, trailer; /* a live TV channel (no end); a trailer */
 } PlayerNow;
 int player_now(PlayerNow *out);

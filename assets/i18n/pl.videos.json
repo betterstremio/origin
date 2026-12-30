@@ -11,5 +11,7 @@
 "The addon did not answer": "Dodatek nie odpowiedział",
 "Search to find videos and channels": "Wyszukaj filmiki i kanały",
 "Shown when an addon brings YouTube videos and channels": "Widoczne, gdy dodatek dostarcza filmiki i kanały z YouTube",
-"{n} videos#few": "{n} filmiki"
+"{n} videos#few": "{n} filmiki",
+"Next video": "Następny filmik",
+"Open channel": "Otwórz kanał"
 }

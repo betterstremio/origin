@@ -60,6 +60,7 @@
 #include "core/trackmem.h"
 #include "core/best.h"
 #include "core/trailer.h"
+#include "core/videos.h"
 #include "core/tmdb.h"
 #include "core/parental.h"
 #include "ui/glass.h"
@@ -1227,6 +1228,30 @@ static void vid_numbers(void) {
     return;
   P.season = kind == EPID_ANIME ? -1 : (int)se;
   P.episode = (int)ep;
+}
+/* one of a channel's videos (core/videos.h): no episode of anything. The numbers its addon gives it, if any, are only
+   its place in the list */
+static int site_video(void) {
+  return vid_kind(P.type, P.vid, "landscape") != VID_NONE;
+}
+static int ep_named(void) { /* the title has a line under it: which episode, or the video's name */
+  return P.episode > 0 || (P.epTitle[0] && (site_video() || episodic())); /* (some lists number nothing) */
+}
+static const char *next_word(void) {
+  return T(site_video() ? "Next video" : "Next episode");
+}
+static void ep_number(char *out, size_t cap) { /* "S1:E2", "E2"; "" for a channel's video */
+  if (P.episode <= 0 || site_video())
+    out[0] = 0;
+  else if (P.season >= 0)
+    snprintf(out, cap, "S%d:E%d", P.season, P.episode);
+  else
+    snprintf(out, cap, "E%d", P.episode);
+}
+static void ep_line(char *out, size_t cap) { /* with its name: "S1:E2 · Pilot" */
+  char se[24];
+  ep_number(se, sizeof se);
+  snprintf(out, cap, "%s%s%s", se, se[0] && P.epTitle[0] ? " · " : "", P.epTitle);
 }
 static Item lib_item(void) {
   Item it;
@@ -4433,7 +4458,7 @@ static void build_btns(void) {
     P.btns[i - 1].nx = 1;
   }
   if (!P.isTrailer && P.next.has) {
-    B("nxt", "p_next", T("Next episode"), 0);
+    B("nxt", "p_next", next_word(), 0);
     P.btns[i - 1].nx = 1;
   }
   if (next_source_ok()) {
@@ -4450,7 +4475,7 @@ static void build_btns(void) {
     B("party", "set_acct", T("Watch Together"), 0);
   /* (Kids mode: the episodes' names and pictures and the streams' names are the addons' own) */
   if (!P.isTrailer && !kids_restricted() && episodic() && P.videos && cJSON_GetArraySize(P.videos))
-    B("eps", "p_eps", T("Episodes"), 0);
+    B("eps", "p_eps", T(site_video() ? "Videos" : "Episodes"), 0);
   if (!P.isTrailer && !kids_restricted() && !one_source())
     B("src", "p_src", T("Sources"), 0);
   if (P.isTrailer) {
@@ -4859,7 +4884,7 @@ static void check_prompt(void) {
     snprintf(P.prompt.b[0].lb, 48, "%s", T("Watch credits"));
     P.prompt.b[0].main = 0;
     P.prompt.b[1].id = P.next.has ? "next" : "sim";
-    snprintf(P.prompt.b[1].lb, 48, "%s", T(P.next.has ? "Next episode" : "Something similar"));
+    snprintf(P.prompt.b[1].lb, 48, "%s", P.next.has ? next_word() : T("Something similar"));
     P.prompt.b[1].main = 1;
     P.prompt.nbtn = 2;
     /* credits + autoplay on: "Next episode" fills up and plays by itself unless you pick something */
@@ -6461,8 +6486,11 @@ static void choose(TItem *it) {
     P.tray.idx = -1;
     P.tray.tab = 0;
     P.tray.zone = 0;
-    snprintf(P.tray.title, 300, "S%d:E%d  ·  %s", (int)js_num(v, "season", 0), (int)js_num(v, "episode", 0),
-             js_str(v, "name", js_str(v, "title", "")));
+    if (vid_kind(P.type, P.tray.epvid, "landscape")) /* (a channel's video: ep_number) */
+      snprintf(P.tray.title, 300, "%s", js_str(v, "name", js_str(v, "title", "")));
+    else
+      snprintf(P.tray.title, 300, "S%d:E%d  ·  %s", (int)js_num(v, "season", 0), (int)js_num(v, "episode", 0),
+               js_str(v, "name", js_str(v, "title", "")));
     render_tray(1);
   } else if (it->k == 3) {
     int same = P.tray.kind == 2 || !strcmp(P.tray.epvid, P.vid);
@@ -7227,7 +7255,9 @@ static void fill_from_addon_meta(void) {
     if (nxt) {
       P.next.has = 1;
       snprintf(P.next.vid, 80, "%s", js_str(nxt, "id", ""));
-      if (js_num(nxt, "season", -1) >= 0)
+      if (vid_kind(P.type, P.next.vid, "landscape"))
+        P.next.se[0] = 0; /* (a channel's video: ep_number) */
+      else if (js_num(nxt, "season", -1) >= 0)
         snprintf(P.next.se, 32, "S%d · E%d", (int)js_num(nxt, "season", 0), (int)js_num(nxt, "episode", 0));
       else if (js_num(nxt, "episode", -1) >= 0)
         snprintf(P.next.se, 32, "E%d", (int)js_num(nxt, "episode", 0));
@@ -8514,9 +8544,11 @@ int player_now(PlayerNow *out) {
   snprintf(out->poster, sizeof out->poster, "%s", P.poster);
   out->trailer = P.isTrailer;
   out->channel = live_channel();
-  if (P.episode > 0 && !P.isTrailer && !out->channel) {
-    out->season = P.season;
-    out->episode = P.episode;
+  if (ep_named() && !P.isTrailer && !out->channel) {
+    if (!site_video()) { /* (its numbers mean nothing: its name alone) */
+      out->season = P.season;
+      out->episode = P.episode;
+    }
     snprintf(out->epTitle, sizeof out->epTitle, "%s", P.epTitle);
   }
   return 1;
@@ -8715,10 +8747,8 @@ void player_media_info(char *sub, int subCap, char *poster, int posterCap) {
   sub[0] = poster[0] = 0;
   if (!P.open || P.closing || P.isTrailer)
     return;
-  if (P.episode > 0 && P.season >= 0)
-    snprintf(sub, (size_t)subCap, "S%d:E%d%s%s", P.season, P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
-  else if (P.episode > 0)
-    snprintf(sub, (size_t)subCap, "E%d%s%s", P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+  if (ep_named())
+    ep_line(sub, (size_t)subCap);
   else if (live_tv())
     snprintf(sub, (size_t)subCap, "%s", P.on.title);
   utf8_end(sub); /* (the system's controls take whole text only: cut inside a letter it was not shown at all) */
@@ -8781,13 +8811,10 @@ int player_window_title(char *out, int cap) {
   out[0] = 0;
   if (!P.open || P.closing || !P.name[0])
     return 0;
-  if (P.episode > 0 && !P.isTrailer) {
-    if (P.season >= 0)
-      snprintf(out, (size_t)cap, "%s · S%d:E%d", P.name, P.season, P.episode);
-    else
-      snprintf(out, (size_t)cap, "%s · E%d", P.name, P.episode);
-  } else
-    snprintf(out, (size_t)cap, "%s", P.name);
+  char se[24] = "";
+  if (!P.isTrailer)
+    ep_number(se, sizeof se);
+  snprintf(out, (size_t)cap, "%s%s%s", P.name, se[0] ? " · " : "", se);
   return 1;
 }
 static void finish_close(void) {
@@ -10660,12 +10687,9 @@ static void mac_title(float a) {
   char line2[240] = "", line3[240] = "";
   if (P.isTrailer)
     snprintf(line2, sizeof line2, "%s", trailer_name());
-  else if (P.episode > 0) {
-    if (P.season >= 0)
-      snprintf(line2, sizeof line2, "S%d:E%d%s%s", P.season, P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
-    else
-      snprintf(line2, sizeof line2, "E%d%s%s", P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
-  } else if (live_tv()) {
+  else if (ep_named())
+    ep_line(line2, sizeof line2);
+  else if (live_tv()) {
     char ago[20];
     live_ago(P.lw.behind, ago, sizeof ago);
     snprintf(line2, sizeof line2, "%s%s%s", P.lw.behind > 0 ? ago : T("LIVE"), P.on.title[0] ? " · " : "", P.on.title);
@@ -10873,7 +10897,7 @@ static void draw_osd(void) {
                           P.isTrailer || !mt2[0] || kids_restricted() || one_source() ? ""
                                                                                       : mt2 }; /* (an addon's name) */
     int hasMt = mt[0][0] || mt[1][0] || mt[2][0], live = live_tv(),
-        hasSe = P.isTrailer || P.episode > 0 || live; /* (an anime episode: "E5", no season) */
+        hasSe = P.isTrailer || ep_named() || live; /* (an anime episode: "E5", no season) */
     float L30 = text_line_height(30);
     float y = ttlBot, mtTop = 0, infTop = 0, seTop = 0;
     if (hasMt) {
@@ -10927,13 +10951,12 @@ static void draw_osd(void) {
           txt_sh(P.on.title, bx + w + 16 + 7 + 16, ty, 30, 700, WHITE_A(255), 0, 1000, ALIGN_LEFT, 153);
         }
       } else {
-        char se[16];
-        if (P.season >= 0)
-          snprintf(se, sizeof se, "S%d:E%d", P.season, P.episode);
-        else
-          snprintf(se, sizeof se, "E%d", P.episode);
-        float w = txt_sh(se, bx, ty, 30, 800, WHITE_A(255), 0.5f, 0, ALIGN_LEFT, 153);
-        if (P.epTitle[0]) {
+        char se[24];
+        ep_number(se, sizeof se);
+        float w = se[0] ? txt_sh(se, bx, ty, 30, 800, WHITE_A(255), 0.5f, 0, ALIGN_LEFT, 153) : 0;
+        if (P.epTitle[0] && !se[0])
+          txt_sh(P.epTitle, bx, ty, 30, 700, WHITE_A(255), 0, 1100, ALIGN_LEFT, 153);
+        else if (P.epTitle[0]) {
           gfx_circle(bx + w + 16 + 3.5f, seTop + 18, 3.5f, ACC2);
           txt_sh(P.epTitle, bx + w + 16 + 7 + 16, ty, 30, 700, WHITE_A(255), 0, 1000, ALIGN_LEFT, 153);
         }
@@ -11201,7 +11224,7 @@ static void draw_osd(void) {
       }
       float y = ay + artH + 18;
       static UMemo upU;
-      const char *up = um_upper(&upU, T("Next episode"));
+      const char *up = um_upper(&upU, next_word());
       float w = text_draw(up, ax + 6, y, 21, 800, ACC2, 2.0f, 0, ALIGN_LEFT);
       if (pr->autoN) {
         int left = (int)(10 - (now_() - pr->t0) + 0.999);
@@ -11219,9 +11242,10 @@ static void draw_osd(void) {
         if (P.next.title[0]) {
           static TMemo mdW;
           float dw = tm_width(&mdW, "·", 30, 800, 0);
-          text_draw("·", ax + 6 + sw + 12, y, 30, 800, WHITE_A(102), 0, 0, ALIGN_LEFT);
-          text_draw(P.next.title, ax + 6 + sw + 12 + dw + 12, y, 30, 800, WHITE_A(255), -0.3f, cw - 44 - sw - 24 - dw,
-                    ALIGN_LEFT);
+          float tx = P.next.se[0] ? sw + 12 + dw + 12 : 0; /* (no number: its name alone) */
+          if (tx > 0)
+            text_draw("·", ax + 6 + sw + 12, y, 30, 800, WHITE_A(102), 0, 0, ALIGN_LEFT);
+          text_draw(P.next.title, ax + 6 + tx, y, 30, 800, WHITE_A(255), -0.3f, cw - 44 - tx, ALIGN_LEFT);
         }
         y += text_line_height(30);
       }
@@ -11233,7 +11257,7 @@ static void draw_osd(void) {
       y += 18;
       {
         float hx = ax + 6, cy2 = y + 18;
-        hx += key_hint(hx, cy2, K_OK, T("Next episode"), WHITE_A(230), 0) + 28;
+        hx += key_hint(hx, cy2, K_OK, next_word(), WHITE_A(230), 0) + 28;
         key_hint(hx, cy2, K_BACK, T("Watch credits"), WHITE_A(230), 0);
       }
     } /* the remote's keys, as everywhere */
@@ -12829,7 +12853,7 @@ static const char *ph_item_label(const char *id, char *buf, size_t cap) {
   } else if (!strcmp(id, "lock"))
     snprintf(buf, cap, "%s", T("Lock"));
   else if (!strcmp(id, "eps"))
-    snprintf(buf, cap, "%s", T("Episodes"));
+    snprintf(buf, cap, "%s", T(site_video() ? "Videos" : "Episodes"));
   else if (!strcmp(id, "subs") || !strcmp(id, "cc"))
     snprintf(buf, cap, "%s", T("Subtitles"));
   else if (!strcmp(id, "aud"))
@@ -12840,7 +12864,7 @@ static const char *ph_item_label(const char *id, char *buf, size_t cap) {
              : !strcmp(P.aspect, "zoom") ? T("Zoom")
                                          : T("Original"));
   else if (!strcmp(id, "nxt"))
-    snprintf(buf, cap, "%s", T("Next episode"));
+    snprintf(buf, cap, "%s", next_word());
   else if (!strcmp(id, "live"))
     snprintf(buf, cap, "%s", T("Go to live"));
   else
@@ -13109,14 +13133,9 @@ static void ph_osd_draw(void) {
       char l2[160] = "";
       if (P.isTrailer)
         l2[0] = 0;
-      else if (P.episode > 0) {
-        char se[16];
-        if (P.season >= 0)
-          snprintf(se, sizeof se, "S%d:E%d", P.season, P.episode);
-        else
-          snprintf(se, sizeof se, "E%d", P.episode);
-        snprintf(l2, sizeof l2, "%s%s%s", se, P.epTitle[0] ? " · " : "", P.epTitle);
-      } else if (live_tv()) {
+      else if (ep_named())
+        ep_line(l2, sizeof l2);
+      else if (live_tv()) {
         char ago[20];
         live_ago(P.lw.behind, ago, sizeof ago);
         snprintf(l2, sizeof l2, "%s%s%s", P.lw.behind > 0 ? ago : T("LIVE"), P.on.title[0] ? " · " : "", P.on.title);

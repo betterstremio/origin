@@ -14,6 +14,8 @@
 #include "core/json.h"
 #include "core/best.h"
 #include "core/tmdb.h"
+#include "core/videos.h"
+#include "screens/vidfeed.h"
 #include "core/downloads.h"
 #include "core/stremio.h"
 #include "core/upnext.h"
@@ -430,6 +432,22 @@ static void trailer_act(int a, int b) {
   (void)b;
   detail_trailer(D.p.it.type, ID(), D.it.name);
 }
+/* a video site's video, as its lists have it (its channel, its age and how long it is) */
+static int video_item(Item *it) {
+  *it = D.it;
+  if (D.meta)
+    sb_fill_item(it, D.meta, D.p.it.type);
+  snprintf(it->id, sizeof it->id, "%s", ID());
+  snprintf(it->type, sizeof it->type, "%s", D.p.it.type);
+  return it->video == VID_VIDEO;
+}
+static void channel_act(int a, int b) {
+  (void)a;
+  (void)b;
+  Item it, ch;
+  if (video_item(&it) && vid_channel_of(&it, &ch))
+    app_go(SCR_CHAN, &ch, 0);
+}
 static void watched_act(int a, int b) {
   (void)a;
   (void)b;
@@ -580,6 +598,16 @@ static float programme_draw(float y) { /* a channel: On now / Up next, read agai
 static float facts_draw(float y) {
   if (is_tv())
     return programme_draw(y);
+  Item it;
+  if (video_item(&it)) {
+    char who[200], len[24];
+    vid_meta(&it, 1, who, sizeof who);
+    vid_length(&it, len, sizeof len);
+    float w = len[0] ? chip(len, CL, y) + 10 : 0;
+    text_draw(who, CL + w, y + 12 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 600, PH_TXT2, 0, CW - w,
+              ALIGN_LEFT);
+    return y + (who[0] || len[0] ? 32 : 0);
+  }
   char yr[40] = "", rt[40] = "", ir[16] = "";
   if (D.meta) {
     const char *rel = js_str(D.meta, "releaseInfo", NULL);
@@ -813,16 +841,21 @@ static float channel_actions(float y) {
 }
 /* a title: My List, Trailer, Watched, Streams */
 static float title_actions(float y) {
-  float tw4 = (CW - 3 * 8) / 4;
+  Item it, ch;
+  int video = video_item(&it), four = !video || vid_channel_of(&it, &ch), k = 1;
+  float tw4 = (CW - (2 + four) * 8) / (3 + four);
   int seen = D.meta && (is_series() ? D.seenAll : lib_movie_watched(lib_get(ID())));
   /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
   int upToDate = seen && is_series() && sb_series_ended(D.meta) != 1;
   int inlib = lib_has(ID());
   action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
-  action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
-  action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + 2 * (tw4 + 8), y, tw4, seen,
+  if (video && four) /* (a video has no trailer: its channel) */
+    action_tile("ph_videos", T("Channel"), CL + k++ * (tw4 + 8), y, tw4, 0, channel_act);
+  else if (!video)
+    action_tile("trailer", T("Trailer"), CL + k++ * (tw4 + 8), y, tw4, 0, trailer_act);
+  action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + k++ * (tw4 + 8), y, tw4, seen,
               watched_act);
-  action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
+  action_tile("p_src", T("Streams"), CL + k * (tw4 + 8), y, tw4, 0, list_streams_act);
   return y + 56 + 18;
 }
 static void related_tap(int i, int unused) {
