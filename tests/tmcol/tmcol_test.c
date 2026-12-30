@@ -190,6 +190,39 @@ static void test_open(void) {
   noKey = 0;
   CHECK(calls == 1 && got == NULL);
 }
+/* TMDB turns some of the films' lookups away: those are asked once more, and only those */
+static void test_turned_away(void) {
+  calls = 0;
+  got = NULL;
+  tmcol_open(1241, "en", on_list, NULL);
+  answer_n(200, 1);
+  CHECK(nq == 5);
+  answer_n(429, 2);
+  answer_n(200, 3); /* the last one in asks the two again */
+  CHECK(calls == 0 && nq == 2);
+  answer_all(200);
+  CHECK(calls == 1 && got && got->n == 4);
+  itemlist_free(got);
+  /* still none the second time: the others are shown */
+  calls = 0;
+  got = NULL;
+  tmcol_open(1241, "en", on_list, NULL);
+  answer_n(200, 1);
+  answer_n(429, 2);
+  answer_n(200, 3);
+  answer_all(429);
+  CHECK(calls == 1 && got && got->n >= 2 && got->n < 4 && nq == 0);
+  itemlist_free(got);
+  /* no lookup answered at all: a failure (NULL), not a collection without films */
+  calls = 0;
+  got = NULL;
+  tmcol_open(1241, "en", on_list, NULL);
+  answer_n(200, 1);
+  answer_n(429, 5);
+  CHECK(calls == 0 && nq == 5);
+  answer_all(429);
+  CHECK(calls == 1 && got == NULL);
+}
 static void test_ids(void) {
   Item it;
   memset(&it, 0, sizeof it);
@@ -217,6 +250,7 @@ int main(void) {
   test_ids();
   test_search();
   test_open();
+  test_turned_away();
   if (fails) {
     fprintf(stderr, "%d failed\n", fails);
     return 1;

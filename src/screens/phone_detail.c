@@ -48,6 +48,7 @@ static struct {
   int nvids;
   Scroller page, seasons;
   int descOpen, locDone, failed;
+  const TmdbLoc *locOf; /* as on the TV's page: the lookup applied (only compared) */
   int seasonDownload, unwatchedOnly, downloadQuality;
   TmdbWait tw;
   Scroller castRow, related;
@@ -213,9 +214,10 @@ static void loc_apply(void) {
     return;
   int st = tmdb_state(D.p.it.type, ID(), 0);
   const TmdbLoc *L = st == TMDB_READY ? tmdb_loc(D.p.it.type, ID(), 0) : NULL;
-  if (L) {
+  if (L && L != D.locOf) {
     tmdb_apply_meta(D.meta, L);
-    D.locDone = 1;
+    D.locOf = L;
+    D.locDone = !tmdb_part(ID());
     const char *d = js_str(D.meta, "description", NULL);
     if (d)
       snprintf(D.it.description, sizeof D.it.description, "%s", d);
@@ -236,6 +238,7 @@ static void on_meta(cJSON *m, void *ud) {
     cJSON_Delete(D.meta);
   D.meta = cJSON_Duplicate(m, 1);
   D.locDone = 0;
+  D.locOf = NULL;
   Item it = D.p.it;
   sb_fill_item(&it, D.meta, D.p.it.type);
   snprintf(it.id, sizeof it.id, "%s", ID());
@@ -510,6 +513,7 @@ static void enter(const void *pp) {
   D.descOpen = 0;
   D.failed = 0;
   D.locDone = 0;
+  D.locOf = NULL;
   memset(&D.tw, 0, sizeof D.tw);
   D.seasonDownload = D.unwatchedOnly = D.downloadQuality = 0;
   scroller_set(&D.page, 0);
