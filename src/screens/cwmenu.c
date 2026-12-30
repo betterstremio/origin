@@ -540,10 +540,10 @@ static void act(int a) {
     break;
   }
   case A_WATCHED: {
-    int series = !strcmp(it.type, "series");
-    cJSON *m = series ? sb_meta_cached(it.type, it.id) : NULL;
-    Held *held = series && !m ? calloc(1, sizeof *held) : NULL;
-    if (series && !m && !held) {
+    int ep = lib_item_is_ep(&it);
+    cJSON *m = ep ? sb_meta_cached(it.type, it.id) : NULL;
+    Held *held = ep && !m ? calloc(1, sizeof *held) : NULL;
+    if (ep && !m && !held) {
       menu_close();
       break; /* cannot wait for the episodes: leave the watched state and feedback alone */
     }
@@ -868,8 +868,7 @@ void cwmenu_show(const Item *it) {
     add(A_WATCH, "play", T("Watch live"));
   if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
     add(A_REFRESH, "refresh", T("Refresh sources"));
-  int canMark = !it->airs && it->video != VID_CHANNEL &&
-                ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
+  int canMark = !it->airs && it->video != VID_CHANNEL && ((!plays && strcmp(it->type, "series")) || lib_item_is_ep(it));
   if (canMark) {
     int w = M.saidSeen = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));

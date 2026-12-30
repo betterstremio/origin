@@ -27,6 +27,7 @@
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
+#include "core/upnext.h"
 #include "core/net.h"
 #include "core/store.h"
 #include "core/subs.h"
@@ -714,6 +715,7 @@ static MkvSession *mkv; /* the subtitle reader of the stream playing (outside P:
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
 static void save_progress(int push);
+static void save_leaving(void);
 static int r81_place_sure(void);
 static void r81_retire(void);
 static void conv_watch(void);
@@ -760,7 +762,7 @@ int player_away(void) {
   if (s == VID_PLAYING || s == VID_BUFFERING || s == VID_LOADING) {
     P.awayHeld = !P.live;
     video_pause();
-    save_progress(1);
+    save_leaving();
     return 1;
   }
   return 0;
@@ -825,8 +827,12 @@ void player_away_save(int leaving) {
     return;
   }
   if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
-              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
-    save_progress(leaving);
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10)) {
+    if (leaving)
+      save_leaving();
+    else
+      save_progress(0);
+  }
 }
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
@@ -1333,6 +1339,12 @@ static double ended_early(void) {
   snprintf(earlyEnd.url, sizeof earlyEnd.url, "%s", P.st.url);
   return at;
 }
+/* what plays counts as watched from here on */
+static int over_at(double at) {
+  /* credits with more of the episode after them (core/postcredits.h) do not end it: its length decides then */
+  double credits = pc_more(&P.scenes, P.outro.has, P.outro.e, dur(), at) ? -1 : P.creditsAt;
+  return episode_over(episodic(), at, credits, sb_at_end(at, dur()));
+}
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
@@ -1352,7 +1364,10 @@ static void save_progress(int push) {
     downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
   } else {
     Item it = lib_item();
-    lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
+    /* an episode already marked and still in its credits has no place to go on from (0, as the mark leaves it):
+       otherwise it would be "being watched" again */
+    int over = P.marked && P.videos && episodic() && over_at(at);
+    lib_set_progress(P.id, &it, P.vid, over ? 0 : at * 1000, d * 1000, push);
   }
   P.lastSave = now_();
 }
@@ -1377,6 +1392,12 @@ static void mark_watched(int completed) {
     history_completed(P.id, episodic(), P.season, P.episode);
   Item it = lib_item();
   mark_watched_of(&it, P.vid, P.videos, episodic());
+}
+/* leaving: an episode left once its credits have started is watched, however soon after */
+static void save_leaving(void) {
+  if (P.live && P.loadAt <= 0 && P.seekT < 0 && !video_settling() && r81_place_sure() && over_at(video_time()))
+    mark_watched(1);
+  save_progress(1);
 }
 static char resumeMsg[80];
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
@@ -5637,6 +5658,8 @@ static void src_choose(int i) {
   }
   s.picked = 1;
   autoPick = autoFromStart = 0; /* (picked from the tray) */
+  if (!same)
+    save_leaving(); /* (an episode left in its credits is watched, as with Back) */
   play_stream(&s, v, same ? place_now() : 0);
 }
 /* alternate audio rows of the Audio tray (none unless the platform offers it) */
@@ -6123,8 +6146,8 @@ static void tray_data(void) {
       }
       const char *rel = js_str(e, "released", js_str(e, "firstAired", ""));
       int y, m, d;
-      char ds[32] = "";
-      if (sscanf(rel, "%d-%d-%d", &y, &m, &d) == 3)
+      char ds[32] = "", day[16];
+      if (sb_video_air_day(e, day) && sscanf(day, "%d-%d-%d", &y, &m, &d) == 3)
         snprintf(ds, sizeof ds, "%d/%d/%d", d, m, y);
       int up = sb_video_unreleased(e) && ds[0]; /* (as the title page: by its hour too) */
       if (up)
@@ -6470,6 +6493,8 @@ static void choose(TItem *it) {
     Stream s = *it->st;
     s.picked = 1;
     autoPick = autoFromStart = 0; /* (picked from the tray) */
+    if (!same)
+      save_leaving();
     play_stream(&s, vid, same ? place_now() : 0);
   }
 }
@@ -7579,7 +7604,7 @@ static void ext_tick(void) {
   fprintf(stderr, "[player] back from the other app: %.0f of %.0f s%s\n", pos, d, end ? ", played to the end" : "");
   if (!P.open)
     p2p_player_closed(); /* (the engine's idle clock starts now; a closing player does it as it ends) */
-  int done = end || (d > 0 && pos > d * 0.95), place = d > 0 && pos > 0;
+  int done = end || sb_at_end(pos, d), place = d > 0 && pos > 0;
   if (!sb_live_play(X.it.type, X.it.id, X.vid) && !getenv("SB_PLAY_NOSAVE") && (done || place)) {
     if (place)
       lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
@@ -7589,7 +7614,7 @@ static void ext_tick(void) {
       history_completed(X.it.id, X.eps, X.season, X.episode);
     app_refresh_boards();
     if (SCR == SCR_DETAIL)
-      detail_refresh_watched();
+      detail_played(X.eps ? X.it.id : "");
   }
   cJSON_Delete(X.videos);
   X.videos = NULL;
@@ -8790,7 +8815,7 @@ int player_window_title(char *out, int cap) {
     snprintf(out, (size_t)cap, "%s", P.name);
   return 1;
 }
-static void finish_close(void) {
+static void finish_close(int toNext) { /* toNext: the page was opened again, on an episode of its own */
   shuffle_clear();
   sync_stop(0);
   gfx_target_free(&handSnap);
@@ -8811,6 +8836,9 @@ static void finish_close(void) {
   metaTok++;
   P.open = 0;
   P.closing = 0;
+  char played[sizeof P.id] = "";
+  if (!P.isTrailer && episodic() && !toNext)
+    snprintf(played, sizeof played, "%s", P.id);
   if (P.meta)
     cJSON_Delete(P.meta);
   P.meta = NULL;
@@ -8823,7 +8851,7 @@ static void finish_close(void) {
   sub_reset();
   app_refresh_boards();
   if (SCR == SCR_DETAIL)
-    detail_refresh_watched(); /* (#368: the title page behind keeps its checkmarks of before the film) */
+    detail_played(played); /* (#368: the title page behind keeps its checkmarks of before the film) */
 }
 static int closeNext, closeSim, closeArt;
 static double closeAt,
@@ -8856,7 +8884,7 @@ static void close_player(int goNext, int goSim) {
     sb_forget_stream(P.id, P.vid);
     streams_invalidate_cache();
   }
-  save_progress(1);
+  save_leaving();
   video_pause();
   /* the title's own picture fades back over the paused frame, the video goes, then the cover fades onto the app */
   closeAt =
@@ -8893,7 +8921,7 @@ static void close_step(void) {
     }
   }
   if (P.exitFade && P.in.v <= 0.001f && !P.in.on)
-    finish_close();
+    finish_close(closeNext);
 }
 
 /* ---- per frame ---- */
@@ -9898,9 +9926,9 @@ void player_tick(float dt) {
         app_pointer_rest();
     }
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
-      save_progress(0);
-      if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
+      if (over_at(video_time()) && r81_place_sure())
         mark_watched(1);
+      save_progress(0);
     }
     if (vs == VID_PLAYING)
       notice_moves_on();
@@ -12197,7 +12225,7 @@ static void pip_tick(void) {
       player_touch_cancel();
       if (P.mode == 1)
         hide_osd();
-      save_progress(1); /* (the system may end the app without a word from here on) */
+      save_leaving(); /* (the system may end the app without a word from here on) */
     }
   }
   if (on && (!P.open || P.closing))

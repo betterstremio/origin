@@ -9,6 +9,7 @@
 typedef struct {
   char next[80]; /* the video id of the episode to open; empty: none */
   int se, ep;
+  time_t out; /* when it came out; 0: its date is not known */
   /* with no such episode: the first one not seen yet, when it has a name and a date still to come. Not to be played
      before airs; empty (airs 0) otherwise */
   char soon[80];
@@ -27,6 +28,16 @@ time_t sb_airs_change(time_t now, time_t at); /* when that answer changes next; 
 int sb_video_is_tba(const cJSON *v);
 /* the latest valid released or firstAired of an episode, a date alone being midnight UTC */
 int sb_video_release_at(const cJSON *v, time_t *out);
+int sb_video_out(const cJSON *v, time_t now); /* not one still to air: a date to come, or no date and named TBA */
+/* the day it airs where the viewer is, as "2026-12-28" (a date alone: the day written); 0 and "": no date */
+int sb_video_air_day(const cJSON *v, char out[16]);
+
+/* a place this far into a film or an episode is its end: it counts as watched, and is nowhere "being watched" */
+int sb_at_end(double at, double length);
+/* the episode a series goes on with, for Play on its page: the one being watched; else the first not seen after the
+   last one watched (as Continue Watching, where one without a date is left out); else one missed before it, one still
+   to air, or the first of all. The specials count only when there is nothing else. NULL: no episodes. l may be NULL */
+const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now);
 
 /* each video's place in the order the watched bitfield counts in, which is stremio-core's: by season and episode, the
    specials (season 0) after the last season, then those without both numbers by release date. An id listed twice has
