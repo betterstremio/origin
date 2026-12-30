@@ -351,6 +351,19 @@ static void whose_addons(void) {
   addons_say("[]");
   answer("sync_pull_addons", 200, "[]");
   CHECK(added == 1 && !sb_addons_account());
+  /* its own one is there again but does not answer: 1's do not stay for it, its own would */
+  profiles_say(1);
+  addons_say(FILMS);
+  answer("film.test", 200, "{\"id\":\"film\"}");
+  profiles_say(0);
+  addons_say(SPORT);
+  answer("sport.test", 0, "");
+  CHECK(added == 1 && !sb_addons_account());
+  addons_say(SPORT);
+  answer("sport.test", 200, "{\"id\":\"sport\"}");
+  addons_say("[{\"url\":\"http://other.test/manifest.json\"}]");
+  answer("other.test", 0, "");
+  CHECK(added == 0 && !strcmp(first_addon(), "http://sport.test/manifest.json"));
   /* 1 itself still has its own, and may ask the older table */
   nv_profile_select(1);
   CHECK(!strcmp(first_addon(), "http://film.test/manifest.json"));

@@ -1087,18 +1087,16 @@ static int add_late(const AddReq *r) { /* another profile since it was asked, or
                                           the main profile's */
   return r->gen != syncGen || r->whose != addon_profile();
 }
-/* Nuvio says this profile has no addons. That never wipes its own list here; the list of another profile, kept from
-   when this one used the main profile's, goes */
+/* Nuvio says this profile has no addons, or none of them answers. That never wipes its own list here; the list of
+   another profile, kept from when this one used the main profile's, goes */
 static void add_none(AddReq *r) {
-  int of = atoi(store_get("nvAddonsOf", "0"));
-  if (add_late(r) || !of || of == r->whose) {
-    add_end(r, 0);
-    return;
+  int of = atoi(store_get("nvAddonsOf", "0")), go = !add_late(r) && of && of != r->whose;
+  if (go) {
+    fprintf(stderr, "[nuvio] addons: none of its own here, the ones of profile %d go\n", of);
+    store_remove("addons");
+    store_remove("nvAddonsOf");
   }
-  fprintf(stderr, "[nuvio] addons: none of its own, the ones of profile %d go\n", of);
-  store_remove("addons");
-  store_remove("nvAddonsOf");
-  add_end(r, 1);
+  add_end(r, go);
 }
 static void add_done(AddReq *r) {
   if (add_late(r)) {
@@ -1125,7 +1123,7 @@ static void add_done(AddReq *r) {
       addonsRetries++;
       addonsRetryAt = now + 60;
     }
-    add_end(r, 0);
+    add_none(r); /* (another profile's are not its own while these do not answer) */
     return;
   }
   for (int i = 0; i < r->n; i++)
