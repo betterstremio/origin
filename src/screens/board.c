@@ -1137,7 +1137,7 @@ static void rows_window(Board *b) {
     for (int i = 0; i < b->n; i++) {
       Row *r = &b->rows[i];
       int d = abs(i - anchor);
-      if (d <= KIND_ASK)
+      if (d <= KIND_ASK && b->dtype != 4) /* (Anime: ani_ask_near) */
         kind_ask(b, i);
       if (r->recsIdx < 0)
         continue;
@@ -1301,6 +1301,7 @@ static const char *const ANI_MODE[] = { "foryou", "popular", "kitsu" };
 static unsigned aniMapV;
 static unsigned char aniDirty[MAXROWS]; /* rows the map has news for (done once the focus is off them) */
 static unsigned aniFeatTodo; /* the billboard's titles the same */
+static int aniFeatOld; /* the billboard is from before the page became For You: its own titles take over from it */
 static int ani_same(const Item *a, const Item *b) {
   return !strcmp(a->id, b->id) || (a->name[0] && !strcasecmp(a->name, b->name));
 }
@@ -1350,6 +1351,31 @@ static void ani_ask(Board *b, int ri) {
   r->asked = 1;
   anime_page_ask(&aniPlan[r->alIdx1 - 1], on_anime, tok(b, ri));
 }
+/* the Anime tab's rows are asked from the focus on, a few at a time: AniList takes few requests, and the row on screen
+   must not wait behind the ones out of sight */
+#define ANI_AHEAD 3
+#define ANI_BUSY 3
+static int ani_waits(const Row *r) { /* its titles are still to come (it shows the waiting look until then) */
+  return (r->alIdx1 || r->hasDef) && !r->resolved;
+}
+static void ani_ask_near(Board *b) {
+  int busy = 0;
+  for (int i = 0; i < b->n; i++)
+    busy += b->rows[i].asked && ani_waits(&b->rows[i]);
+  for (int d = 1; d >= -1; d -= 2)
+    for (int i = d > 0 ? b->rowIdx : b->rowIdx - 1, left = d > 0 ? ANI_AHEAD + 1 : 1; i >= 0 && i < b->n && left;
+         i += d) {
+      Row *r = &b->rows[i];
+      int waits = ani_waits(r);
+      if (waits && !r->asked) {
+        if (busy >= ANI_BUSY)
+          return;
+        kind_ask(b, i);
+        busy++;
+      }
+      left -= waits || !r->hidden;
+    }
+}
 static void ani_rows(Board *b) {
   int mem = plat_mem_total_mb(), cap = mem > 0 && mem <= 1200 ? 14 : 24;
   anime_page_open();
@@ -1359,9 +1385,8 @@ static void ani_rows(Board *b) {
   aniLogAt = aniT0 + 9;
   board_cw_row_kind(b, LIB_CW_ANIME);
   int previousMode = aniMode, n = anime_page_plan(aniPlan, cap - b->n, &aniMode);
-  if (aniMode != previousMode) {
-    b->nfeat = b->featLoad = b->bill = b->featIdx = 0;
-  }
+  if (aniMode != previousMode)
+    aniFeatOld = b->nfeat > 0;
   aniSig = anime_page_sig();
   memset(aniDirty, 0, sizeof aniDirty);
   for (int i = 0; i < n; i++) {
@@ -1375,10 +1400,12 @@ static void ani_rows(Board *b) {
       if (!anime_page_def(&aniPlan[i], &r->def))
         continue; /* (the addon is not in yet: this row stays hidden) */
       r->hasDef = 1;
-    } else
+    } else {
       r->alIdx1 = i + 1;
-    if (ri < 6)
-      kind_ask(b, ri);
+      r->hidden = 0; /* (there from the start, waiting; one that comes back empty goes) */
+    }
+    if (aniPlan[i].src == AS_LIST)
+      kind_ask(b, ri); /* (from the library: nothing to wait for) */
   }
 }
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
@@ -1658,7 +1685,20 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
 /* ---- the spotlight's own picks: this year's new films and the trending series, alternating (not the first row again)
  * ---- */
 static void hero_soon(Board *b, int ms);
+static int first_visible_row(Board *b, int from, int dir);
 static void logos_ahead(Board *b, int force);
+/* The titles of a tab's billboard have come. The tab opens on it, unless a card has the focus already or the rows were
+   being browsed: then it is there above them, and Up goes to it. */
+static void bill_came(Board *b) {
+  if (!billed(b) || b->bill)
+    return;
+  int top = first_visible_row(b, 0, 1);
+  const Row *r = b->rowIdx < b->n ? &b->rows[b->rowIdx] : NULL;
+  int onCard = cur() == b && !topNav.active && r && !r->hidden && (r->items.n || r->ntiles);
+  b->bill = 1;
+  b->featOn = !onCard && (top < 0 || b->rowIdx <= top) && !(r && r->col);
+  b->billBtn = 0;
+}
 static int feat_keep(const Item *it) {
   return it->id[0] && (it->background[0] || it->poster[0]);
 }
@@ -1693,13 +1733,7 @@ static void feat_done(Board *b) {
     return;
   }
   b->recsFeat = 0;
-  if (billed(b)) {
-    b->bill = 1;
-    if (b->rowIdx == 0 && !(b->n && b->rows[0].col)) {
-      b->featOn = 1; /* the tab opens on its billboard, as Home does (unless the rows were already being browsed) */
-      b->billBtn = 0;
-    }
-  }
+  bill_came(b);
   b->featIdx = 0;
   for (int i = 0; i < NFEAT; i++)
     tween_set(&b->dotW[i], i == 0 ? 34 : 10);
@@ -1730,30 +1764,26 @@ static void on_feat(ItemList *l, int cached, void *ud) {
 /* the Anime billboard: top picks (or trending when there is no taste), taken once their lists are in; every title's
    Kitsu fanart and logo asked at once (8 small requests, cached) */
 static void ani_feat_fill(Board *b) {
-  if (b->nfeat)
+  int up = b->nfeat > 0;
+  if (up && (!aniFeatOld || (cur() == b && spotOn(b) && !topNav.active))) /* (never under the focus) */
     return;
   ItemList l = { 0 };
   if (!b->featLoad) {
     b->featLoad = 1;
     aniAskAt = 0;
   }
-  if (anime_page_billboard(&l) <= 0) {
-    if (app_now() - aniT0 > 7)
+  if (anime_page_billboard(&l, up) <= 0) {
+    if (!up && app_now() - aniT0 > 7)
       b->featLoad = 0; /* (nothing came: no billboard, the rows as they are) */
     return;
   }
+  aniFeatOld = b->nfeat = 0;
   for (int i = 0; i < l.n && b->nfeat < NFEAT; i++) {
     b->feat[b->nfeat++] = l.items[i];
     anime_meta_ask(l.items[i].type, l.items[i].id);
   }
   itemlist_clear(&l);
-  if (billed(b)) {
-    b->bill = 1;
-    if (b->rowIdx == 0 && !(b->n && b->rows[0].col)) {
-      b->featOn = 1;
-      b->billBtn = 0;
-    }
-  }
+  bill_came(b);
   b->featIdx = 0;
   for (int i = 0; i < NFEAT; i++)
     tween_set(&b->dotW[i], i == 0 ? 34 : 10);
@@ -1846,6 +1876,7 @@ static void on_meta(cJSON *m, void *ud) {
     if (mid[0] && strcmp(mid, it->id) && strcmp(mim, it->id) && (sb_is_imdb(it->id) || sb_is_imdb(mid)))
       return;
   }
+  sb_meta_film(it, m);
   if (!it->description[0]) {
     const char *d = cJSON_GetStringValue(cJSON_GetObjectItem(m, "description"));
     if (d)
@@ -1874,6 +1905,7 @@ static void on_meta(cJSON *m, void *ud) {
   if (b->heroSet && !strcmp(b->hero.id, it->id)) {
     snprintf(b->hero.description, sizeof b->hero.description, "%s", it->description);
     snprintf(b->hero.metaLine, sizeof b->hero.metaLine, "%s", it->metaLine);
+    snprintf(b->hero.type, sizeof b->hero.type, "%s", it->type);
     b->heroVer++;
   }
 }
@@ -3522,13 +3554,13 @@ static void ani_tick(Board *b) {
     if (ch)
       logos_ahead(b, 1);
   }
+  ani_ask_near(b);
   if (now < aniAskAt)
     return;
   aniAskAt = now + 0.25;
   if (recs_on())
     anime_taste_begin();
-  if (!b->nfeat)
-    ani_feat_fill(b); /* (its lists may have come since) */
+  ani_feat_fill(b); /* (its lists may have come since) */
   int mem = plat_mem_total_mb(), ahead = mem > 0 && mem <= 1200 ? 2 : 4;
   for (int ri = b->rowIdx - 2; ri <= b->rowIdx + 2 && ri < b->n; ri++) {
     if (ri < 0 || b->rows[ri].hidden || (!b->rows[ri].poster && !b->rows[ri].alIdx1))
@@ -3545,7 +3577,9 @@ static void ani_tick(Board *b) {
   }
   if (now >= aniPlanAt) {
     aniPlanAt = now + 1;
-    if (anime_page_sig() != aniSig && b->rowIdx <= 1 && !b->rows[b->rowIdx < b->n ? b->rowIdx : 0].col)
+    int top = first_visible_row(b, 0, 1), next = top < 0 ? -1 : first_visible_row(b, top + 1, 1);
+    if (anime_page_sig() != aniSig && (b->rowIdx <= (next < 0 ? top : next) || top < 0) &&
+        !b->rows[b->rowIdx < b->n ? b->rowIdx : 0].col)
       board_rebuild();
   }
 }
@@ -4526,6 +4560,17 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     gfx_scale_pop();
     gfx_opacity_pop();
   }
+  if (r->alIdx1 && ani_waits(r)) {
+    /* the waiting look, a card's place each; under the focus the first is the open box */
+    float x = 48, w0 = active && b->cine && !cards_keep_size() ? CARD_OPEN_W : cw;
+    for (int i = 0; x < SB_W; i++) {
+      float w = i ? cw : w0;
+      ph_box(rtl ? SB_W - x - w : x, cy, w, ch, CARD_R);
+      if (active && !i)
+        gfx_ring(rtl ? SB_W - x - w : x, cy, w, ch, CARD_R, 3, WHITE_A(150));
+      x += w + RGAP;
+    }
+  }
   float rk0 = r->rank ? RANK_W : 0;
   if (r->rank)
     for (int i = i0; i <= i1 && i < 10; i++) {
@@ -5222,6 +5267,7 @@ void board_refresh_quiet(void) {
   b->built = 1;
   b->libVer = lib_version();
   load_catalog_rows(b, b->kind == 1, b->n > 0);
+  hero_soon(b, 70); /* (another title may stand where the focus is: a card taken out) */
 }
 Screen homeScreen = { enter_home, NULL, key_home, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
 Screen colScreen = { enter_col, NULL, key_col, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
@@ -5410,7 +5456,7 @@ int board_ph_row(int kind, int i, BoardRow *o) {
   o->ntiles = r->ntiles;
   o->seeAll = see_all(r);
   o->label = r->label;
-  o->loading = r->hasDef && !r->items.n && !r->hidden;
+  o->loading = (r->hasDef || r->alIdx1) && !r->items.n && !r->hidden;
   return 1;
 }
 int board_ph_feat(int kind, const Item **out, int max) {

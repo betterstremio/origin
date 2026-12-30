@@ -11,7 +11,8 @@ void anime_taste_close(void); /* ignore pending results when leaving the Anime t
 int anime_taste_seeds(void); /* anime seeds whose genres are known */
 /* the genres the user leans to, heaviest first; returns how many */
 int anime_taste_genres(char g[][24], int max);
-/* the most recently watched anime with an AniList id, newest first: its id and library name; returns how many */
+/* the most recently watched anime with an AniList id, newest first: its id and library name; returns how many (one
+   that is only on My List counts for the taste, but is not among them) */
 int anime_taste_recent(int *ids, char names[][96], int max);
 const char *anime_taste_studio(void); /* the studio of the most watched anime, "" when none */
 int anime_taste_has(int alid); /* the library has it (watched or saved): not a pick */

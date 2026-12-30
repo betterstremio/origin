@@ -1,7 +1,9 @@
 /* AniList's info requests (core/anilist.c) with the network stubbed: an answer without a Media ends the request with
-   no info, once, and is not kept in the disk cache; a good one gives its facts and is kept. */
+   no info, once, and is not kept in the disk cache; a good one gives its facts and is kept. And what waits for its
+   turn: the rows first, the taste's titles together in one request. */
 #include "../../src/core/anilist.c"
 #include <dirent.h>
+#include <stdint.h>
 
 /* ---- stubs ---- */
 static char dataDir[512];
@@ -85,6 +87,20 @@ static void answer(int status, const char *body) {
   sentCb = NULL;
   cb(status, (const unsigned char *)body, strlen(body), sentUd);
 }
+/* the request sent last, put aside to be answered after others */
+typedef struct {
+  NetCb cb;
+  void *ud;
+} Sent;
+static Sent aside(void) {
+  Sent s = { sentCb, sentUd };
+  sentCb = NULL;
+  return s;
+}
+static void answer_to(Sent s, int status, const char *body) {
+  s.cb(status, (const unsigned char *)body, strlen(body), s.ud);
+  anilist_tick(); /* (the next frame: what waits is sent) */
+}
 
 /* ---- the test ---- */
 static int fails, checks;
@@ -125,6 +141,100 @@ static int cache_files(void) {
   if (d)
     closedir(d);
   return n;
+}
+/* what each title of a shared request was told: its id, -1 for nothing known */
+static int told[64];
+static void on_one(const AlInfo *in, int cached, void *ud) {
+  (void)cached;
+  told[(int)(intptr_t)ud] = in ? in->id : -1;
+}
+static void on_mal(int alid, void *ud) {
+  told[(int)(intptr_t)ud] = alid ? alid : -1;
+}
+static void ask_one(int id) {
+  told[id - 100] = 0;
+  anilist_media_info(id, on_one, (void *)(intptr_t)(id - 100));
+}
+#define EMPTY_LIST "{\"data\":{\"Page\":{\"media\":[]}}}"
+/* two requests are under way, so whatever is asked now waits */
+static void fill(Sent s[2]) {
+  static int n = 1000;
+  for (int i = 0; i < 2; i++) {
+    char id[16];
+    snprintf(id, sizeof id, "%d", ++n);
+    anilist_row(AL_ROW_RECS_FOR, id, on_list, NULL);
+    s[i] = aside();
+  }
+}
+static void test_waiting(void) {
+  Sent s[2], b;
+  /* the rows go ahead of the taste, whose titles share one request */
+  fill(s);
+  int before = sent;
+  ask_one(101);
+  ask_one(102);
+  ask_one(103);
+  anilist_row(AL_ROW_STUDIO, "Late", on_list, NULL);
+  CHECK(sent == before, "with two under way the others wait");
+  answer_to(s[0], 200, EMPTY_LIST);
+  CHECK(sent == before + 1 && strstr(sentBody, "Late"), "the row asked last goes before the taste's titles");
+  Sent row = aside();
+  answer_to(s[1], 200, EMPTY_LIST);
+  CHECK(sent == before + 2 && strstr(sentBody, "id_in") && strstr(sentBody, "[101,102,103]") && !qh,
+        "the three titles share a request");
+  int files = cache_files();
+  answer(200, "{\"data\":{\"Page\":{\"media\":[{\"id\":103,\"genres\":[\"Drama\"]},{\"id\":101}]}}}");
+  CHECK(told[1] == 101 && told[3] == 103, "each hears of its own title, in whatever order they come");
+  CHECK(told[2] == -1, "and the one AniList does not know hears so");
+  CHECK(cache_files() == files + 2, "each is kept by itself");
+  before = sent;
+  ask_one(103);
+  CHECK(told[3] == 103 && sent == before, "and later read from the disk alone");
+  answer_to(row, 200, EMPTY_LIST);
+
+  /* MyAnimeList's ids share one as well, but not with the others */
+  fill(s);
+  before = sent;
+  anilist_resolve("mal:7", on_mal, (void *)7);
+  ask_one(104);
+  anilist_resolve("mal:8", on_mal, (void *)8);
+  answer_to(s[0], 200, EMPTY_LIST);
+  CHECK(strstr(sentBody, "idMal_in") && strstr(sentBody, "[7,8]"), "the MyAnimeList ids share a request");
+  answer_to(aside(), 200, "{\"data\":{\"Page\":{\"media\":[{\"id\":80,\"idMal\":8},{\"id\":70,\"idMal\":7}]}}}");
+  CHECK(told[7] == 70 && told[8] == 80, "each id gets its own title");
+  CHECK(sent == before + 2 && strstr(sentBody, "104"), "a title left alone is asked alone");
+  answer(200, "{\"data\":{\"Media\":{\"id\":104}}}");
+  CHECK(told[4] == 104, "and answered");
+  answer_to(s[1], 200, EMPTY_LIST);
+
+  /* too many requests: the shared one is asked again after the wait, and nobody hears of it before */
+  fill(s);
+  ask_one(105);
+  ask_one(106);
+  answer_to(s[0], 200, EMPTY_LIST);
+  b = aside();
+  answer_to(b, 429, "");
+  CHECK(!told[5] && !told[6] && qn == 2, "429: both wait again");
+  before = sent;
+  anilist_tick();
+  CHECK(sent == before, "nothing is sent before the wait is over");
+  blockedUntil = 0;
+  anilist_tick();
+  CHECK(sent == before + 1 && strstr(sentBody, "105") && strstr(sentBody, "106"), "then they are asked once more");
+  answer(500, "");
+  CHECK(told[5] == -1 && told[6] == -1 && !qh, "a failure is told to both");
+  answer_to(s[1], 200, EMPTY_LIST);
+
+  /* the same list asked twice (the billboard and a row): one request, the second is read from the disk */
+  before = sent;
+  calls = 0;
+  anilist_row(AL_ROW_STUDIO, "Twice", on_list, NULL);
+  anilist_row(AL_ROW_STUDIO, "Twice", on_list, NULL);
+  CHECK(sent == before + 1, "a list being asked is not asked again");
+  answer(200, "{\"data\":{\"Studio\":{\"media\":{\"nodes\":[{\"id\":5}]}}}}");
+  anilist_tick();
+  CHECK(calls == 2 && listed == 1 && sent == before + 1 && !qh, "both have it");
+  CHECK(infl == 0 && qn == 0, "nothing is left under way");
 }
 int main(int argc, char **argv) {
   snprintf(dataDir, sizeof dataDir, "%s", argc > 1 ? argv[1] : "/tmp");
@@ -185,6 +295,8 @@ int main(int argc, char **argv) {
   CHECK(strstr(sentBody, "isAdult"), "a studio's titles say which are adult");
   answer(200, "{\"data\":{\"Studio\":{\"media\":{\"nodes\":[{\"id\":3,\"isAdult\":true},{\"id\":4}]}}}}");
   CHECK(calls == 1 && listed == 1 && !strcmp(firstId, "anilist:4"), "an adult title of the studio is left out");
+
+  test_waiting();
 
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;

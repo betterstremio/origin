@@ -14,7 +14,8 @@
 enum { S_NEW, S_RESOLVING, S_RESOLVED, S_INFO, S_FAIL };
 typedef struct {
   char lib[64], name[96];
-  double at; /* when it was last touched in the library, ms */
+  int seen; /* watched, or begun: not one that is only on My List */
+  double at; /* when it was last watched (one not seen: last touched in the library), ms */
   float w; /* how much it counts: recency x how far it was watched */
   int alid, st;
   AlInfo info;
@@ -143,9 +144,29 @@ static void on_resolved(int alid, void *ud) {
     hasAlid[nhas++] = alid;
   anilist_media_info(alid, on_info, ud);
 }
+/* what was watched comes before what was only listed, the newest first in each */
 static int seed_cmp(const void *a, const void *b) {
-  double x = ((const Seed *)a)->at, y = ((const Seed *)b)->at;
-  return x < y ? 1 : x > y ? -1 : 0;
+  const Seed *x = a, *y = b;
+  if (x->seen != y->seen)
+    return y->seen - x->seen;
+  return x->at < y->at ? 1 : x->at > y->at ? -1 : 0;
+}
+/* one more title of the library: the list keeps the first MAX_SEEDS by seed_cmp, wherever they stand in it */
+static int seed_add(Seed *l, int n, const Seed *s) {
+  int at = n < MAX_SEEDS ? n : 0;
+  if (n == MAX_SEEDS) {
+    for (int i = 1; i < n; i++)
+      if (seed_cmp(&l[i], &l[at]) > 0)
+        at = i;
+    if (seed_cmp(s, &l[at]) >= 0)
+      return n;
+  }
+  l[at] = *s;
+  return n < MAX_SEEDS ? n + 1 : n;
+}
+/* a film tried and left within its first fifth is not one that was watched (as in For You) */
+static int seen_of(const cJSON *it, const char *type, double timeOffset, double duration) {
+  return lib_seen(it) || (!strcmp(type, "movie") && duration > 0 && timeOffset / duration >= 0.2);
 }
 void anime_taste_begin(void) {
   static int mapSeen = -1;
@@ -155,34 +176,33 @@ void anime_taste_begin(void) {
   begun = 1;
   libSeen = lib_version();
   mapSeen = mapIn;
-  static Seed old[MAX_SEEDS], fresh[MAX_SEEDS * 4]; /* (main thread only; too big for a stack on a stick) */
+  static Seed old[MAX_SEEDS], fresh[MAX_SEEDS]; /* (main thread only; too big for a stack on a stick) */
   int nold = nseeds, nf = 0;
   memcpy(old, seeds, sizeof old);
   double now = (double)time(NULL) * 1000;
   const cJSON *it;
   cJSON_ArrayForEach(it, lib_all()) {
     const char *id = js_str(it, "_id", ""), *ty = js_str(it, "type", "");
-    if (!lib_id_is_anime(ty, id) || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)) || nf >= MAX_SEEDS * 4)
+    if (!lib_id_is_anime(ty, id) || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)))
       continue;
     const cJSON *st = js_obj(it, "state");
     double to = js_num(st, "timeOffset", 0), d = js_num(st, "duration", 0);
     int done = js_num(st, "timesWatched", 0) > 0 || js_bool(st, "flaggedWatched", 0);
-    double at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
+    int seen = seen_of(it, ty, to, d);
+    double at = seen ? mtime_ms(cJSON_GetObjectItemCaseSensitive(st, "lastWatched")) : 0;
+    if (at <= 0)
+      at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
     double days = at > 0 ? (now - at) / 86400000.0 : 90;
     float rec = (float)exp(-days / 60.0);
     if (rec < 0.12f)
       rec = 0.12f;
-    float how = done ? 1.0f : to > 0 ? (d > 0 ? 0.5f + 0.5f * (float)(to / d) : 0.7f) : 0.25f;
-    Seed *s = &fresh[nf++];
-    memset(s, 0, sizeof *s);
-    snprintf(s->lib, sizeof s->lib, "%s", id);
-    snprintf(s->name, sizeof s->name, "%s", js_str(it, "name", ""));
-    s->at = at;
-    s->w = rec * how;
+    float how = done ? 1.0f : to > 0 ? (d > 0 ? 0.5f + 0.5f * (float)(to / d) : 0.7f) : seen ? 0.7f : 0.25f;
+    Seed s = { .seen = seen, .at = at, .w = rec * how };
+    snprintf(s.lib, sizeof s.lib, "%s", id);
+    snprintf(s.name, sizeof s.name, "%s", js_str(it, "name", ""));
+    nf = seed_add(fresh, nf, &s);
   }
   qsort(fresh, (size_t)nf, sizeof fresh[0], seed_cmp);
-  if (nf > MAX_SEEDS)
-    nf = MAX_SEEDS;
   gen++;
   pending = 0;
   nseeds = nf;
@@ -230,7 +250,7 @@ int anime_taste_genres(char g[][24], int max) {
 int anime_taste_recent(int *ids, char names[][96], int max) {
   int n = 0;
   for (int i = 0; i < nseeds && n < max; i++)
-    if (seeds[i].st == S_INFO && seeds[i].alid > 0) {
+    if (seeds[i].seen && seeds[i].st == S_INFO && seeds[i].alid > 0) {
       ids[n] = seeds[i].alid;
       snprintf(names[n++], 96, "%s", seeds[i].name);
     }

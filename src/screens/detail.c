@@ -1472,6 +1472,7 @@ static void on_meta(cJSON *m, void *ud) {
       toast(T("Could not load title"), 2000, NULL);
     return;
   }
+  sb_meta_film(&D.p.it, m);
   if (m == D.src && (D.meta || D.pend))
     return; /* the copy on the page is this one */
   D.src = m;

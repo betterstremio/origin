@@ -169,6 +169,9 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud)
    use it at once, on the main thread, or cJSON_Duplicate it. A kept pointer may only be compared (as detail.c's D.src
    is), never read. */
 cJSON *sb_meta_cached(const char *type, const char *id);
+/* A film asked for as a series (AniList's specials) gets the film's details from sb_meta. With those in hand the title
+   is made a film: 1 when it was one */
+int sb_meta_film(Item *it, const cJSON *m);
 /* the addons that give details, their order or "addonMeta" changed: what the old ones gave is dropped and asked again
  */
 void sb_meta_addons_changed(void);

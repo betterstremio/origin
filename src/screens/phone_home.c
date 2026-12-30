@@ -34,6 +34,7 @@ typedef struct {
   Item hero;
   Item heroPrev;
   int hasHero, noHero, heroIndex, heroN, heroPrevHas;
+  int bare; /* the page as last drawn had no hero */
   Scroller heroSwipe;
   Tween heroA, heroCross;
   double heroNextAt;
@@ -216,6 +217,8 @@ static void pick_hero(Ph *p) {
       if (board_ph_row(p->kind, i, &r) && !r.hidden && !r.wide && !r.ntiles && r.n)
         h = &r.items[0];
     }
+  if (h && p->bare && (p->page.drag || p->page.off > 1))
+    return; /* (it came late: over the rows it would push away what is looked at, so it waits for the page's top) */
   hero_set(p, h, index, n);
 }
 static void hero_advance(Ph *p, int dir) {
@@ -776,6 +779,7 @@ static void draw_page(void) {
   gfx_clip_push(0, 0, SB_W, bottom);
   float y0 = -p->page.off, y = y0;
   y += hero_draw(p, y);
+  p->bare = !p->hasHero;
   if (!p->hasHero)
     y += top_h(p) + 8;
   int nr = board_ph_nrows(kind), r0 = -1, r1 = -1, shown = 0, retrying = 0, why = board_ph_offline(kind, &retrying);

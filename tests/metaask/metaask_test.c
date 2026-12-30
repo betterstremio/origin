@@ -1,5 +1,5 @@
 /* A title's details asked of the addons one after the other: an addon that has none answers {"meta":{}}, and the next
-   one is asked. */
+   one is asked. A film that is asked for as a series (an anime special) is found too. */
 #include "core/net.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
@@ -109,12 +109,15 @@ static void on_got(cJSON *m, void *ud) {
   snprintf(got, sizeof got, "%s", !m ? "none" : cJSON_IsString(n) ? n->valuestring : "empty");
   calls++;
 }
-static void answer(const char *from, const char *body) {
+static void answer_st(const char *from, int status, const char *body) {
   assert(strstr(pendUrl, from));
   NetCb cb = pendCb;
   pendCb = NULL;
   pendUrl[0] = 0;
-  cb(200, (const unsigned char *)body, strlen(body), pendUd);
+  cb(status, (const unsigned char *)body, strlen(body), pendUd);
+}
+static void answer(const char *from, const char *body) {
+  answer_st(from, 200, body);
 }
 #define EMPTY "{\"meta\":{}}"
 #define FILM "{\"meta\":{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"A film\"}}"
@@ -141,6 +144,33 @@ int main(void) {
   assert(calls == 2);
   answer("one.test", FILM);
   assert(calls == 3 && !strcmp(got, "A film"));
+  /* no series of this id at Cinemeta: it is a film, and its details come */
+  fromDisk = 0;
+  sb_meta("series", "tt4", on_got, NULL);
+  answer("/meta/series/tt4", "{}");
+  assert(calls == 3);
+  answer("one.test/meta/movie/tt4", EMPTY);
+  answer("/meta/movie/tt4", FILM);
+  assert(calls == 4 && !strcmp(got, "A film"));
+  /* neither: told once, and it ends there */
+  sb_meta("series", "tt5", on_got, NULL);
+  answer("/meta/series/tt5", "{}");
+  answer("one.test/meta/movie/tt5", EMPTY);
+  answer("/meta/movie/tt5", "{}");
+  assert(calls == 5 && !strcmp(got, "none") && !pendCb);
+  /* Cinemeta did not answer: it may well be a series, and no film is asked for */
+  sb_meta("series", "tt6", on_got, NULL);
+  answer_st("/meta/series/tt6", 503, "");
+  assert(calls == 6 && !strcmp(got, "none") && !pendCb);
+  /* the title turns into the film; one with episodes stays what it is */
+  Item it = { .id = "tt4", .type = "series" };
+  cJSON *film = cJSON_Parse("{\"id\":\"tt4\",\"type\":\"movie\"}"),
+        *show = cJSON_Parse("{\"id\":\"tt4\",\"type\":\"series\",\"videos\":[{\"id\":\"tt4:1:1\"}]}");
+  assert(!sb_meta_film(&it, show) && !strcmp(it.type, "series"));
+  assert(!sb_meta_film(&it, NULL) && !strcmp(it.type, "series"));
+  assert(sb_meta_film(&it, film) && !strcmp(it.type, "movie"));
+  cJSON_Delete(film);
+  cJSON_Delete(show);
   cJSON_Delete(addons);
   puts("title details passed");
   return 0;

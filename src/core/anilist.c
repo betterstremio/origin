@@ -17,7 +17,7 @@
 #define AL_URL "https://graphql.anilist.co"
 #define MAX_FLIGHT 2
 #define MAX_PER_MIN 25
-#define MAX_QUEUE 16
+#define MAX_QUEUE 32
 #define TTL_LIST (12 * 3600)
 #define TTL_RECS (7 * 86400)
 #define WAIT_429_MS 60000 /* Retry-After is not shown to us: AniList's window is a minute */
@@ -29,12 +29,14 @@
   "studios(isMain:true){nodes{name}} trailer{id site}"
 /* the lists that cannot be asked without adult titles (a studio's, a title's recommendations): each says so itself */
 #define MFA "isAdult " MF
+#define INFO_FIELDS "id format genres tags{name rank} studios(isMain:true){nodes{name}}"
 
 enum { JK_ROW, JK_INFO, JK_MAL };
 
 typedef struct Job {
   struct Job *next;
   int kind, ttl, tries, stale;
+  int noCache; /* its file could not be read: only the network has it */
   char *body;
   unsigned long long hash;
   AlCb cb;
@@ -42,12 +44,13 @@ typedef struct Job {
   AlIdCb rcb;
   void *ud;
   char key[32]; /* JK_MAL: the pair to keep besides mal:N */
-  int mal;
+  int mal, media; /* JK_MAL, JK_INFO: the title asked for */
   unsigned id;
 } Job;
 
-static Job *qh, *qt;
+static Job *qh;
 static int qn, infl;
+static Job *sentNow[MAX_FLIGHT]; /* the ones asked now */
 static unsigned ids;
 static long long blockedUntil;
 static long long stamps[MAX_PER_MIN];
@@ -419,22 +422,22 @@ static int job_done(Job *j, cJSON *tree, int cached) {
   job_free(j);
   return 1;
 }
-static void enqueue(Job *j) {
+static Job *unqueue(Job **at) {
+  Job *j = *at;
+  *at = j->next;
   j->next = NULL;
-  if (qt)
-    qt->next = j;
-  else
-    qh = j;
-  qt = j;
-  qn++;
-  while (qn > MAX_QUEUE) { /* nobody can wait for all of them: the oldest goes */
-    Job *d = qh;
-    qh = d->next;
-    if (!qh)
-      qt = NULL;
-    qn--;
-    job_fail(d);
-  }
+  qn--;
+  return j;
+}
+/* the rows wait ahead of the taste's questions: a row is on screen, the taste is for the ones after it */
+static void enqueue(Job *j) {
+  Job **at = &qh;
+  while (*at && (j->kind != JK_ROW || (*at)->kind == JK_ROW))
+    at = &(*at)->next;
+  j->next = *at;
+  *at = j;
+  if (++qn > MAX_QUEUE) /* nobody can wait for all of them: the oldest goes */
+    job_fail(unqueue(&qh));
 }
 static int window_ok(long long now) {
   int k = 0;
@@ -446,17 +449,20 @@ static int window_ok(long long now) {
 }
 
 static void on_file(int status, const unsigned char *body, size_t len, void *ud);
-static void on_net(int status, const unsigned char *body, size_t len, void *ud) {
-  Job *j = ud;
-  infl--;
+static void read_file(Job *j) {
+  char p[1100];
+  cache_path(j, p, sizeof p);
+  if (!net_file(p, on_file, j))
+    on_file(0, NULL, 0, j);
+}
+static void net_answer(Job *j, int status, const unsigned char *body, size_t len) {
   if (status == 429 && j->tries++ == 0) { /* once more after the wait */
+    if (now_ms() >= blockedUntil)
+      fprintf(stderr, "[anilist] 429: waiting %d s\n", WAIT_429_MS / 1000);
     blockedUntil = now_ms() + WAIT_429_MS;
     j->next = qh;
     qh = j;
-    if (!qt)
-      qt = j;
     qn++;
-    fprintf(stderr, "[anilist] 429: waiting %d s\n", WAIT_429_MS / 1000);
     return;
   }
   if (status == 200) {
@@ -471,14 +477,18 @@ static void on_net(int status, const unsigned char *body, size_t len, void *ud) 
       net_json_free(tree);
   }
   if (j->ttl > 0 && !j->stale && cache_age_ok(j, 1)) { /* the network failed: an old answer beats none */
-    char p[1100];
     j->stale = 1;
-    cache_path(j, p, sizeof p);
-    if (!net_file(p, on_file, j))
-      on_file(0, NULL, 0, j);
+    read_file(j);
     return;
   }
   job_fail(j);
+}
+static void on_net(int status, const unsigned char *body, size_t len, void *ud) {
+  infl--;
+  for (int i = 0; i < MAX_FLIGHT; i++)
+    if (sentNow[i] == ud)
+      sentNow[i] = NULL;
+  net_answer(ud, status, body, len);
 }
 static void on_file(int status, const unsigned char *body, size_t len, void *ud) {
   Job *j = ud;
@@ -490,27 +500,106 @@ static void on_file(int status, const unsigned char *body, size_t len, void *ud)
   }
   if (tree)
     net_json_free(tree);
+  j->noCache = 1;
   if (j->stale)
     job_fail(j);
   else
     enqueue(j); /* an unreadable cache file: ask again */
   /* (the tick sends it) */
 }
+/* ---- several titles in one request: the taste's questions, one a title, would use up the minute's requests that the
+   rows need ---- */
+static const char *many_key(const Job *j) {
+  return j->kind == JK_MAL ? "idMal" : "id";
+}
+static int many_id(const Job *j) {
+  return j->kind == JK_MAL ? j->mal : j->media;
+}
+/* the answer cut up: each title's part goes to its own job as if it had been asked alone */
+static void on_many(int status, const unsigned char *body, size_t len, void *ud) {
+  Job *j = ud, *next;
+  cJSON *tree = status == 200 ? net_json(body) : NULL;
+  const cJSON *page = js_obj(js_obj(tree, "data"), "Page"), *m;
+  infl--;
+  (void)len;
+  for (; j; j = next) {
+    next = j->next;
+    j->next = NULL;
+    char *one = NULL;
+    cJSON_ArrayForEach(m, js_arr(page, "media")) {
+      char *t = (int)js_num(m, many_key(j), 0) == many_id(j) ? cJSON_PrintUnformatted(m) : NULL;
+      if (!t)
+        continue;
+      size_t n = strlen(t) + 32;
+      if ((one = malloc(n)))
+        snprintf(one, n, "{\"data\":{\"Media\":%s}}", t);
+      cJSON_free(t);
+      break;
+    }
+    if (one || !page)
+      net_answer(j, page ? 200 : status == 200 ? 0 : status, (const unsigned char *)one, one ? strlen(one) : 0);
+    else
+      net_answer(j, 200, (const unsigned char *)"{\"data\":{}}", 11); /* (AniList has no such title) */
+    free(one);
+  }
+  net_json_free(tree);
+}
+/* j and the waiting ones of its kind, sent as one request */
+static int send_many(Job *j) {
+  char v[MAX_QUEUE * 12 + 16] = "{\"l\":[", b[sizeof v + 300];
+  size_t n = strlen(v);
+  Job *last = j;
+  for (Job **at = &qh; *at;)
+    if ((*at)->kind == j->kind)
+      last = last->next = unqueue(at);
+    else
+      at = &(*at)->next;
+  for (Job *k = j; k && n + 14 < sizeof v; k = k->next)
+    n += (size_t)snprintf(v + n, sizeof v - n, "%s%d", k == j ? "" : ",", many_id(k));
+  snprintf(v + n, sizeof v - n, "]}");
+  snprintf(b, sizeof b,
+           "{\"query\":\"query($l:[Int]){Page(perPage:50){media(%s_in:$l,type:ANIME){%s}}}\",\"variables\":%s}",
+           many_key(j), j->kind == JK_MAL ? "id idMal" : INFO_FIELDS, v);
+  return net_post_hdr_t(AL_URL, b, "application/json", "Accept: application/json", 20000, on_many, j) != 0;
+}
+/* the next one to ask: not a list that is being asked already (it is read from the disk once that answer is in) */
+static Job *take(void) {
+  for (Job **at = &qh; *at; at = &(*at)->next) {
+    int same = 0;
+    for (int i = 0; i < MAX_FLIGHT; i++)
+      same |= sentNow[i] && sentNow[i]->hash == (*at)->hash;
+    if (!same)
+      return unqueue(at);
+  }
+  return NULL;
+}
 static void pump(void) {
-  long long now = now_ms();
-  while (qh && infl < MAX_FLIGHT && now >= blockedUntil && window_ok(now)) {
-    Job *j = qh;
-    qh = j->next;
-    if (!qh)
-      qt = NULL;
-    qn--;
+  Job *j;
+  while (qh && infl < MAX_FLIGHT && now_ms() >= blockedUntil && window_ok(now_ms()) && (j = take())) {
+    if (j->ttl > 0 && !j->noCache && cache_age_ok(j, 0)) { /* (answered while it waited) */
+      read_file(j);
+      continue;
+    }
     infl++;
     if (getenv("SB_ANILIST_OFF")) { /* development: AniList cannot be reached (the Kitsu fallback, the empty page) */
       on_net(0, NULL, 0, j);
       continue;
     }
     al_requests++;
-    stamps[nstamps++] = now;
+    stamps[nstamps++] = now_ms();
+    int many = 0;
+    for (Job *k = qh; k && j->kind != JK_ROW && !many; k = k->next)
+      many = k->kind == j->kind;
+    if (many) {
+      if (!send_many(j))
+        on_many(0, NULL, 0, j);
+      continue;
+    }
+    for (int i = 0; i < MAX_FLIGHT; i++)
+      if (!sentNow[i]) {
+        sentNow[i] = j;
+        break;
+      }
     if (!net_post_hdr_t(AL_URL, j->body, "application/json", "Accept: application/json", 20000, on_net, j))
       on_net(0, NULL, 0, j);
   }
@@ -526,12 +615,9 @@ static unsigned submit(Job *j, const char *query, const char *vars) {
   }
   snprintf(j->body, n, "{\"query\":\"%s\",\"variables\":%s}", query, vars);
   j->hash = fnv(j->body);
-  if (j->ttl > 0 && cache_age_ok(j, 0)) {
-    char p[1100];
-    cache_path(j, p, sizeof p);
-    if (!net_file(p, on_file, j))
-      on_file(0, NULL, 0, j);
-  } else {
+  if (j->ttl > 0 && cache_age_ok(j, 0))
+    read_file(j);
+  else {
     enqueue(j);
     pump();
   }
@@ -628,9 +714,8 @@ unsigned anilist_media_info(int id, AlInfoCb cb, void *ud) {
   j->ttl = TTL_RECS;
   j->icb = cb;
   j->ud = ud;
-  return submit(
-      j, "query($id:Int){Media(id:$id,type:ANIME){id format genres tags{name rank} studios(isMain:true){nodes{name}}}}",
-      v);
+  j->media = id;
+  return submit(j, "query($id:Int){Media(id:$id,type:ANIME){" INFO_FIELDS "}}", v);
 }
 
 /* ---- ids ---- */
