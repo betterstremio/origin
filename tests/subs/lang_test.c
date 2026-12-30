@@ -82,6 +82,16 @@ int main(void) {
     { "eng", "Castellano", "eng" },
     { "", "Especial", "" },
     { "", "Casting", "" },
+    { "", "Cast", "spa" },
+    { "", "Cast 5.1", "spa" },
+    { "", "Cast (AC3)", "spa" },
+    { "", "Cast - DTS 5.1", "spa" },
+    { "", "Cast & Crew Commentary", "" },
+    { "", "Cast Commentary", "" },
+    { "", "Cast and crew", "" },
+    { "", "AC3 5.1 English", "eng" },
+    { "", "DTS-HD MA 5.1 - French", "fre" },
+    { "", "The English Theme", "" },
     { "", "", "" },
   };
   for (size_t i = 0; i < sizeof titled / sizeof *titled; i++)
@@ -90,6 +100,8 @@ int main(void) {
       return 1;
     }
   assert(!*subs_track_lang(NULL, NULL));
+  const char *first = subs_track_lang("", "English"); /* (kept while another is asked about) */
+  assert(!strcmp(subs_track_lang("", "Deutsch"), "ger") && !strcmp(first, "eng"));
   assert(subs_lang_match("Español", "spa") && subs_lang_match("spa", "castellano"));
   assert(!subs_lang_match("pt-BR","por"));
   assert(!subs_lang_match("pt-PT","pob"));

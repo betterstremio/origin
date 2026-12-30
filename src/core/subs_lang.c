@@ -203,13 +203,23 @@ int subs_lang_match(const char *a, const char *b) {
   char x[4], y[4];
   return !strcmp(canonical(a,x),canonical(b,y));
 }
+/* the name of a sound's format, as a whole word ("AC3", "DTS-HD") */
+static int sound_format(const char *s) {
+  static const char *const F[] = { "ac3",    "eac3", "dd",   "ddp", "dd+", "dts",  "aac",
+                                   "truehd", "flac", "opus", "mp3", "pcm", "dolby" };
+  size_t n = strcspn(s, " ([])-,./|_:");
+  for (size_t i = 0; i < sizeof F / sizeof *F; i++)
+    if (strlen(F[i]) == n && !strncasecmp(s, F[i], n))
+      return 1;
+  return 0;
+}
 /* the language of a track: its own code, or, when it has none, the one its name says ("English", "ENG", "Japanese
    5.1", "Castellano"), by the whole name or its first word, then by a language's name anywhere in it ("AC3 5.1
-   Castellano"); "" when none tells. A short word counts only as a common code: DTS and Dub are languages too */
+   Castellano"; an English one, "AC3 5.1 English", only after a format); "" when none tells. A short word counts only as
+   a common code: DTS and Dub are languages too. The answer is a constant: it stays when another track is asked about */
 const char *subs_track_lang(const char *lang, const char *name) {
   if (lang && *lang && (strncasecmp(lang, "und", 3) || (lang[3] && lang[3] != '-' && lang[3] != '_')))
     return lang;
-  static char said[4];
   char word[24], key[4];
   for (int whole = 1; whole >= 0 && name && *name; whole--) {
     snprintf(word, sizeof word, "%.*s", whole ? (int)sizeof word - 1 : (int)strcspn(name, " ([-,/"), name);
@@ -218,20 +228,30 @@ const char *subs_track_lang(const char *lang, const char *name) {
     if ((word[0] && word[1] && (word[2] == '-' || word[2] == '_')) && strlen(word) != 5 && strncasecmp(word, "zh", 2))
       continue; /* (two letters are a code with a country, "pt-BR", not in "HE-AAC" or "Hi-Res") */
     const char *c = canonical(word, key);
-    if (strlen(c) == 3 && standard_language(c) && (strlen(word) > 3 || lookup(LANGS, c))) {
-      memmove(said, c, 4);
-      return said;
-    }
-    if (!strcasecmp(word, "esp") || !strcasecmp(word, "cast"))
+    const Language *known = strlen(c) == 3 ? standard_language(c) : NULL;
+    if (known && (strlen(word) > 3 || lookup(LANGS, c)))
+      return known->code;
+    if (!strcasecmp(word, "esp"))
       return "spa";
+    if (!strcasecmp(word, "cast")) { /* ("Cast 5.1", "Cast AC3"; not "Cast & Crew Commentary") */
+      const char *next = name + 4 + strspn(name + 4, " ([-,/");
+      if (!*next || (*next >= '0' && *next <= '9') || sound_format(next))
+        return "spa";
+    }
     if (!strcasecmp(word, "ing"))
       return "eng";
   }
+  int format = name && sound_format(name);
   for (const char *p = name ? name : ""; *p;) {
     size_t n = strcspn(p, " ([])-,./|_+:");
     const char *own = own_name(p, n);
     if (own)
       return own;
+    for (int i = 0; format && LANGS[i][0]; i++)
+      if (strlen(LANGS[i][0]) == 3 && strlen(LANGS[i][1]) == n && !strncasecmp(p, LANGS[i][1], n)) {
+        const Language *known = standard_language(LANGS[i][0]);
+        return known ? known->code : LANGS[i][0];
+      }
     p += n + (p[n] != 0);
   }
   return "";
