@@ -535,6 +535,7 @@ static struct {
      failure is on the screen, and the film goes on from lineFrom when it answers (lineSt). goesOn: this stream was
      playing before and was asked for again, at that second. lineOver: waited for in vain, or refused */
   double lineFrom, lineAt, lineT0, goesOn;
+  int lineAll; /* nothing at all answers, as the line on the screen says it: OK asks again, another source is no help */
   unsigned lineReq, lineTok;
   int lineSt, lineAsked, lineOver;
   int lastVw, lastVh;
@@ -1019,6 +1020,7 @@ static void fail(const char *t) {
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
   line_lost();
+  P.lineAll = P.lineFrom > 0 && net_link_down();
   if (P.lineFrom > 0)
     t = T("No connection. Playback goes on when it is back");
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES && P.lineFrom <= 0 && !P.lineOver;
@@ -1032,6 +1034,7 @@ static void fail(const char *t) {
   else
     snprintf(s, sizeof s, "%s  ·  %s", t,
              autoGo                        ? T("Trying the next stream…  ·  Back: close")
+             : P.lineAll                   ? T("OK: try again  ·  Back: close")
              : P.canNext                   ? T("OK: try the next stream  ·  Back: close")
              : P.st.url[0] && one_source() ? T("OK: try again  ·  Back: close")
                                            : T("Press Back to close"));
@@ -1380,10 +1383,35 @@ static void line_end(void) {
     P.sizeTok = 1;
   fail(fail_reason());
 }
+/* the keys of the line follow what is known: the first failure can come before it is clear that nothing answers */
+static void line_say(void) {
+  int all = net_link_down() != 0;
+  if (all == P.lineAll || form_touch())
+    return;
+  P.lineAll = all;
+  char s[400];
+  snprintf(s, sizeof s, "%s  ·  %s", T("No connection. Playback goes on when it is back"),
+           all         ? T("OK: try again  ·  Back: close")
+           : P.canNext ? T("OK: try the next stream  ·  Back: close")
+                       : T("Press Back to close"));
+  set_status(s);
+}
+/* OK while nothing answers: asked again now, and still waited for (the next source would only fail as well, and the
+   waiting would be over) */
+static int line_now(void) {
+  if (!P.failed || P.lineFrom <= 0 || !P.lineAll)
+    return 0;
+  P.lineT0 = now_();
+  if (!P.lineReq)
+    P.lineAt = P.lineT0;
+  toast(T("Trying again…"), 1500, NULL);
+  return 1;
+}
 /* 1: the film was asked for again */
 static int line_tick(void) {
   if (!P.failed || P.closing || P.lineFrom <= 0)
     return 0;
+  line_say();
   int st = P.lineSt;
   P.lineSt = 0;
   if (st > 0 && st < 400) {
@@ -7057,6 +7085,8 @@ void player_key(int k, int down) {
     channel_go(k == K_CH_UP ? 1 : -1);
     return;
   }
+  if (k == K_OK && line_now())
+    return;
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
     return;
