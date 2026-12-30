@@ -54,7 +54,36 @@ static int cmp_cue(const void *a, const void *b) {
   double x = ((const Cue *)a)->s, y = ((const Cue *)b)->s;
   return x < y ? -1 : x > y;
 }
-static void cue_add(Cue **cues, int *n, int *cap, double s, double e, const char *t) {
+/* by start; cues of the same start stay in the file's order (qsort may swap them: the second speaker's line came above
+   the first's) */
+static void cues_sort(Cue *c, int n) {
+  int sorted = 1;
+  for (int i = 1; i < n && sorted; i++)
+    sorted = c[i - 1].s <= c[i].s;
+  if (sorted)
+    return;
+  Cue *tmp = malloc((size_t)n * sizeof *tmp), *from = c, *to = tmp;
+  if (!tmp) {
+    qsort(c, (size_t)n, sizeof *c, cmp_cue);
+    return;
+  }
+  for (int w = 1; w<n; w = w> n / 2 ? n : w * 2) { /* merged in runs of 1, 2, 4... */
+    for (int a = 0; a < n; a += 2 * w) {
+      int m = n - a > w ? a + w : n, e = n - m > w ? m + w : n, i = a, k = m;
+      for (int o = a; o < e; o++)
+        to[o] = i < m && (k >= e || from[i].s <= from[k].s) ? from[i++] : from[k++];
+      if (e == n)
+        break;
+    }
+    Cue *was = from;
+    from = to;
+    to = was;
+  }
+  if (from != c)
+    memcpy(c, from, (size_t)n * sizeof *c);
+  free(tmp);
+}
+static void cue_add(Cue **cues, int *n, int *cap, double s, double e, const char *t, int top) {
   if (*n == *cap) {
     int cap2 = *cap ? *cap * 2 : 256;
     Cue *grown = realloc(*cues, (size_t)cap2 * sizeof **cues);
@@ -69,6 +98,7 @@ static void cue_add(Cue **cues, int *n, int *cap, double s, double e, const char
   (*cues)[*n].s = s;
   (*cues)[*n].e = e;
   (*cues)[*n].t = text;
+  (*cues)[*n].top = top;
   (*n)++;
 }
 
@@ -96,8 +126,8 @@ static size_t put_utf8(char *o, unsigned c) {
   return 4;
 }
 /* subtitle files come in whatever their authors saved: UTF-16 (with a BOM, or told by its zero bytes), UTF-8 (BOM or
-   not), else the Windows code page old SRT files use: 1252, or the one the viewer chose for the track (legacy: 1250 or
-   1251). Line ends become "\n" whatever they were. malloc'd */
+   not), else the Windows code page old SRT files use: 1252, the one the viewer chose for the track or the one of its
+   language (legacy, subs_charset). Line ends become "\n" whatever they were. malloc'd */
 static char *to_text(const unsigned char *b, size_t n, int legacy) {
   int be = -1, utf8_bom = 0; /* UTF-16: 0 little-endian, 1 big-endian */
   if (n >= 2 && b[0] == 0xff && b[1] == 0xfe) {
@@ -126,7 +156,11 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
   char *out = malloc(n * 3 + 8);
   size_t o = 0;
   int cs =
-      be >= 0 || utf8_bom ? SUBS_CS_UTF8 : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
+      be >= 0 || (utf8_bom && subs_charset(b, n, SUBS_CS_1252) == SUBS_CS_UTF8) /* (a mark some tool put before an old
+                                                                                    file says nothing about it) */
+          ? SUBS_CS_UTF8
+          : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
+  int stray = legacy & ~SUBS_CS_GUESS; /* the page of the odd byte in a UTF-8 file */
   if (be >= 0)
     for (size_t i = 0; i + 1 < n; i += 2) {
       unsigned c = be ? (unsigned)(b[i] << 8 | b[i + 1]) : (unsigned)(b[i + 1] << 8 | b[i]);
@@ -144,7 +178,7 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
     for (size_t i = 0, k; i < n; i += k) {
       k = subs_utf8_len(b + i, n - i);
       if (!k) { /* (a stray byte: an older file's letter, most often) */
-        o += put_utf8(out + o, subs_charset_cp(SUBS_CS_1252, b[i]));
+        o += put_utf8(out + o, subs_charset_cp(stray > SUBS_CS_1252 ? stray : SUBS_CS_1252, b[i]));
         k = 1;
       } else if (b[i]) {
         memcpy(out + o, b + i, k);
@@ -171,6 +205,20 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
   return out;
 }
 
+/* {\an7} to {\an9}, or {\a5} to {\a7} as it was written before, in the text's own braces: SRT files have them too. 1 at
+   the top, 0 elsewhere, -1 when they do not say */
+static int braces_top(const char *p, const char *end) {
+  for (int in = 0; p < end; p++) {
+    in = *p == '{' ? 1 : *p == '}' ? 0 : in;
+    if (!in || *p != '\\' || end - p < 3 || p[1] != 'a')
+      continue;
+    if (p[2] == 'n' && end - p > 3 && p[3] >= '1' && p[3] <= '9')
+      return p[3] >= '7';
+    if (p[2] >= '1' && p[2] <= '9' && !(end - p > 3 && isdigit((unsigned char)p[3])))
+      return p[2] >= '5' && p[2] <= '7';
+  }
+  return -1;
+}
 /* ---- SubStation (.ass / .ssa): the [Events] Dialogue lines, override blocks dropped ---- */
 static double ass_time(const char *s) {
   int h, m;
@@ -182,7 +230,32 @@ static double ass_time(const char *s) {
   double time = h * 3600.0 + m * 60.0 + sec;
   return end != s && errno != ERANGE && isfinite(time) ? time : -1;
 }
+/* the n-th field of a line's comma list, spaces off its ends; its length, -1 when the line has fewer */
+static int ass_field(const char *p, int n, const char **at) {
+  for (; n > 0; n--)
+    if (!(p = strchr(p, ',')))
+      return -1;
+    else
+      p++;
+  while (*p == ' ' || *p == '\t')
+    p++;
+  size_t l = strcspn(p, ",\r\n");
+  while (l && (p[l - 1] == ' ' || p[l - 1] == '\t'))
+    l--;
+  *at = p;
+  return (int)l;
+}
+/* a style whose lines hang from the top, by its Alignment: 7 to 9 in [V4+ Styles], 5 to 7 in the older [V4 Styles] */
+static int ass_style_top(const char *ln, int alignAt, int old) {
+  const char *a;
+  int l = ass_field(ln, alignAt, &a);
+  int v = l > 0 ? atoi(a) : 0;
+  return old ? v >= 5 && v <= 7 : v >= 7 && v <= 9;
+}
+#define ASS_TOPS 16
 static int parse_ass(const char *txt, Cue **out) {
+  char tops[ASS_TOPS][64]; /* the names of the styles at the top */
+  int ntops = 0, inSt = 0, sn = 0, sa = 18, fst = 3;
   Cue *cues = NULL;
   int n = 0, cap = 0, inEv = 0, nf = 10, fs = 1, fe = 2, ft = 9;
   char *buf = strdup(txt);
@@ -194,13 +267,31 @@ static int parse_ass(const char *txt, Cue **out) {
       ln++;
     if (*ln == '[') {
       inEv = !strncasecmp(ln, "[events]", 8);
+      inSt = !strncasecmp(ln, "[v4+ styles", 11) ? 1 : !strncasecmp(ln, "[v4 styles", 10) ? 2 : 0;
+      continue;
+    }
+    if (inSt && !strncasecmp(ln, "Format:", 7)) {
+      const char *f;
+      sn = sa = -1;
+      for (int i = 0, l; (l = ass_field(ln + 7, i, &f)) >= 0; i++)
+        if (l == 4 && !strncasecmp(f, "Name", 4))
+          sn = i;
+        else if (l == 9 && !strncasecmp(f, "Alignment", 9))
+          sa = i;
+      continue;
+    }
+    if (inSt && !strncasecmp(ln, "Style:", 6) && sn >= 0 && sa >= 0 && ntops < ASS_TOPS) {
+      const char *f;
+      int l = ass_field(ln + 6, sn, &f);
+      if (l > 0 && ass_style_top(ln + 6, sa, inSt == 2))
+        snprintf(tops[ntops++], sizeof tops[0], "%.*s", l, f);
       continue;
     }
     if (!inEv)
       continue;
     if (!strncasecmp(ln, "Format:", 7)) {
       nf = 0;
-      fs = fe = ft = -1;
+      fs = fe = ft = fst = -1;
       for (char *f = ln + 7, *c; f; f = c) {
         c = strchr(f, ',');
         if (c)
@@ -213,6 +304,8 @@ static int parse_ass(const char *txt, Cue **out) {
           fe = nf;
         else if (!strncasecmp(f, "Text", 4))
           ft = nf;
+        else if (!strncasecmp(f, "Style", 5))
+          fst = nf;
         nf++;
       }
       if (fs < 0 || fe < 0 || ft != nf - 1) {
@@ -220,6 +313,7 @@ static int parse_ass(const char *txt, Cue **out) {
         fs = 1;
         fe = 2;
         ft = 9;
+        fst = 3;
       }
       continue;
     }
@@ -279,12 +373,21 @@ static int parse_ass(const char *txt, Cue **out) {
     size_t l = strlen(a);
     while (l && (a[l - 1] == ' ' || a[l - 1] == '\n'))
       a[--l] = 0;
-    if (*a)
-      cue_add(&cues, &n, &cap, s, e, a);
+    if (*a) {
+      int top = braces_top(t, t + strlen(t)); /* (the line's own place before its style's) */
+      if (top < 0) {
+        const char *st = "";
+        int l = fst >= 0 ? ass_field(f[fst], 0, &st) : 0;
+        top = 0;
+        for (int i = 0; i < ntops && !top && l > 0; i++)
+          top = (int)strlen(tops[i]) == l && !strncasecmp(tops[i], st, (size_t)l);
+      }
+      cue_add(&cues, &n, &cap, s, e, a, top);
+    }
   }
   free(buf);
   if (n)
-    qsort(cues, n, sizeof *cues, cmp_cue);
+    cues_sort(cues, n);
   *out = cues;
   return n;
 }
@@ -361,9 +464,34 @@ static int blank(const char *p, const char *z) {
     p++;
   return p == z;
 }
+/* a cue's number as files have it: "12", "12.", "#12", "[12]", in Arabic digits, or after the byte order mark of a
+   second file joined to the first */
+static int is_label(const char *l, const char *z) {
+  int digits = 0;
+  if (z - l > 3 && !memcmp(l, "\xef\xbb\xbf", 3))
+    l += 3;
+  while (z > l && (z[-1] == ' ' || z[-1] == '\t'))
+    z--;
+  while (l < z && strchr(" \t#[(", *l))
+    l++;
+  for (; l < z; digits++)
+    if (isdigit((unsigned char)*l))
+      l++;
+    else if (z - l > 1 && (*l == '\xd9' && (unsigned char)l[1] >= 0xa0 && (unsigned char)l[1] <= 0xa9))
+      l += 2;
+    else if (z - l > 1 && (*l == '\xdb' && (unsigned char)l[1] >= 0xb0 && (unsigned char)l[1] <= 0xb9))
+      l += 2;
+    else
+      break;
+  while (l < z && strchr(".)]", *l))
+    l++;
+  return digits && l == z;
+}
 /* The text under a timing line: up to a blank line (one of spaces counts), or up to the next timing line (next) when
-   its author left none; then the last line is that cue's number */
-static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const char *p, const char *end, int next) {
+   its author left none; then the last line is that cue's number. srt: words after a blank line are still this cue's,
+   up to the next cue's number (in WebVTT the blank line ends it) */
+static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const char *p, const char *end, int next,
+                      int srt, int top) {
   int late = 0; /* the text begins after a blank line */
   const char *z = end;
   for (; p < end && blank(p, z = line_end(p, end)); late = 1)
@@ -382,6 +510,19 @@ static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const ch
     if (late || (d > last && blank(d, line_end(last, end))))
       q = last;
   }
+  for (const char *l = q; srt && next && l < end; l = z < end ? z + 1 : end) {
+    const char *d = l;
+    z = line_end(l, end);
+    while (d < z && isdigit((unsigned char)*d))
+      d++;
+    if (d > l && blank(d, z))
+      break;
+    if (is_label(l, z) &&
+        z + strspn(z, " \t\n") >= end) /* (written another way: only the last line before the next times) */
+      break;
+    if (!blank(l, z))
+      q = z;
+  }
   char text[2048];
   cue_text(p, q, text, sizeof text);
   char *t0 = text;
@@ -390,8 +531,23 @@ static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const ch
   char *t1 = t0 + strlen(t0);
   while (t1 > t0 && (t1[-1] == ' ' || t1[-1] == '\n'))
     *--t1 = 0;
+  char *w = t0;
+  for (const char *r = t0; *r; r++) /* (the empty lines between are not drawn) */
+    if (w == t0 || w[-1] != '\n' || (*r != '\n' && *r != ' '))
+      *w++ = *r;
+  *w = 0;
   if (*t0 && e > s)
-    cue_add(cues, n, cap, s, e, t0);
+    cue_add(cues, n, cap, s, e, t0, top || braces_top(p, q) > 0);
+}
+/* WebVTT's "line:0" or "line:10%" after the times: counted from the top (a negative one from the foot) */
+static int vtt_top(const char *p, const char *z) {
+  for (; p + 5 < z; p++)
+    if ((p[-1] == ' ' || p[-1] == '\t') && !strncmp(p, "line:", 5) && isdigit((unsigned char)p[5])) {
+      char *e;
+      double v = strtod(p + 5, &e);
+      return *e == '%' ? v < 40 : v < 6;
+    }
+  return 0;
 }
 /* SRT and WebVTT: each line with "-->" and its two times, and the text under it */
 int subs_parse(const char *txt, Cue **out) {
@@ -410,6 +566,8 @@ int subs_parse(const char *txt, Cue **out) {
   int n = 0, cap = 0;
   const char *end = buf + strlen(buf), *body = NULL; /* body: the text under the timing line before (s, e) */
   double s = 0, e = 0;
+  const char *head = buf + strspn(buf, " \t\n");
+  int srt = strncasecmp(head, "WEBVTT", 6) != 0, top = 0;
   for (const char *arrow = strstr(buf, "-->"); arrow; arrow = strstr(arrow, "-->")) {
     const char *ls = arrow, *b = arrow + 3, *x;
     while (ls > buf && ls[-1] != '\n')
@@ -426,17 +584,24 @@ int subs_parse(const char *txt, Cue **out) {
       continue;
     }
     if (body)
-      cue_block(&cues, &n, &cap, s, e, body, ls, 1);
+      cue_block(&cues, &n, &cap, s, e, body, ls, 1, srt, top);
+    else if (srt && ls > head) { /* a WebVTT file without its first line: its cues have names, or none */
+      const char *l = ls - 1;
+      while (l > head && l[-1] != '\n')
+        l--;
+      srt = blank(l, ls - 1) || is_label(l, ls - 1);
+    }
     const char *z = line_end(b, end);
     s = s2;
     e = e2;
+    top = vtt_top(x, z);
     body = arrow = z < end ? z + 1 : end;
   }
   if (body)
-    cue_block(&cues, &n, &cap, s, e, body, end, 0);
+    cue_block(&cues, &n, &cap, s, e, body, end, 0, srt, top);
   free(buf);
   if (n)
-    qsort(cues, n, sizeof *cues, cmp_cue);
+    cues_sort(cues, n);
   *out = cues;
   return n;
 }
@@ -450,6 +615,61 @@ void subs_free(Cue *c, int n) {
 
 /* some subtitle hosts hand out the .gz file itself (no Content-Encoding): unpacked here, 16 MB at most; then the
    text's own encoding (UTF-16 has zero bytes, so it is decoded before anything reads it as a C string) */
+/* ---- Hebrew typed for a player that lays every line out from the left ----
+   Such a file has each line's last mark before its first letter (".שלום") and a speaker's dash after the last one. Read
+   as it is meant now, the mark would stand at the wrong end of every line. It is a habit of the whole file, so it is
+   told by the whole file: most marks before their line, next to none after one. */
+static int is_mark(char c) {
+  return c && strchr(".,?!:;", c) != NULL;
+}
+static int hebrew_row(const char *a, const char *z) { /* its first letter is one (two bytes, D6 90 to D7 BF) */
+  for (; a < z; a++) {
+    unsigned char c = (unsigned char)*a;
+    if ((c | 32) >= 'a' && (c | 32) <= 'z')
+      return 0;
+    if (c >= 0x80)
+      return (c == 0xd6 && z - a > 1 && (unsigned char)a[1] >= 0x90) || c == 0xd7;
+  }
+  return 0;
+}
+static void row_turn(char *a, char *z) { /* the marks before it go after it, the dash after it goes before it */
+  char *m = a, *d = z, *out;
+  while (m < z && is_mark(*m))
+    m++;
+  while (d > m && (d[-1] == '-' || d[-1] == ' '))
+    d--;
+  if ((m == a && d == z) || !(out = malloc((size_t)(z - a))))
+    return;
+  size_t o = 0;
+  for (char *p = z; p > d;)
+    out[o++] = *--p;
+  memcpy(out + o, m, (size_t)(d - m));
+  o += (size_t)(d - m);
+  for (char *p = m; p > a;)
+    out[o++] = *--p;
+  memcpy(a, out, o);
+  free(out);
+}
+static void hebrew_marks(Cue *c, int n) {
+  int first = 0, last = 0;
+  for (int turn = 0; turn < 2; turn++) {
+    for (int i = 0; i < n; i++)
+      for (char *a = c[i].t, *z; a; a = *z ? z + 1 : NULL) {
+        z = a + strcspn(a, "\n");
+        if (!hebrew_row(a, z))
+          continue;
+        if (turn)
+          row_turn(a, z);
+        else {
+          first += is_mark(*a);
+          last += is_mark(z[-1]);
+        }
+      }
+    if (first < 3 || first < last * 4)
+      return;
+  }
+}
+
 int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out) {
   *out = NULL;
   if (!body)
@@ -490,6 +710,7 @@ int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **
   free(buf);
   int k = subs_parse_any(txt, out);
   free(txt);
+  hebrew_marks(*out, k);
   return k;
 }
 int subs_parse_body(const unsigned char *body, size_t len, Cue **out) {
@@ -1209,12 +1430,12 @@ int subs_parse_timedtext(const char *x, Cue **out) {
         *w = 0;
       } /* the classic format escapes its markup: dropped once decoded (no markup on screen) */
       if (*text)
-        cue_add(&cues, &n, &cap, s, s + d, text);
+        cue_add(&cues, &n, &cap, s, s + d, text, 0);
       p = end + strlen(close);
     }
   }
   if (n)
-    qsort(cues, n, sizeof *cues, cmp_cue);
+    cues_sort(cues, n);
   *out = cues;
   return n;
 }

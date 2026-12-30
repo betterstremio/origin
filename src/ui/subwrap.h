@@ -5,6 +5,18 @@
 #include <string.h>
 #define SUBWRAP_ROWS 8
 #define SUBWRAP_KEPT 12 /* lines kept broken: more than are on the screen at once, as each frame draws them again */
+/* a line's own direction, whatever the app's language: right to left when most of its letters are (Hebrew, Arabic,
+   Persian), else its full stops and the two halves of a line with a Latin name in it change places. was: for a line
+   without letters */
+static inline int sub_rtl(const char *s, int was) {
+  int rtl = 0, ltr = 0;
+  for (const unsigned char *c = (const unsigned char *)s; *c; c++) {
+    rtl += *c >= 0xd6 && *c <= 0xdf && c[1]; /* U+0590 to U+07FF: Hebrew, Arabic, Syriac, Thaana */
+    ltr += (*c | 32) >= 'a' && (*c | 32) <= 'z';
+    ltr += (*c >= 0xc3 && *c < 0xd6) || (*c >= 0xe0 && *c < 0xef && *c != 0xe2); /* (0xE2: marks, notes; 0xEF: forms) */
+  }
+  return rtl || ltr ? rtl >= ltr : was;
+}
 /* the rows a greedy break at `w` makes; `at` gets where each begins and n+1 the end */
 static inline int subwrap_at(const char *s, float w, int px, int weight, size_t at[SUBWRAP_ROWS + 1]) {
   size_t len = strlen(s), o = 0;
