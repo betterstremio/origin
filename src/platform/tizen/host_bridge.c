@@ -53,6 +53,7 @@ static struct {
   long presents; double firstAt;
   int keySeen;
   int waitMs;          /* how long a frame call waits for the app's frame; 0 = without limit (sb_host_config) */
+  int away; /* sent to the back (sb_host_life) */
   int lent;            /* a frame call gave up waiting: the app still has the context */
   long skips; double skipSaid;
   char art[512], data[512], err[512], trace[600];
@@ -269,10 +270,16 @@ SBH_API int sb_host_frame(void) {
     return 1; }
   ctx_drop();
   B.holder = TO_APP; pthread_cond_broadcast(&B.cv);
-  if (B.waitMs <= 0) { while (B.holder == TO_APP && !B.ended) pthread_cond_wait(&B.cv, &B.mu); }
-  else { /* (the wall clock: were it set back meanwhile, the wait ends with the app's frame, as without a limit) */
+  /* away: the app's loop draws nothing, so its turn may not come back, and hosts A and B wait on the thread that would
+     bring "in front again": never without limit then. (Some wait still: it is where the app hears that it is away) */
+  int waitMs = B.waitMs > 0 ? B.waitMs : B.away ? 100 : 0;
+  if (waitMs <= 0) {
+    while (B.holder == TO_APP && !B.ended)
+      pthread_cond_wait(&B.cv, &B.mu);
+  } else { /* (the wall clock: were it set back meanwhile, the wait ends with the app's frame, as without a limit) */
     struct timeval tv; gettimeofday(&tv, NULL);
-    struct timespec until; long ns = tv.tv_usec * 1000L + (long)B.waitMs * 1000000L;
+    struct timespec until;
+    long ns = tv.tv_usec * 1000L + (long)waitMs * 1000000L;
     until.tv_sec = tv.tv_sec + ns / 1000000000L; until.tv_nsec = ns % 1000000000L;
     while (B.holder == TO_APP && !B.ended) if (pthread_cond_timedwait(&B.cv, &B.mu, &until)) break;
     if (B.holder == TO_APP && !B.ended) { B.lent = 1; pthread_mutex_unlock(&B.mu); return frame_skipped(); } /* late: the app keeps the context */
@@ -336,6 +343,7 @@ SBH_API void sb_host_text(const char *utf8) {
 /* to the back (Home, another app) or the front: the app's usual events, and the picture paused at once (a host may
    stop calling frames while away, so the app's loop would not get to it) */
 SBH_API void sb_host_life(int front) {
+  B.away = !front;
   SDL_Event e; memset(&e, 0, sizeof e); e.type = front ? SDL_APP_DIDENTERFOREGROUND : SDL_APP_DIDENTERBACKGROUND; SDL_PushEvent(&e);
   sbh_trace(front ? "front" : "back", NULL);
   memset(arrowDown, 0, sizeof arrowDown); /* (a key let go while away never sends its keyup) */
