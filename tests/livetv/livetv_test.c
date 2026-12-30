@@ -32,10 +32,19 @@ static void shows(void) {
   CHECK(live_show_put(s, n, 4, "0", 50, 100) == 4 && !strcmp(s[0].title, "0") && !strcmp(s[3].title, "C"));
   LiveShow over[2] = { { 100, 300, "long" }, { 200, 250, "short" } }; /* two at once: the one that began last */
   CHECK(!strcmp(live_on_now(over, 2, 220)->title, "short") && !strcmp(live_on_now(over, 2, 260)->title, "long"));
-  char many[200];
+  char many[300];
   memset(many, 'x', sizeof many - 1);
   many[sizeof many - 1] = 0;
-  CHECK(live_show_put(s, 0, 4, many, 1, 2) == 1 && strlen(s[0].title) == sizeof s[0].title - 1);
+  size_t cap = sizeof s[0].title;
+  CHECK(live_show_put(s, 0, 4, many, 1, 2) == 1 && strlen(s[0].title) == cap - 1 &&
+        !strcmp(s[0].title + cap - 5, "x\xe2\x80\xa6")); /* cut: it says so */
+  many[cap - 1] = 0;
+  CHECK(live_show_put(s, 0, 4, many, 1, 2) == 1 && !strcmp(s[0].title, many)); /* (one that just fits is whole) */
+  char few[8];
+  live_text("\xd0\x9d\xd0\xbe\xd0\xb2\xd0\xbe\xd1\x81\xd1\x82\xd0\xb8", few, sizeof few);
+  CHECK(!strcmp(few, "\xd0\x9d\xd0\xbe\xe2\x80\xa6")); /* never half a letter */
+  live_text("ab cdefgh", few, sizeof few);
+  CHECK(!strcmp(few, "ab c\xe2\x80\xa6"));
   CHECK(live_progress(100, 200, 50) == 0 && live_progress(100, 200, 200) == 1 && live_progress(100, 200, 150) == .5f);
   CHECK(live_progress(200, 200, 200) == 0 && live_progress(200, 100, 150) == 0);
 }

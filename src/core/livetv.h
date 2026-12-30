@@ -7,10 +7,12 @@
 
 typedef struct {
   time_t start, stop;
-  char title[88];
+  char title[200]; /* (a letter takes two or three bytes in Cyrillic, Greek, Arabic or Thai) */
 } LiveShow;
 /* puts a show into a list kept in order of its start; full (max), the latest goes. The new count */
 int live_show_put(LiveShow *s, int n, int max, const char *title, time_t start, time_t stop);
+/* text into out; one that does not fit ends at a whole letter and an ellipsis */
+void live_text(const char *text, char *out, size_t cap);
 /* a channel's shows in order: the one on at that moment and the first one after it, or NULL (some may be over) */
 const LiveShow *live_on_now(const LiveShow *s, int n, time_t now);
 const LiveShow *live_up_next(const LiveShow *s, int n, time_t now);

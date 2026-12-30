@@ -31,14 +31,16 @@ int iptv_add_url(const char *name, const char *url);
 int iptv_add_xtream(const char *name, const char *server, const char *user, const char *pass);
 void iptv_remove(const char *id); /* its address, copy and channels are gone */
 void iptv_refresh_now(void); /* every playlist, now (the "Refresh" row) */
+void iptv_pulled(void); /* a phone's Live TV page pulled down: the playlists again, at most every 30 seconds */
 /* called from the phone page's Save, on the server thread: body is "m3u\n<name>\n<address>" or
    "xtream\n<name>\n<server>\n<user>\n<password>". 1 taken (the main thread adds it), 0 unusable, -2 no room */
 int iptv_from_phone(const char *body);
 void iptv_phone_ready(void); /* the page may now be opened: its Save is handled */
 unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the phone page */
 /* every frame, main thread: adds what the phone sent, starts the fetches that are due (a playlist is fetched again
-   after 12 hours; Live TV on, nothing playing: busy 0). Returns a number that changes when the channels, or the
-   playlists themselves, changed: the Live TV tab's rows are made again */
+   after 12 hours; Live TV on, nothing playing: busy 0. A guide after 6, also while a channel plays). Returns a number
+   that changes when the channels, or the playlists themselves, changed: the Live TV tab's rows are made again */
+enum { IPTV_BUSY = 1, IPTV_BUSY_LIVE }; /* something plays: a film; a channel */
 unsigned iptv_tick(int busy);
 void iptv_only_when_asked(int on); /* 1 = a playlist and its guide are fetched again only once channels are asked for */
 void iptv_looked(void); /* Live TV is open: that asks for them */

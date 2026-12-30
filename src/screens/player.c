@@ -1097,6 +1097,9 @@ static const char *fail_reason(void) {
 static int live_channel(void) {
   return sb_live_play(P.type, P.id, P.vid);
 }
+int player_on_air(void) {
+  return P.open && live_channel();
+}
 /* ... and a broadcast, with no end to come to: not a film or a recording listed among the channels */
 static int live_tv(void) {
   return live_channel() && !P.lw.file && !live_url_is_file(P.url);

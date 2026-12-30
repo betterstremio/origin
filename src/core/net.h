@@ -98,6 +98,9 @@ unsigned char *net_fetch_sync_hdr(const char *url, const char *extraHeader, size
    failed, -1 when the sink stopped it. */
 typedef int (*NetSink)(const unsigned char *p, size_t n, void *ud);
 int net_stream_sync(const char *url, int timeoutMs, NetSink sink, void *ud);
+/* the same for a large text: asked for as gzip, and handed over as it came (gzip or not: look at its first bytes); it
+   gives up after stallSec seconds without a byte */
+int net_text_sync(const char *url, NetSink sink, void *ud, int stallSec);
 
 /* A GET (head: a HEAD) passed on as it arrives, with extra request headers (one "Name: value" per line): hs gets each
    header line of every hop (a status line starts a hop), sink the body as for net_stream_sync; it gives up after

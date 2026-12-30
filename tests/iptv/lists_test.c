@@ -1,6 +1,7 @@
 /* The playlists kept for Live TV (core/iptv_lists.c) with the store, the network and the cache stubbed: a playlist kept
    from an earlier run answers with no network, adding by link, login and phone, the rows and their pages, a channel's
-   details and stream, ids that stay the same through a fetch, a failed fetch that keeps the copy, removal. */
+   details and stream, ids that stay the same through a fetch, a failed fetch that keeps the copy, removal; in runs of
+   their own, the guide kept on the disk ("guide") and the choices an older version saved ("ids"). */
 #include "core/iptv_lists.h"
 #include "core/iptv.h"
 #include "core/iptv_guide.h"
@@ -10,6 +11,7 @@
 #include "core/i18n.h"
 #include "core/app.h"
 #include "platform/plat.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -19,6 +21,9 @@
 #include <sys/stat.h>
 #include <time.h>
 
+const char *i18n_lang(void) {
+  return "en";
+}
 static int fails;
 #define CHECK(c)                                           \
   do {                                                     \
@@ -93,6 +98,10 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   if (!len)
     writesEmpty++;
 }
+static cJSON *library; /* My List */
+cJSON *lib_all(void) {
+  return library;
+}
 static struct {
   NetCb cb;
   void *ud;
@@ -118,8 +127,8 @@ static void pump(void) { /* the next frame */
 static size_t lastMaxBody;
 unsigned net_get_bg_start(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
   (void)timeoutMs;
-  /* (a playlist: one byte over what iptv_parse reads, so that it cuts at a line end; a guide: what it reads) */
-  CHECK(maxBody == IPTV_MAX_BYTES + 1 || maxBody == IPTV_MAX_BYTES);
+  /* (one byte over what iptv_parse reads, so that it cuts at a line end) */
+  CHECK(maxBody == IPTV_MAX_BYTES + 1);
   lastMaxBody = maxBody;
   snprintf(lastFetchUrl, sizeof lastFetchUrl, "%s", url);
   fetchCb = cb;
@@ -133,6 +142,55 @@ static void answer_fetch(int status, const char *body) {
   CHECK(cb != NULL);
   if (cb)
     cb(status, (const unsigned char *)(body ? body : ""), body ? strlen(body) : 0, fetchUd);
+}
+/* a guide: asked for on a thread, which waits here for its answer (the oldest first) */
+static pthread_mutex_t gmu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gcv = PTHREAD_COND_INITIALIZER;
+static char guideUrl[400];
+static int guideAsks, guideAnswers, guideStatus;
+static const unsigned char *guideBody;
+static size_t guideLen, guidePiece = 7;
+int net_text_sync(const char *url, NetSink sink, void *ud, int stallSec) {
+  (void)stallSec;
+  pthread_mutex_lock(&gmu);
+  int me = ++guideAsks;
+  snprintf(guideUrl, sizeof guideUrl, "%s", url);
+  while (guideAnswers < me)
+    pthread_cond_wait(&gcv, &gmu);
+  int status = guideStatus;
+  for (size_t i = 0; i < guideLen && status != -1; i += guidePiece)
+    if (!sink(guideBody + i, guideLen - i < guidePiece ? guideLen - i : guidePiece, ud))
+      status = -1;
+  guideLen = 0;
+  guideStatus = -2;
+  pthread_cond_broadcast(&gcv);
+  pthread_mutex_unlock(&gmu);
+  return status;
+}
+static int guide_asks(int least) { /* how often a guide was asked for, the one that is on its way too */
+  for (int i = 0;; i++) {
+    pthread_mutex_lock(&gmu);
+    int n = guideAsks;
+    pthread_mutex_unlock(&gmu);
+    if (n >= least || i == 2000)
+      return n;
+    nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+  }
+}
+static void answer_bytes(int status, const void *body, size_t len) {
+  CHECK(guide_asks(guideAnswers + 1) > guideAnswers);
+  pthread_mutex_lock(&gmu);
+  guideStatus = status;
+  guideBody = body;
+  guideLen = len;
+  guideAnswers++;
+  pthread_cond_broadcast(&gcv);
+  while (guideStatus != -2)
+    pthread_cond_wait(&gcv, &gmu);
+  pthread_mutex_unlock(&gmu);
+}
+static void answer_guide(int status, const char *body) {
+  answer_bytes(status, body, body ? strlen(body) : 0);
 }
 static void guide_wait(void) { /* the guide is read on a thread, and taken in by a frame */
   IptvInfo in;
@@ -211,9 +269,386 @@ void itemlist_free(ItemList *l) {
 }
 static const char *LID = "aaaaaaaa";
 
-int main(void) {
+/* the module started afresh with what is on the disk: a run of its own (it is read once a run) */
+static int system_self(const char *me, const char *arg) {
+  char cmd[600];
+  snprintf(cmd, sizeof cmd, "\"%s\" %s", me, arg);
+  return system(cmd) != 0;
+}
+static void write_lists(const char *json) {
+  char path[300];
+  snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
+  FILE *f = fopen(path, "wb");
+  fputs(json, f);
+  fclose(f);
+}
+static const char *read_lists(void) {
+  static char t[8000];
+  char path[300];
+  snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
+  FILE *f = fopen(path, "rb");
+  size_t n = f ? fread(t, 1, sizeof t - 1, f) : 0;
+  t[n] = 0;
+  if (f)
+    fclose(f);
+  return t;
+}
+static void guide_text(char *out, size_t cap, time_t now, const char *title) {
+  time_t start = now - 60, end = now + 3600;
+  char a[40], b[40];
+  strftime(a, sizeof a, "%Y%m%d%H%M%S", gmtime(&start));
+  strftime(b, sizeof b, "%Y%m%d%H%M%S", gmtime(&end));
+  snprintf(out, cap, "<tv><programme start='%s' stop='%s' channel='C1'><title>%s</title></programme></tv>", a, b,
+           title);
+}
+static int on_now(const char *title) {
+  IptvShow s[4];
+  Item it;
+  return iptv_item(LID, 1, 0, &it) && iptv_channel_shows(it.id, time(NULL), s, 4) == 1 && !strcmp(s[0].title, title);
+}
+static int done(void) {
+  char path[300];
+  snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
+  unlink(path);
+  rmdir(dir);
+  return fails != 0;
+}
+/* ---- a guide of any size, taken in piece by piece ---- */
+static unsigned char *gz(const void *p, size_t n, size_t *out) {
+  z_stream z;
+  memset(&z, 0, sizeof z);
+  deflateInit2(&z, 1, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+  size_t cap = deflateBound(&z, n) + 64;
+  unsigned char *o = malloc(cap);
+  z.next_in = (Bytef *)(uintptr_t)p;
+  z.avail_in = (uInt)n;
+  z.next_out = o;
+  z.avail_out = (uInt)cap;
+  CHECK(deflate(&z, Z_FINISH) == Z_STREAM_END);
+  *out = cap - z.avail_out;
+  deflateEnd(&z);
+  return o;
+}
+static unsigned char *sieve(const uint64_t *keys, int n, time_t now, const void *p, size_t len, size_t piece,
+                            size_t *out, int *more) {
+  IptvSieve *s = iptv_sieve_new(keys, n, now);
+  int go = 1;
+  for (size_t i = 0; i < len && go; i += piece) {
+    size_t k = len - i < piece ? len - i : piece;
+    unsigned char *own = malloc(k); /* (a read past a piece is seen by the sanitizer) */
+    memcpy(own, (const unsigned char *)p + i, k);
+    go = iptv_sieve_add(s, own, k);
+    free(own);
+  }
+  if (more)
+    *more = go;
+  return iptv_sieve_end(s, out);
+}
+/* the forms guides are written in: each gives one programme of channel "a", 09:00 to 11:00 UTC, called want */
+static void guide_forms(time_t now) {
+#define AT "start=\"20300101090000 +0000\" stop=\"20300101110000 +0000\""
+  static const struct {
+    const char *xml, *want, *desc;
+  } T[] = {
+    { "<programme channel=\"a\" start=\"20300101100000 BST\" stop=\"20300101120000 CET\"><title>One</title></programme>",
+      "One", "" },
+    { "<programme channel=\"a\" start=\"20300101100000 +01:00\" stop=\"2030010111\"><title>One</title></programme>",
+      "One", "" },
+    { "<programme channel=\"a\" start=\"20300101090000 +0000 \" stop=\"203001011100 Z\"><title>One</title></programme>",
+      "One", "" },
+    { "<programme channel=\" a \" " AT ">\n<title>\n  One\n</title></programme>", "One", "" },
+    { "<programme channel=\"a\" note=\"1 > 0\" " AT "><title>One</title></programme>", "One", "" },
+    { "<programme channel=\"a\" " AT "/><programme channel=\"a\" " AT "><title>One</title></programme>", "One", "" },
+    { "<programme channel=\"a\" " AT "><title>Bad</title><desc>Star<programme channel=\"a\" " AT
+      "><title>One</title></programme>",
+      "One", "" },
+    { "<programme channel=\"a\" " AT "><title>Caf&eacute;&nbsp;&Ntilde;and&uacute; &amp; T&M;</title>"
+      "<desc>First.&#13;Then&#10;more</desc></programme>",
+      "Caf\xc3\xa9 \xc3\x91\x61nd\xc3\xba & T&M;", "First. Then more" },
+    { "<programme channel=\"a\" " AT "><title lang=\"es\">Uno</title><title lang=\"en-GB\">One</title>"
+      "<desc lang=\"es\">Dicho</desc><desc lang=\"en\">Said</desc></programme>",
+      "One", "Said" },
+    { "<programme channel=\"a\" " AT "><title lang=\"es\">Uno</title><title lang=\"en\"/>"
+      "<title lang=\"fr\">Un</title><desc lang=\"es\">Dicho</desc></programme>",
+      "Uno", "Dicho" },
+  };
+  uint64_t key = iptv_guide_key("a");
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+    IptvSieve *v = iptv_sieve_new(&key, 1, now);
+    iptv_sieve_lang(v, "en");
+    iptv_sieve_add(v, (const unsigned char *)T[i].xml, strlen(T[i].xml));
+    size_t n = 0;
+    unsigned char *t = iptv_sieve_end(v, &n);
+    IptvGuide *g = t ? iptv_guide_read(t, n, now) : NULL;
+    IptvShow s[2];
+    char said[40] = "";
+    int k = iptv_guide_shows(g, "a", now, s, 2);
+    if (k == 1)
+      iptv_guide_desc(g, "a", s[0].start, said, sizeof said);
+    if (k != 1 || strcmp(s[0].title, T[i].want) || strcmp(said, T[i].desc) || s[0].stop - s[0].start != 7200) {
+      fprintf(stderr, "FAIL guide form %d: %d, \"%s\", \"%s\"\n", (int)i, k, k ? s[0].title : "", said);
+      fails++;
+    }
+    iptv_guide_free(g);
+    free(t);
+  }
+#undef AT
+}
+static void sieve_tests(time_t now) { /* now: 2030-01-01 09:30 UTC */
+#define P(ch, from, to, rest) "<programme start='" from "' stop='" to "' channel='" ch "'>" rest "</programme>"
+  static const char X[] = "<?xml version='1.0'?><tv><channel id='a'><display-name>A</display-name></channel>\n" P(
+      "a&amp;b", "20300101090000 +0000", "20300101100000 +0000",
+      "<title>One</title><title lang='es'>Uno</title><category>News</category><icon src='x'/><desc>Said</desc>")
+      P("other", "20300101090000 +0000", "20300101100000 +0000", "<title>Not ours</title>")
+          P("a&amp;b", "20300101080000 +0000", "20300101090000 +0000", "<title>Over</title>")
+              P("a&amp;b", "20300102200000 +0000", "20300102210000 +0000", "<title>Tomorrow night</title>")
+                  P("a&amp;b", "20300103090000 +0000", "20300103100000 +0000", "<title>Too far</title>")
+                      P("a&amp;b", "20300101100000 +0000", "20300101110000 +0000",
+                        "<title><![CDATA[Two]]></title>") "</tv>";
+#undef P
+  uint64_t key = iptv_guide_key("a&B");
+  size_t n, g1, g2;
+  unsigned char *one = gz(X, sizeof X - 1, &g1), *two = gz(one, g1, &g2);
+  const void *form[] = { X, one, two }; /* as it is, a .gz file, a .gz file packed again on the way */
+  size_t size[] = { sizeof X - 1, g1, g2 };
+  for (int f = 0; f < 3; f++)
+    for (size_t piece = 1; piece < 2000; piece = piece * 2 + 1) {
+      int more;
+      unsigned char *t = sieve(&key, 1, now, form[f], size[f], piece, &n, &more);
+      CHECK(t && more && n < 700 && !memmem(t, n, "Not ours", 8) && !memmem(t, n, "Over", 4) &&
+            !memmem(t, n, "Too far", 7) && !memmem(t, n, "News", 4) && memmem(t, n, "Tomorrow night", 14));
+      IptvGuide *g = iptv_guide_read(t, n, now);
+      IptvShow s[4];
+      char said[20];
+      CHECK(iptv_guide_shows(g, "a&b", now, s, 4) == 2 && !strcmp(s[0].title, "One") && !strcmp(s[1].title, "Two"));
+      CHECK(iptv_guide_desc(g, "a&b", s[0].start, said, sizeof said) && !strcmp(said, "Said"));
+      iptv_guide_free(g);
+      g = iptv_guide_read(t, n, now + 86400); /* a day later the copy still has something */
+      CHECK(iptv_guide_shows(g, "a&b", now + 86400, s, 4) == 1);
+      iptv_guide_free(g);
+      free(t);
+    }
+  /* damaged half way: what came before is there; nothing of it asked for: nothing */
+  one[g1 - 60] ^= 0x55;
+  one[g1 - 61] ^= 0x55;
+  free(sieve(&key, 1, now, one, g1, 50, &n, NULL));
+  CHECK(!sieve(&(uint64_t){ 1 }, 1, now, X, sizeof X - 1, 100, &n, NULL) && !n);
+  CHECK(!sieve(&key, 1, now, "", 0, 100, &n, NULL) && !sieve(&key, 1, now, "\x1f", 1, 100, &n, NULL));
+  free(one);
+  free(two);
+  /* 60 MB: 2 000 000 bytes before the first programme, 6000 channels, ours the last ones listed */
+  size_t cap = 70u << 20, o = 0;
+  char *big = malloc(cap);
+  o += (size_t)snprintf(big, cap, "<tv>");
+  while (o < 2000000)
+    o += (size_t)snprintf(big + o, cap - o, "<channel id='x'><display-name>A channel</display-name></channel>\n");
+  for (int c = 0; c < 6000; c++)
+    for (int h = 0; h < 24; h++)
+      o +=
+          (size_t)snprintf(big + o, cap - o,
+                           "<programme start='203001%02d%02d0000 +0000' stop='203001%02d%02d5900 +0000' channel='ch%d'>"
+                           "<title>Show %d of %d</title><desc>%0300d</desc></programme>\n",
+                           1 + (h + 9) / 24, (h + 9) % 24, 1 + (h + 9) / 24, (h + 9) % 24, c, h, c, 0);
+  o += (size_t)snprintf(big + o, cap - o, "</tv>");
+  CHECK(o > 3 * (size_t)IPTV_MAX_BYTES && o < cap);
+  uint64_t few[2] = { iptv_guide_key("ch5998"), iptv_guide_key("CH5999") };
+  if (few[0] > few[1]) {
+    uint64_t t = few[0];
+    few[0] = few[1];
+    few[1] = t;
+  }
+  unsigned char *t = sieve(few, 2, now, big, o, 16384, &n, NULL);
+  IptvGuide *g = iptv_guide_read(t, n, now);
+  IptvShow s[30];
+  CHECK(iptv_guide_shows(g, "ch5998", now, s, 30) == 24 && iptv_guide_shows(g, "ch5999", now, s, 30) == 24 &&
+        !strcmp(s[23].title, "Show 23 of 5999") && !iptv_guide_shows(g, "ch1", now, s, 30));
+  iptv_guide_free(g);
+  free(t);
+  /* every channel wanted: never over what is read of one, and the descriptions give way before the programmes do */
+  int more;
+  t = sieve(NULL, 0, now, big, o, 16384, &n, &more);
+  g = iptv_guide_read(t, n, now);
+  char said[400];
+  CHECK(n <= IPTV_MAX_BYTES && n > IPTV_MAX_BYTES / 2 && iptv_guide_shows(g, "ch0", now, s, 30) == 24 &&
+        iptv_guide_desc(g, "ch0", s[0].start, said, sizeof said) && iptv_guide_shows(g, "ch3500", now, s, 30) == 24 &&
+        !iptv_guide_desc(g, "ch3500", s[0].start, said, sizeof said));
+  iptv_guide_free(g);
+  free(t);
+  /* a programme that never ends does not take the ones after it, nor the memory */
+  memset(big + 100, 'x', 1u << 20);
+  memcpy(big + 60, "<programme start=", 17);
+  t = sieve(few, 2, now, big, o, 5000, &n, NULL);
+  CHECK(t && n > 1000);
+  free(t);
+  free(big);
+}
+/* the guide: from the disk at once, from the network as soon as its playlist is in use, a film alone puts it off */
+static int guide_run(void) {
+  char json[600], text[600], ck[40];
+  time_t now = time(NULL);
+  char *list = playlist(9, 0, 1);
+  cache_write("iptv:aaaaaaaa", (unsigned char *)list, strlen(list));
+  free(list);
+  guide_text(text, sizeof text, now, "From the disk");
+  size_t pn;
+  unsigned char *pack = iptv_guide_pack((unsigned char *)text, strlen(text), 4096, &pn);
+  cache_write("iptvguide:aaaaaaaa", pack, pn);
+  free(pack);
+  snprintf(json, sizeof json,
+           "[{\"id\":\"aaaaaaaa\",\"name\":\"L\",\"url\":\"http://l.example/l.m3u\",\"at\":%ld,\"n\":9,\"guideAt\":%ld,"
+           "\"prefs\":{\"guide\":\"http://g.example/g.xml\"}}]",
+           (long)now, (long)now - 7 * 3600);
+  write_lists(json);
+  nowIs = 3; /* the app has just begun */
+  iptv_tick(0);
+  iptv_tick(0);
+  IptvInfo in;
+  CHECK(guideAsks == 0 && iptv_info(0, &in) && in.guideState == 1); /* (nobody asked for the playlist yet) */
+  CHECK(iptv_order_count(LID, -1) == 3);
+  iptv_tick(IPTV_BUSY);
+  CHECK(iptv_info(0, &in) && in.guideState == 1 && guideAsks == 0); /* a film: later */
+  iptv_tick(IPTV_BUSY_LIVE);
+  guide_wait();
+  CHECK(iptv_info(0, &in) && in.guideState == 2 && on_now("From the disk"));
+  CHECK(guideAsks == 0); /* (guide_wait's frames have a film on) */
+  iptv_tick(IPTV_BUSY_LIVE); /* seven hours old: a new one, though a channel plays and the app has just begun */
+  CHECK(guide_asks(1) == 1 && !strcmp(guideUrl, "http://g.example/g.xml"));
+  /* it fails: the kept one stays, and the next try is a minute away, not at once */
+  answer_guide(500, NULL);
+  guide_wait();
+  CHECK(iptv_info(0, &in) && in.guideState == 2 && on_now("From the disk"));
+  iptv_tick(IPTV_BUSY_LIVE);
+  CHECK(guide_asks(0) == 1);
+  iptv_refresh_now();
+  iptv_tick(IPTV_BUSY_LIVE);
+  CHECK(guide_asks(2) == 2);
+  guide_text(text, sizeof text, now, "From the network");
+  answer_guide(200, text);
+  for (int i = 0; i < 200 && !on_now("From the network"); i++) {
+    nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    iptv_tick(IPTV_BUSY);
+  }
+  CHECK(on_now("From the network"));
+  /* it is the copy now, and gone with the guide */
+  size_t n = 0;
+  snprintf(ck, sizeof ck, "iptvguide:%s", LID);
+  unsigned char *c = cache_read(ck, 0, &n);
+  IptvGuide *g = c ? iptv_guide_read(c, n, now) : NULL;
+  IptvShow s[2];
+  CHECK(iptv_guide_shows(g, "c1", now, s, 2) == 1 && !strcmp(s[0].title, "From the network"));
+  iptv_guide_free(g);
+  free(c);
+  const char *at = strstr(read_lists(), "\"guideAt\":");
+  CHECK(at && atol(at + 10) >= (long)now);
+  CHECK(iptv_guide_set(LID, "") && !cache_read(ck, 0, &n) && !strstr(read_lists(), "guideAt"));
+  return done();
+}
+/* the playlist and its guide are both due (Live TV opened after a night), and the playlist answers first, with other
+   channels: the guide on its way was read for the channels there were */
+static int race_run(void) {
+#define ONE(t) "#EXTM3U\n#EXTINF:-1 tvg-id=\"" t "\"," t "\nhttp://a/" t "\n"
+  time_t now = time(NULL);
+  char json[600], old[600], text[1200];
+  cache_write("iptv:aaaaaaaa", (const unsigned char *)ONE("o1"), strlen(ONE("o1")));
+  snprintf(json, sizeof json,
+           "[{\"id\":\"aaaaaaaa\",\"name\":\"L\",\"url\":\"http://l.example/l.m3u\",\"at\":%ld,\"n\":1,"
+           "\"prefs\":{\"guide\":\"http://g.example/g.xml\"}}]",
+           (long)now - 13 * 3600);
+  write_lists(json);
+  guide_text(text, sizeof text, now, "New one");
+  char *at = strstr(text, "'C1'"); /* one programme of each channel */
+  memcpy(at, "'n1'", 4);
+  snprintf(old, sizeof old, "%.*s", (int)(strstr(text, "</tv>") - text), text);
+  memcpy(strstr(old, "'n1'"), "'o1'", 4);
+  snprintf(old + strlen(old), sizeof old - strlen(old), "%s", strstr(text, "<programme"));
+  Item it;
+  iptv_item(LID, 0, 0, &it);
+  nowIs = 20;
+  iptv_refresh_now();
+  for (int i = 0; i < 200 && !(guide_asks(0) && fetchCb); i++)
+    iptv_tick(0);
+  CHECK(guide_asks(1) == 1 && fetchCb);
+  answer_fetch(200, ONE("n1"));
+  answer_guide(200, old);
+  for (int i = 0; i < 500 && guide_asks(0) < 2; i++) {
+    nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    iptv_tick(0);
+  }
+  CHECK(guide_asks(0) == 2);
+  if (guide_asks(0) < 2)
+    return done();
+  /* closed now: the next start does not take the copy for a fresh one either */
+  const char *kept = strstr(read_lists(), "\"guideAt\":");
+  CHECK(kept && atol(kept + 10) <= (long)now - 6 * 3600 + 5);
+  answer_guide(200, old);
+  IptvShow s[4];
+  int n = 0;
+  for (int i = 0; i < 500 && !n; i++) {
+    nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    iptv_tick(0);
+    n = iptv_item(LID, 0, 0, &it) ? iptv_channel_shows(it.id, now, s, 4) : 0;
+  }
+  CHECK(n == 1 && !strcmp(s[0].title, "New one"));
+  for (int i = 0; i < 50; i++) /* and that is all, for six hours */
+    iptv_tick(0);
+  CHECK(guide_asks(0) == 2);
+  kept = strstr(read_lists(), "\"guideAt\":");
+  CHECK(kept && atol(kept + 10) >= (long)now);
+  return done();
+}
+/* choices an older version kept: they stay with their channels through the update, a refresh and the next start */
+static int ids_run(void) {
+#define CH(t, name) "#EXTINF:-1 tvg-id=\"" t "\"," name "\nhttp://a/" name "\n"
+  static const char *const was = "#EXTM3U\n" CH("la1", "HD") CH("la1", "FHD") CH("la1", "4K");
+  cache_write("iptv:aaaaaaaa", (const unsigned char *)was, strlen(was));
+  char json[600];
+  snprintf(json, sizeof json,
+           "[{\"id\":\"aaaaaaaa\",\"name\":\"L\",\"url\":\"http://l.example/l.m3u\",\"at\":%ld,\"n\":3,"
+           "\"prefs\":{\"2b64a493e7e5\":{\"favorite\":true},\"2c3551c05bc0\":{\"hidden\":true}}}]",
+           (long)time(NULL)); /* (HD and FHD, as 3.2.1 named them) */
+  write_lists(json);
+  library =
+      cJSON_Parse("{\"iptv:aaaaaaaa:2d3551c05d73\":{},\"tt0111161\":{},\"iptv:bbbbbbbb:000000000001\":{}}"); /* 4K */
+  IptvChoice c;
+  Item it;
+  CHECK(iptv_order_count(LID, 0) == 3 && iptv_choice(LID, 0, 0, &c) && c.favorite);
+  CHECK(iptv_choice(LID, 0, 1, &c) && c.hidden);
+  CHECK(iptv_item(LID, 0, 2, &it) && !strcmp(it.id, "iptv:aaaaaaaa:2d3551c05d73"));
+  CHECK(strstr(read_lists(), "\"ids\":\"") != NULL);
+  iptv_refresh_now();
+  iptv_tick(0);
+  answer_fetch(200, "#EXTM3U\n" CH("la1", "8K") CH("la1", "4K") CH("la1", "FHD") CH("la1", "HD"));
+  CHECK(iptv_order_count(LID, 0) == 4);
+  CHECK(iptv_choice(LID, 0, 0, &c) && !c.favorite && !c.hidden && iptv_choice(LID, 0, 1, &c) && !c.favorite &&
+        !c.hidden);
+  CHECK(iptv_choice(LID, 0, 2, &c) && c.hidden && iptv_choice(LID, 0, 3, &c) && c.favorite);
+  CHECK(iptv_channel_favorite("iptv:aaaaaaaa:2b64a493e7e5", -1) == 1);
+  cJSON *m = iptv_meta("iptv:aaaaaaaa:2d3551c05d73");
+  cJSON *s =
+      cJSON_GetArrayItem(cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(m, "videos"), 0), "streams"), 0);
+  CHECK(s && !strcmp(cJSON_GetObjectItem(s, "url")->valuestring, "http://a/4K") &&
+        !cJSON_GetObjectItem(s, "behaviorHints"));
+  cJSON_Delete(m);
+  /* HD leaves: nobody takes its place */
+  iptv_refresh_now();
+  iptv_tick(0);
+  answer_fetch(200, "#EXTM3U\n" CH("la1", "8K") "#EXTVLCOPT:http-user-agent=P 1\n" CH("la1", "4K"));
+  CHECK(iptv_choice(LID, 0, 0, &c) && !c.favorite && !c.hidden && iptv_choice(LID, 0, 1, &c) && !c.favorite &&
+        !c.hidden);
+  CHECK(!iptv_meta("iptv:aaaaaaaa:2b64a493e7e5") && !iptv_channel_favorite("iptv:aaaaaaaa:2b64a493e7e5", -1));
+  m = iptv_meta("iptv:aaaaaaaa:2d3551c05d73"); /* and what its server wants goes to the player as an addon's would */
+  char *t = cJSON_PrintUnformatted(m);
+  CHECK(t && strstr(t, "\"behaviorHints\":{\"proxyHeaders\":{\"request\":{\"User-Agent\":\"P 1\"}}}"));
+  free(t);
+  cJSON_Delete(m);
+  cJSON_Delete(library);
+  return done();
+}
+int main(int argc, char **argv) {
   snprintf(dir, sizeof dir, "/tmp/iptv_lists_test_%d", (int)getpid());
   mkdir(dir, 0700);
+  if (argc > 1)
+    return !strcmp(argv[1], "guide") ? guide_run() : !strcmp(argv[1], "race") ? race_run() : ids_run();
   /* a playlist kept from an earlier run: its file and its copy */
   char path[300];
   snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
@@ -503,6 +938,32 @@ int main(void) {
   CHECK(!iptv_guide_shows(guide, "ab", sample, shows, 4) && !iptv_guide_shows(NULL, "abc", sample, shows, 4));
   iptv_guide_free(guide);
   CHECK(!iptv_guide_read((const unsigned char *)xml, 60, sample));
+  { /* ids that differ in their capitals only; an empty title before the one that says something */
+    static const char *const X =
+        "<tv><programme channel='LA1.es' start='20300101090000' stop='20300101100000'><title/><title>One</title>"
+        "</programme><programme channel='La2.es' start='20300101090000' stop='20300101100000'><title></title>"
+        "<title lang='es'>Two</title></programme><programme channel='LA2.ES' start='20300101091000' "
+        "stop='20300101100000'><title>Other</title></programme><programme channel='m' start='20300101090000' "
+        "stop='20300101100000'><title/></programme></tv>";
+    guide = iptv_guide_read((const unsigned char *)X, strlen(X), sample);
+    CHECK(iptv_guide_shows(guide, "la1.ES", sample, shows, 4) == 1 && !strcmp(shows[0].title, "One"));
+    CHECK(iptv_guide_shows(guide, "La2.es", sample, shows, 4) == 1 && !strcmp(shows[0].title, "Two"));
+    CHECK(iptv_guide_shows(guide, "LA2.ES", sample, shows, 4) == 1 && !strcmp(shows[0].title, "Other"));
+    CHECK(iptv_guide_shows(guide, "la2.es", sample, shows, 4) == 1); /* (one of them, never both mixed) */
+    CHECK(!iptv_guide_shows(guide, "m", sample, shows, 4) && !iptv_guide_shows(guide, "la", sample, shows, 4));
+    iptv_guide_free(guide);
+    size_t pn = 0;
+    unsigned char *pack = iptv_guide_pack((const unsigned char *)X, strlen(X), 4096, &pn), *twice;
+    CHECK(pack && pn < strlen(X) && (guide = iptv_guide_read(pack, pn, sample)) != NULL);
+    CHECK(iptv_guide_shows(guide, "La1.es", sample, shows, 4) == 1);
+    iptv_guide_free(guide);
+    size_t tn = 0;
+    CHECK((twice = iptv_guide_pack(pack, pn, 4096, &tn)) && tn == pn &&
+          !memcmp(twice, pack, pn)); /* (gzip as it came) */
+    CHECK(!iptv_guide_pack((const unsigned char *)X, strlen(X), 40, &tn) && !iptv_guide_pack(pack, pn, 40, &tn));
+    free(twice);
+    free(pack);
+  }
   /* what guides out there hold: numeric references, CDATA, times without seconds or with a named zone, gzip */
   const char *wild = "<tv><programme start='203001010900' stop='20300101110000 UTC' channel='a&#38;b'>"
                      "<title>Don&#039;t &#x4C;ook &#233;t&#xE9; &#8364; &#0; &#xD800; &#38</title>"
@@ -555,29 +1016,34 @@ int main(void) {
     CHECK(iptv_guide_shows(guide, "c", at - 5, shows, 4) == 1 && shows[0].start == at && shows[0].stop == till);
     iptv_guide_free(guide);
   }
+  sieve_tests(sample);
+  guide_forms(sample);
   CHECK(!iptv_guide_set(LID, "file:///test.xml"));
   CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
-  CHECK(!strcmp(lastFetchUrl, "https://tv.example/guide.xml"));
+  CHECK(guide_asks(1) == 1 && !strcmp(guideUrl, "https://tv.example/guide.xml"));
   time_t now = time(NULL), end = now + 3600, start = now - 60;
   char a[40], b[40], program[512];
   strftime(a, sizeof a, "%Y%m%d%H%M%S", gmtime(&start));
   strftime(b, sizeof b, "%Y%m%d%H%M%S", gmtime(&end));
   snprintf(program, sizeof program, "<tv><programme start='%s' stop='%s' channel='c11'>"
            "<title>Local news</title></programme></tv>", a, b);
-  answer_fetch(200, program);
+  answer_guide(200, program);
   guide_wait();
   CHECK(iptv_info(0, &in) && in.guideState == 2);
   /* the address changed while the last one is read: that guide is dropped, and the new one is waited for */
   CHECK(iptv_guide_set(LID, "https://tv.example/old.xml"));
-  answer_fetch(200, program);
+  answer_guide(200, program);
   CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
   guide_wait();
   CHECK(iptv_info(0, &in) && in.guideState == 1);
-  answer_fetch(200, "<tv></tv>");
+  answer_guide(200, "<tv></tv>");
   guide_wait();
   CHECK(iptv_info(0, &in) && in.guideState == -1);
+  int asked = guide_asks(0);
+  iptv_tick(0);
+  CHECK(guide_asks(0) == asked); /* (a guide that failed: not again on the next frame) */
   CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
-  answer_fetch(200, program);
+  answer_guide(200, program);
   guide_wait();
   CHECK(iptv_info(0, &in) && in.guideState == 2);
   Item channel;
@@ -648,6 +1114,28 @@ int main(void) {
     }
   }
 
+  /* a page pulled down asks for the playlists again, not twice in half a minute */
+  int pulls = fetches;
+  iptv_pulled();
+  iptv_tick(0);
+  CHECK(fetches == pulls + 1);
+  while (fetchCb) {
+    answer_fetch(0, NULL);
+    iptv_tick(0);
+  }
+  pulls = fetches;
+  iptv_pulled();
+  iptv_tick(0);
+  CHECK(fetches == pulls);
+  nowIs += 31;
+  iptv_pulled();
+  iptv_tick(0);
+  CHECK(fetches == pulls + 1);
+  while (fetchCb) {
+    answer_fetch(0, NULL);
+    iptv_tick(0);
+  }
+
   /* removal: the channel is gone with its playlist */
   iptv_remove(LID);
   CHECK(iptv_count() == 2 && iptv_meta(firstId) == NULL);
@@ -665,6 +1153,11 @@ int main(void) {
   CHECK(strstr(buf, "http://phone.example:99/get.php") != NULL && !strstr(buf, "kept.example"));
   unlink(path);
   rmdir(dir);
+  if (argc < 2) { /* the module again from its start, with what another run left */
+    fails += system_self(argv[0], "guide");
+    fails += system_self(argv[0], "ids");
+    fails += system_self(argv[0], "race");
+  }
   if (fails) {
     fprintf(stderr, "%d check(s) failed\n", fails);
     return 1;

@@ -14,6 +14,9 @@ static int fails;
     }                                                      \
   } while (0)
 #define LID "0a1b2c3d"
+/* what version 3.2.1 gave the first and the third channel of tvg-id "la1" */
+#define OLD_HD "1c30d55fb009"
+#define OLD_4K "46c565dc8e37"
 
 static int parse(const char *t, IptvList *l) {
   return iptv_parse(t, strlen(t), LID, l);
@@ -254,6 +257,162 @@ static void ids(void) {
   iptv_free(&a);
 }
 
+/* a channel's id by its name; "" when it is not there */
+static const char *id_of(const IptvList *l, const char *name) {
+  for (int i = 0; i < l->n; i++)
+    if (!strcmp(iptv_name(l, i), name))
+      return l->ch[i].id;
+  return "";
+}
+static uint64_t bits(const char *id) {
+  return *id ? strtoull(id + 14, NULL, 16) : 0;
+}
+#define CH(tvg, name) "#EXTINF:-1 tvg-id=\"" tvg "\"," name "\nhttp://a/" tvg "/" name "\n"
+/* channels of one tvg-id (HD, FHD, 4K): each keeps its id, and what the viewer chose for it, whatever the provider adds
+   or removes around it */
+static void shared_ids(void) {
+  IptvList one, two, three;
+  IptvKept *kept = NULL;
+  int nkept = 0;
+  /* the order does not matter any more */
+  CHECK(parse(CH("la1", "HD") CH("la1", "FHD") CH("x", "X"), &one) == 3 &&
+        parse(CH("x", "X") CH("la1", "4K") CH("la1", "FHD") CH("la1", "HD"), &two) == 4);
+  CHECK(!strcmp(id_of(&one, "HD"), id_of(&two, "HD")) && !strcmp(id_of(&one, "FHD"), id_of(&two, "FHD")) &&
+        !strcmp(id_of(&one, "X"), id_of(&two, "X")) && strcmp(id_of(&two, "HD"), id_of(&two, "4K")));
+  uint64_t used[4] = { bits(id_of(&one, "HD")), bits(id_of(&one, "X")) };
+  CHECK(iptv_keep_ids(&one, &two, used, 2, &kept, &nkept) == 0 && !nkept); /* nothing to remember */
+  iptv_free(&one);
+  iptv_free(&two);
+
+  /* alone with its tvg-id, then not, then the other way round */
+  char was[IPTV_ID_MAX];
+  CHECK(parse(CH("la1", "HD") CH("x", "X"), &one) == 2);
+  snprintf(was, sizeof was, "%s", id_of(&one, "HD"));
+  used[0] = bits(was);
+  CHECK(parse(CH("la1", "4K") CH("la1", "HD") CH("x", "X"), &two) == 3);
+  CHECK(strcmp(id_of(&two, "HD"), was) && iptv_keep_ids(&one, &two, used, 1, &kept, &nkept) == 1 && nkept == 1);
+  CHECK(!strcmp(id_of(&two, "HD"), was) && strcmp(id_of(&two, "4K"), was) && iptv_find(&two, was) == 1);
+  /* it leaves: its id does not go to the one that is left, which is alone now */
+  CHECK(parse(CH("la1", "4K") CH("x", "X"), &three) == 2);
+  CHECK(!strcmp(id_of(&three, "4K"), was));
+  iptv_keep_ids(&two, &three, used, 1, &kept, &nkept);
+  CHECK(strcmp(id_of(&three, "4K"), was) && iptv_find(&three, was) < 0 &&
+        iptv_find_other(&three, was, kept, nkept) < 0);
+  CHECK(!strcmp(id_of(&three, "4K"), id_of(&two, "4K"))); /* (and that one keeps its own) */
+  /* and comes back */
+  iptv_free(&two);
+  CHECK(parse(CH("la1", "FHD") CH("la1", "4K") CH("la1", "HD"), &two) == 3);
+  iptv_keep_ids(&three, &two, used, 1, &kept, &nkept);
+  CHECK(!strcmp(id_of(&two, "HD"), was) && nkept == 1);
+  iptv_free(&one);
+  iptv_free(&two);
+  iptv_free(&three);
+  free(kept);
+  kept = NULL;
+  nkept = 0;
+
+  /* chosen among several, then left alone: the id stays, though the tvg-id's own would be another */
+  CHECK(parse(CH("la1", "4K") CH("la1", "HD"), &one) == 2 && parse(CH("la1", "4K"), &two) == 1);
+  snprintf(was, sizeof was, "%s", id_of(&one, "4K"));
+  used[0] = bits(was);
+  CHECK(strcmp(id_of(&two, "4K"), was) &&
+        iptv_find_other(&two, was, NULL, 0) == 0); /* (found even if nobody kept it) */
+  iptv_free(&two);
+  CHECK(parse(CH("la1", "4K"), &two) == 1 && iptv_keep_ids(&one, &two, used, 1, &kept, &nkept) == 1);
+  CHECK(!strcmp(id_of(&two, "4K"), was));
+  iptv_free(&one);
+  iptv_free(&two);
+  free(kept);
+  kept = NULL;
+  nkept = 0;
+
+  /* alone, and renamed: the same channel, as it always was */
+  CHECK(parse(CH("la1", "HD"), &one) == 1 && parse(CH("la1", "Uno"), &two) == 1);
+  used[0] = bits(one.ch[0].id);
+  CHECK(!strcmp(one.ch[0].id, two.ch[0].id) && iptv_keep_ids(&one, &two, used, 1, &kept, &nkept) == 0);
+  CHECK(!strcmp(one.ch[0].id, two.ch[0].id));
+  iptv_free(&one);
+  iptv_free(&two);
+
+  /* choices made with an older version: the first of a tvg-id had the tvg-id's id, the next ones "#2", "#3" */
+  const char *hd = "iptv:" LID ":" OLD_HD, *k4 = "iptv:" LID ":" OLD_4K;
+  CHECK(parse(CH("la1", "HD") CH("la1", "FHD") CH("la1", "4K"), &one) == 3);
+  CHECK(iptv_find(&one, hd) < 0 && iptv_find_other(&one, hd, NULL, 0) == 0 && iptv_find_other(&one, k4, NULL, 0) == 2);
+  CHECK(iptv_find_other(&one, "iptv:" LID ":000000000001", NULL, 0) < 0 && iptv_find_other(&one, "x", NULL, 0) < 0 &&
+        iptv_find_other(&one, "iptv:ffffffff:" OLD_HD, NULL, 0) < 0);
+  used[0] = bits(hd);
+  used[1] = bits(k4);
+  CHECK(iptv_keep_ids(NULL, &one, used, 2, &kept, &nkept) == 2);
+  CHECK(!strcmp(id_of(&one, "HD"), hd) && !strcmp(id_of(&one, "4K"), k4));
+  CHECK(iptv_keep_ids(NULL, &one, used, 2, &kept, &nkept) == 0 && nkept == 2); /* (once) */
+  /* the change that moved them */
+  CHECK(parse(CH("la1", "8K") CH("la1", "4K") CH("la1", "HD") CH("la1", "FHD"), &two) == 4);
+  CHECK(iptv_keep_ids(&one, &two, used, 2, &kept, &nkept) == 0);
+  CHECK(!strcmp(id_of(&two, "HD"), hd) && !strcmp(id_of(&two, "4K"), k4));
+  for (int i = 0; i < two.n; i++)
+    for (int j = 0; j < i; j++)
+      CHECK(strcmp(two.ch[i].id, two.ch[j].id));
+  iptv_free(&one);
+  iptv_free(&two);
+  free(kept);
+}
+/* the User-Agent and Referer a channel's server wants, however the playlist says it, and only for that channel */
+static void headers_other_ways(void) {
+  static const char *const T[][2] = {
+    { "#EXTINF:-1,A\nhttp://h/a.m3u8?|Referer=\"https://r.example/?a=1&b=2\"|User-Agent=\"Mozilla/5.0 (TV)\"|Origin=\"x\"\n",
+      "User-Agent: Mozilla/5.0 (TV)\nReferer: https://r.example/?a=1&b=2\n" },
+    { "#EXTINF:-1,B\nhttp://h/b|User-Agent=One%20two|Referer=http%3A%2F%2Fr%2F\n",
+      "User-Agent: One two\nReferer: http://r/\n" },
+    { "#EXTINF:-1,C\n#EXTHTTP:{\"User-Agent\" : \"T \\\"x\\\" 1\",\"Cookie\":\"a:b\",\"Referer\":\"https:\\/\\/r\\/\"}\nhttp://h/c\n",
+      "User-Agent: T \"x\" 1\nReferer: https://r/\n" },
+    { "#EXTINF:-1,D\n#EXTHTTP:{\"n\":1,\"Referer\":\nhttp://h/d\n", "" },
+    { "#EXTINF:-1,U\n#EXTHTTP:{\"User-Agent\":\"TV \\u0028x\\u0029\",\"Referer\":\"http://r/\"}\nhttp://h/u\n",
+      "Referer: http://r/\n" },
+    { "#EXTINF:-1,E\n#EXTHTTP:{\"Referer\":\"http://no.end\nhttp://h/e|Referer=\"http://r\n", "Referer: \"http://r\n" },
+  };
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+    IptvList l;
+    CHECK(parse(T[i][0], &l) == 1);
+    if (strcmp(iptv_headers(&l, 0), T[i][1])) {
+      fprintf(stderr, "headers %d: %s", (int)i, iptv_headers(&l, 0));
+      fails++;
+    }
+    iptv_free(&l);
+  }
+}
+static void headers(void) {
+  const char *t =
+      "#EXTINF:-1,A\n#EXTVLCOPT:http-user-agent=My Player/1.0 (x; y)\n"
+      "#EXTVLCOPT:http-referrer=\"https://site.example/a?b=c&d=e\"\n#EXTVLCOPT:network-caching=1000\n"
+      "http://h/a.m3u8\n"
+      "#EXTINF:-1,B\nhttp://h/b.ts\n"
+      "#EXTINF:-1,C\nhttp://h/c.ts|User-Agent=Mozilla%2F5.0%20(TV)&Referer=http%3A%2F%2Fr%2F&verifypeer=false\n"
+      "#KODIPROP:inputstream.adaptive.stream_headers=user-agent=K%0d%0aCookie: x&referer=http://r/\n"
+      "#EXTINF:-1,D\nhttp://h/d.mpd\n"
+      "#EXTINF:-1 http-user-agent=\"In line\" tvg-id=\"e\" group-title=\"G\",E\nhttp://h/e.ts\n"
+      "#KODIPROP:inputstream.adaptive.license_type=clearkey\n#EXTVLCOPT:\n#KODIPROP\n"
+      "#EXTINF:-1,F\nhttp://h/f.ts|\n"
+      "#EXTINF:-1,G\n#EXTVLCOPT:http-user-agent=lost\nrtmp://h/g\n#EXTINF:-1,H\nhttp://h/h.ts\n";
+  IptvList l;
+  CHECK(parse(t, &l) == 7);
+  CHECK(!strcmp(iptv_headers(&l, 0), "User-Agent: My Player/1.0 (x; y)\nReferer: https://site.example/a?b=c&d=e\n"));
+  CHECK(!*iptv_headers(&l, 1));
+  CHECK(!strcmp(iptv_headers(&l, 2), "User-Agent: Mozilla/5.0 (TV)\nReferer: http://r/\n") &&
+        !strcmp(iptv_url(&l, 2), "http://h/c.ts"));
+  CHECK(!strcmp(iptv_headers(&l, 3), "User-Agent: KCookie: x\nReferer: http://r/\n")); /* (never a line of its own) */
+  CHECK(!strcmp(iptv_headers(&l, 4), "User-Agent: In line\n") && !strcmp(iptv_group(&l, 4), "G"));
+  CHECK(!*iptv_headers(&l, 5) && !*iptv_headers(&l, 6));
+  iptv_free(&l);
+  /* one too long is left out, not cut; the same text is kept once */
+  char big[1200], x[401];
+  memset(x, 'x', 400);
+  x[400] = 0;
+  snprintf(big, sizeof big, "#EXTINF:-1,A\nhttp://h/a|User-Agent=%s&Referer=r\n#EXTINF:-1,B\nhttp://h/b|Referer=r\n",
+           x);
+  CHECK(parse(big, &l) == 2 && !strcmp(iptv_headers(&l, 0), "Referer: r\n") && l.ch[0].hdrs == l.ch[1].hdrs);
+  iptv_free(&l);
+}
+
 static int xt(const char *s, const char *u, const char *p, char *out, size_t cap) {
   return iptv_xtream_url(s, u, p, out, cap);
 }
@@ -361,6 +520,9 @@ int main(void) {
   not_a_playlist();
   caps();
   ids();
+  shared_ids();
+  headers();
+  headers_other_ways();
   xtream();
   url_check();
   garbage();
