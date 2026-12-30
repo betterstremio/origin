@@ -13,8 +13,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <SDL2/SDL_timer.h>
 
-static cJSON *lib, *dismissed;
+static cJSON *lib, *dismissed, *addons; /* addons: NULL, the default one, which knows "tt" ids only */
 static const char *cwUpcoming;
 static int cwStale;
 static unsigned serial = 1;
@@ -30,7 +31,7 @@ cJSON *store_branch(const char *key, int create) {
   return !strcmp(key, "cwDismissed") ? dismissed : NULL;
 }
 cJSON *store_node(const char *key) {
-  return !strcmp(key, "lib") ? lib : !strcmp(key, "cwDismissed") ? dismissed : NULL;
+  return !strcmp(key, "lib") ? lib : !strcmp(key, "cwDismissed") ? dismissed : !strcmp(key, "addons") ? addons : NULL;
 }
 int store_set_node(const char *key, cJSON *n) {
   (void)key;
@@ -40,6 +41,18 @@ int store_set_node(const char *key, cJSON *n) {
 }
 void store_touch_lazy(void) {
   serial++;
+}
+int app_away(void) {
+  return 0;
+}
+unsigned char *cache_read(const char *key, long maxAge, size_t *n) {
+  (void)key;
+  (void)maxAge;
+  (void)n;
+  return NULL;
+}
+Uint32 SDL_GetTicks(void) {
+  return 0;
 }
 void nv_push_soon(void) {}
 int sp_local_only(void) {
@@ -100,9 +113,6 @@ const char *T(const char *en) {
 double app_now(void) {
   return 0;
 }
-Uint32 SDL_GetTicks(void) {
-  return 0;
-}
 void audiolang_alias(const char *id, const char *imdb) {
   (void)id;
   (void)imdb;
@@ -152,14 +162,19 @@ static void meta_cb(cJSON *m, void *ud) {
   (void)ud;
 }
 /* the title's metadata comes from the (stubbed) addon and lands in the app's memory */
-static void load_meta(const char *id, const char *videos) {
+static void load_meta_of(const char *type, const char *id, const char *videos) {
   char body[2048];
   snprintf(body, sizeof body,
-           "{\"meta\":{\"id\":\"%s\",\"type\":\"series\",\"status\":\"Continuing\",\"videos\":[%s]}}", id, videos);
+           "{\"meta\":{\"id\":\"%s\",\"type\":\"%s\",\"name\":\"Name of %s\",\"status\":\"Continuing\","
+           "\"videos\":[%s]}}",
+           id, type, id, videos);
   pendCb = NULL;
-  sb_meta("series", id, meta_cb, NULL);
+  sb_meta(type, id, meta_cb, NULL);
   assert(pendCb);
   pendCb(200, (const unsigned char *)body, strlen(body), pendUd);
+}
+static void load_meta(const char *id, const char *videos) {
+  load_meta_of("series", id, videos);
 }
 static int caught(void) {
   Item it = { .id = "tt0000001", .type = "series" };
@@ -196,10 +211,35 @@ static void long_series(void) {
   assert(!lib_series_watched(l, videos));
   lib_set_series_aired(l, videos, 1); /* Watched on the whole series: all of it, and the button then offers to undo */
   assert(lib_series_watched(l, videos));
-  lib_set_series_aired(l, videos, 0);
+  bits = sb_watched_bits(videos, f);
+  lib_set_series_aired(l, videos, 0); /* back to those seen before */
+  assert(!strcmp(cJSON_GetObjectItem(s, "watched")->valuestring, bits));
+  free(bits);
+  lib_set_series_aired(l, videos, 0); /* (not just marked: all of them) */
   assert(!sb_watched_bits_any(cJSON_GetObjectItem(s, "watched")->valuestring));
   cJSON_Delete(l);
   cJSON_Delete(videos);
+}
+
+/* a film left at 40 minutes: "Watched" pressed by mistake and pressed again gives the place back, unless the film was
+   played in between */
+static void film_mark_taken_back(void) {
+  cJSON *l = cJSON_Parse("{\"_id\":\"tt8\",\"type\":\"movie\",\"state\":{\"timeOffset\":2400000,\"duration\":6300000,"
+                         "\"timesWatched\":0,\"video_id\":\"tt8\"}}");
+  cJSON *s = cJSON_GetObjectItem(l, "state");
+  lib_mark_movie(l, 1);
+  assert(lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 2400000);
+  lib_mark_movie(l, 1);
+  cJSON_SetNumberValue(cJSON_GetObjectItem(s, "timeOffset"), 60000);
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 60000);
+  lib_mark_movie(l, 1);
+  lib_set_movie_watched(l, 1); /* (seen to its end since: that place is not one to go back to) */
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  cJSON_Delete(l);
 }
 
 /* a series with its first episode finished `ago` seconds ago and its second out at `next` */
@@ -281,6 +321,80 @@ static void upcoming(void) {
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
+}
+/* one episode marked by hand, whatever its id looks like, for a title the library does not have yet */
+static void mark_one(const char *type, const char *id, const char *vid, const char *next) {
+  Item it = { 0 };
+  snprintf(it.id, sizeof it.id, "%s", id);
+  snprintf(it.type, sizeof it.type, "%s", type);
+  snprintf(it.videoId, sizeof it.videoId, "%s", vid);
+  char list[512];
+  snprintf(list, sizeof list,
+           "{\"id\":\"%s\",\"season\":1,\"episode\":4,\"released\":\"2020-01-01T00:00:00.000Z\"},"
+           "{\"id\":\"%s\",\"season\":1,\"episode\":5,\"released\":\"2020-01-08T00:00:00.000Z\"}",
+           vid, next);
+  const cJSON *none = NULL;
+  lib_toggle_watched(&it, none); /* the list did not come: nothing is made up */
+  assert(!cJSON_GetObjectItem(lib, id));
+  load_meta_of(type, id, list);
+  const cJSON *videos = cJSON_GetObjectItem(sb_meta_cached(type, id), "videos");
+  assert(lib_item_is_ep(&it) && !lib_is_marked_watched(&it));
+  lib_toggle_watched(&it, videos);
+  cJSON *l = cJSON_GetObjectItem(lib, id), *s = cJSON_GetObjectItem(l, "state");
+  assert(lib_is_marked_watched(&it) && !lib_movie_watched(l));
+  assert(!strncmp(cJSON_GetObjectItem(l, "name")->valuestring, "Name of ", 8));
+  snprintf(it.videoId, sizeof it.videoId, "%s", next);
+  assert(!lib_is_marked_watched(&it));
+  /* a series: Continue Watching goes on with the next one */
+  ItemList row = { 0 };
+  lib_cw_items_k(&row, LIB_CW_ALL);
+  assert(row.n == !strcmp(type, "series") && (!row.n || !strcmp(row.items[0].videoId, next)));
+  free(row.items);
+  /* and back: the title itself was never touched */
+  snprintf(it.videoId, sizeof it.videoId, "%s", vid);
+  lib_toggle_watched(&it, videos);
+  assert(!lib_is_marked_watched(&it) && !sb_watched_bits_any(cJSON_GetObjectItem(s, "watched")->valuestring));
+  assert(cJSON_GetObjectItem(s, "timesWatched")->valuedouble == 0);
+  cJSON_DeleteItemFromObject(lib, id);
+  lib_invalidate();
+}
+static void marks(void) {
+  lib = cJSON_CreateObject();
+  addons =
+      cJSON_Parse("[{\"transportUrl\":\"http://a/manifest.json\",\"manifest\":{\"id\":\"a\",\"resources\":[\"meta\"],"
+                  "\"types\":[\"series\",\"anime\",\"movie\"]}}]");
+  lib_invalidate();
+  mark_one("series", "tt5", "tt5:1:4", "tt5:1:5");
+  mark_one("series", "plain", "vid4", "vid5");
+  mark_one("series", "kitsu:123", "kitsu:123:4", "kitsu:123:5");
+  mark_one("anime", "kitsu:124", "kitsu:124:4", "kitsu:124:5");
+  /* the title itself: a film, also one whose video has an id of its own, or that comes as an anime of one video */
+  Item film = { .id = "tt6", .type = "movie", .videoId = "tt6" },
+       own = { .id = "f:1", .type = "movie", .videoId = "x:1:1" },
+       one = { .id = "kitsu:9", .type = "anime", .videoId = "kitsu:9:1" }, card = { .id = "tt5", .type = "series" };
+  load_meta_of("anime", "kitsu:9", "{\"id\":\"kitsu:9:1\"}");
+  assert(!lib_item_is_ep(&film) && !lib_item_is_ep(&own) && !lib_item_is_ep(&one) && !lib_item_is_ep(&card));
+  lib_toggle_watched(&own, NULL);
+  assert(lib_is_marked_watched(&own) && lib_movie_watched(cJSON_GetObjectItem(lib, "f:1")));
+  cJSON_Delete(lib);
+  cJSON_Delete(addons);
+  lib = addons = NULL;
+}
+/* a place past 95 % is not "being watched" (it was up to 96 %) */
+static void at_the_end(void) {
+  lib = cJSON_Parse("{\"ttm\":{\"_id\":\"ttm\",\"type\":\"movie\",\"name\":\"Film\",\"state\":{\"timeOffset\":955,"
+                    "\"duration\":1000,\"video_id\":\"ttm\"}}}");
+  lib_invalidate();
+  ItemList row = { 0 };
+  assert(lib_cw_items_k(&row, LIB_CW_ALL) == 0);
+  free(row.items);
+  cJSON_SetNumberValue(cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "ttm"), "state"), "timeOffset"),
+                       940);
+  lib_invalidate();
+  assert(lib_cw_items_k(&row, LIB_CW_ALL) == 1);
+  free(row.items);
+  cJSON_Delete(lib);
+  lib = NULL;
 }
 /* a channel whose id is a whole address, with a place another app of the account kept (its video is the channel
    itself): it plays from Continue Watching as from its row, stays out when taken out, and what is kept has the real id
@@ -384,7 +498,10 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  film_mark_taken_back();
   upcoming();
+  marks();
+  at_the_end();
   puts("library watched badge passed");
   return 0;
 }

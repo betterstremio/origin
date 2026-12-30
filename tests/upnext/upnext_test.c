@@ -192,8 +192,7 @@ static void ref_map(const cJSON *lit, const cJSON *videos, int *flags) {
   }
 }
 
-/* the next episode as it was: the first not watched, released and not TBA after the current one, once that is finished
- */
+/* the next episode as it was: the first not watched and released after the current one, once that is finished */
 static int ref_next(const cJSON *l, const cJSON *videos, time_t now, UpNextPick *out) {
   const cJSON *s = js_obj(l, "state");
   const char *cur = js_str(s, "video_id", "");
@@ -210,7 +209,7 @@ static int ref_next(const cJSON *l, const cJSON *videos, time_t now, UpNextPick 
     if (cur[0] && !strcmp(js_str(v, "id", ""), cur)) {
       cs = js_num(v, "season", -1);
       ce = js_num(v, "episode", 0);
-      done = flags[k] || (to > 0 && d > 0 && to > d * 0.96);
+      done = flags[k] || (to > 0 && d > 0 && to > d * 0.95);
     }
     k++;
   }
@@ -220,7 +219,7 @@ static int ref_next(const cJSON *l, const cJSON *videos, time_t now, UpNextPick 
       double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0);
       int seen = flags[k++];
       time_t released;
-      if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > cs || (se == cs && ep > ce)) || sb_video_is_tba(v) ||
+      if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > cs || (se == cs && ep > ce)) ||
           !sb_video_release_at(v, &released) || released > now)
         continue;
       if (!best || se < bs || (se == bs && ep < be)) {
@@ -387,6 +386,9 @@ static void compare_case(const char *what, int nv, int shuffle, int quirks, int 
     int frames;
     read_title(li, videos, 1, 1, LONG_MAX / 2, &one, &used0, &frames);
     CHECK(same_pick(&ref, &one), "%s: unlimited step %s vs %s", what, one.next, ref.next);
+    if (!quirks && one.next[0]) /* the title page's Play offers what Continue Watching does */
+      CHECK(!strcmp(js_str(sb_series_next(li, videos, NOW), "id", ""), one.next), "%s: the page offers %s, not %s",
+            what, js_str(sb_series_next(li, videos, NOW), "id", ""), one.next);
     long min = setup_cost_of(nv);
     long budgets[] = { min, min + 1, min + 13, min + 2000, min + 20000, 200000 };
     for (size_t b = 0; b < sizeof budgets / sizeof *budgets; b++) {
@@ -638,6 +640,118 @@ static void test_other_writers(void) {
   free(w);
   cJSON_Delete(v);
 }
+/* what stremio-core reads in a list (ref_map) of a string this app wrote */
+static void check_core(const char *what, const char *str, const char *list, const char *want) {
+  cJSON *v = list_of(list), *l = cJSON_CreateObject();
+  int f[64], n = cJSON_GetArraySize(v);
+  cJSON_AddStringToObject(cJSON_AddObjectToObject(l, "state"), "watched", str ? str : "");
+  ref_map(l, v, f);
+  for (int i = 0; i < n; i++)
+    CHECK(f[i] == (want[i] == '1'), "%s: stremio-core reads episode %d as %d", what, i, f[i]);
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+}
+#define FULL "1:1 1:2 1:3 1:4 2:1 2:2 2:3 2:4"
+/* marks made with one list, read and written with another: none is lost, none lands on another episode */
+static void test_list_changed(void) {
+  char *w, gone[EP_ID_MAX];
+  int f[16];
+  cJSON *all = item_of("tt1:2:4", 8, (const unsigned char[]){ 0xff }, 1);
+  const char *was = js_str(js_obj(all, "state"), "watched", "");
+  /* the last one seen left the list: as many come before it, so the others are read, and it is kept by its id */
+  cJSON *v = list_of("1:1 1:2 1:3 1:4 2:1 2:2 2:3 3:1");
+  check_flags("the last one seen is gone", all, v, "11111110");
+  sb_watched_map(all, v, f);
+  CHECK(sb_watched_replace(was, v, f, &w, gone) == 1 && !strcmp(gone, "tt1:2:4"), "gone: %s", gone);
+  check_core("the last one seen is gone", w, "1:1 1:2 1:3 1:4 2:1 2:2 2:3 3:1", "11111110");
+  free(w);
+  cJSON_Delete(v);
+  /* numbered otherwise: eleven episodes come before a "2:4", not seven. Nothing is read, and nothing written */
+  v = list_of("1:1 1:2 1:3 1:4 1:5 1:6 1:7 1:8 2:1 2:2 2:3");
+  check_flags("another numbering", all, v, "00000000000");
+  CHECK(sb_watched_replace(was, v, f, &w, gone) == 0 && !w, "another numbering is written over");
+  cJSON_Delete(v);
+  v = list_of("a b c");
+  CHECK(sb_watched_replace(was, v, f, &w, gone) == 0 && !w, "a list with other ids is written over");
+  CHECK(sb_watched_replace("tt1:1:1:1:garbage", v, f, &w, gone) == 0 && !w, "a broken one is written over");
+  memset(f, 0, sizeof f);
+  CHECK(sb_watched_replace("", v, f, &w, gone) == 1 && w, "none yet");
+  free(w);
+  cJSON *none = item_of("tt1:1:1", 1, (const unsigned char[]){ 0 }, 1);
+  CHECK(sb_watched_replace(js_str(js_obj(none, "state"), "watched", ""), v, f, &w, gone) == 1 && w, "none marked");
+  free(w);
+  cJSON_Delete(none);
+  cJSON_Delete(v);
+  /* an addon that leaves season 1 out: season 2 is read, and season 1 keeps its marks */
+  v = list_of("2:1 2:2 2:3 2:4 2:5");
+  check_flags("season 1 left out", all, v, "11110");
+  static const struct {
+    int f[5];
+    const char *full;
+  } C[] = { { { 1, 1, 1, 1, 1 }, "111111111" },
+            { { 0, 1, 0, 0, 0 }, "111101000" },
+            { { 0, 0, 0, 0, 0 }, "111100000" } };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    CHECK(sb_watched_replace(was, v, C[i].f, &w, gone) == 1 && !gone[0], "season 1 left out");
+    check_core("season 1 is back", w, FULL " 2:5", C[i].full);
+    free(w);
+  }
+  cJSON_Delete(v);
+  /* a first season added in front: the marks move with their episodes */
+  cJSON *two = item_of("tt1:2:4", 4, (const unsigned char[]){ 0x0b }, 1);
+  v = list_of(FULL);
+  check_flags("season 1 added", two, v, "00001101");
+  sb_watched_map(two, v, f);
+  f[0] = 1;
+  CHECK(sb_watched_replace(js_str(js_obj(two, "state"), "watched", ""), v, f, &w, gone) == 1, "season 1 added");
+  check_core("season 1 added", w, FULL, "10001101");
+  free(w);
+  cJSON_Delete(two);
+  cJSON_Delete(v);
+  cJSON_Delete(all);
+}
+static char *marks_of(const char *list, const char *on) {
+  cJSON *v = list_of(list);
+  int f[16];
+  for (int i = 0; on[i]; i++)
+    f[i] = on[i] == '1';
+  char *w = sb_watched_bits(v, f);
+  cJSON_Delete(v);
+  return w;
+}
+/* two devices' marks: `hl` the list this one's were made with, `tl` the other's; read with the list `l` */
+static void joined(const char *l, const char *hl, const char *h, const char *tl, const char *t, const char *b, int want,
+                   const char *marks, const char *beside, int line) {
+  char *hs = marks_of(hl, h), *ts = marks_of(tl, t), *bs = b ? marks_of(hl, b) : NULL, *w, gone[2][EP_ID_MAX];
+  cJSON *v = list_of(l);
+  int aside[16];
+  int r = sb_watched_join(hs, ts, bs, v, &w, aside, gone);
+  CHECK(r == want && (r == 1) == (w != NULL), "line %d: joined %d", line, r);
+  if (r == 1)
+    check_core("joined", w, marks[0] == '=' ? tl : FULL, marks[0] == '=' ? t : marks);
+  for (int i = 0; r == 1 && beside[i]; i++)
+    CHECK(aside[i] == (beside[i] == '1'), "line %d: beside %d", line, i);
+  free(w);
+  free(hs);
+  free(ts);
+  free(bs);
+  cJSON_Delete(v);
+}
+#define JOINED(...) joined(__VA_ARGS__, __LINE__)
+static void test_join(void) {
+  const char *S2 = "2:1 2:2 2:3 2:4", *TWELVE = "1:1 1:2 1:3 1:4 1:5 1:6 1:7 1:8 1:9 1:10 1:11 1:12";
+  JOINED(FULL, FULL, "11000000", FULL, "10010000", NULL, 1, "11010000", "00000000"); /* nothing known: all of both */
+  JOINED(FULL, FULL, "11000000", FULL, "10010000", "10000000", 1, "11010000", "00000000");
+  JOINED(FULL, FULL, "01000000", FULL, "11010000", "11000000", 1, "01010000", "00000000"); /* unmarked here */
+  JOINED(FULL, FULL, "11100000", FULL, "01000000", "11000000", 1, "01100000", "00000000"); /* unmarked there */
+  JOINED(FULL, S2, "1100", FULL, "11110000", "1000", 1, "11110100", "00000000"); /* this one's list was short */
+  JOINED(S2, S2, "0110", FULL, "11110001", NULL, 1, "11110111", "0000"); /* and still is: season 1 stays */
+  JOINED(S2, FULL, "11110100", S2, "0010", NULL, 1, "11110110", "0000"); /* the other's was */
+  /* theirs is of a list unknown here: it stays, this one's go beside it */
+  JOINED(FULL, FULL, "11000000", TWELVE, "111111111000", "10000000", 1, "=", "01000000");
+  /* this one's cannot be read any more */
+  JOINED(FULL, TWELVE, "111111111000", FULL, "11000000", NULL, 0, "", "");
+}
 /* a series of 1500 episodes: what was seen past number 1024 is read, kept and written back */
 static void test_long_series(void) {
   enum { N = 1500 };
@@ -700,12 +814,99 @@ static void test_soon(void) {
   CHECK(!strcmp(p.next, "tt1:1:3") && !p.soon[0] && !p.airs, "one is out: %s %s", p.next, p.soon);
   p = soon_of("2023-11-21T20:00:00.000Z", "TBA", FUTURE, "tt1:1:3");
   CHECK(!p.next[0] && !p.soon[0] && !p.airs, "TBA, and the one after it is not the next: %s", p.soon);
+  p = soon_of(PAST, "TBA", FUTURE, "tt1:1:3");
+  CHECK(!strcmp(p.next, "tt1:1:4") && !p.airs, "aired, its name still to come: %s", p.next);
   p = soon_of(NULL, "Fourth", FUTURE, "tt1:1:3");
   CHECK(!p.next[0] && !p.soon[0] && !p.airs, "no date: %s", p.soon);
   p = soon_of(PAST, "Fourth", FUTURE, "tt1:1:3");
   CHECK(!strcmp(p.next, "tt1:1:4") && !p.airs, "aired: %s", p.next);
   p = soon_of(PAST, "Fourth", FUTURE, "tt1:1:5");
   CHECK(!p.next[0] && !p.soon[0], "the last one seen: %s %s", p.next, p.soon);
+}
+/* what Play offers on a series' page: `seen` watched, the last one played left at `to` of 100 */
+static const char *offer(const char *list, const char *seen, const char *last, double to) {
+  static char id[40];
+  cJSON *v = list_of(list), *l = cJSON_CreateObject(), *s = cJSON_AddObjectToObject(l, "state"), *w = list_of(seen),
+        *we = cJSON_AddArrayToObject(s, "watchedEpisodes"), *e;
+  cJSON_ArrayForEach(e, w)
+    cJSON_AddItemToArray(we, cJSON_CreateString(js_str(e, "id", "")));
+  cJSON_AddStringToObject(s, "video_id", last);
+  cJSON_AddNumberToObject(s, "timeOffset", to);
+  cJSON_AddNumberToObject(s, "duration", 100);
+  cJSON_ArrayForEach(e, v) { /* season 9 is still to air, season 8 has no dates */
+    double se = js_num(e, "season", 0);
+    if (se == 9 || se == 8)
+      cJSON_DeleteItemFromObject(e, "released");
+    if (se == 9)
+      cJSON_AddStringToObject(e, "released", FUTURE);
+  }
+  snprintf(id, sizeof id, "%s", js_str(sb_series_next(l, v, NOW), "id", "none"));
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+  cJSON_Delete(w);
+  return id;
+}
+#define TWO "0:1 1:1 1:2 1:3 2:1 2:2"
+static void test_series_next(void) {
+  static const struct {
+    const char *list, *seen, *last;
+    double to;
+    const char *want, *why;
+  } C[] = {
+    { "0:1 1:1 1:2", "", "", 0, "tt1:1:1", "never started: the first, not the special" },
+    { "", "", "", 0, "none", "no episodes" },
+    { "0:1 0:2", "0:1", "tt1:0:1", 0, "tt1:0:2", "only specials" },
+    { "1:1 1:2 1:3", "1:1", "tt1:1:2", 40, "tt1:1:2", "half watched" },
+    { "1:1 1:2 1:3", "1:1", "tt1:1:2", 0, "tt1:1:2", "opened, no place yet" },
+    { "1:1 1:2 1:3", "1:1 1:2", "tt1:1:2", 0, "tt1:1:3", "finished" },
+    { "1:1 1:2 1:3", "1:1 1:2", "tt1:1:2", 97, "tt1:1:3", "closed in the credits, its place kept" },
+    { "1:1 1:2 1:3", "1:1", "tt1:1:2", 96, "tt1:1:3", "past 95 %, the mark not made" },
+    { "1:1 1:2 1:3", "1:1 1:2", "tt1:1:1", 40, "tt1:1:1", "seen before and being watched again" },
+    { TWO, "1:1 1:2 1:3", "tt1:1:3", 0, "tt1:2:1", "over to the next season" },
+    { "1:1 1:2 3:1 3:2 3:3", "3:1 3:2", "tt1:3:2", 0, "tt1:3:3", "begun at a later season" },
+    { "3:3 3:2 3:1 1:2 1:1", "3:1 3:2", "tt1:3:2", 0, "tt1:3:3", "the same, listed newest first" },
+    { "1:1 1:2 3:1 3:2 3:3", "3:1 3:2", "", 0, "tt1:3:3", "marked by hand or elsewhere" },
+    { "1:1 1:2 1:3 1:4", "1:1 1:2 1:3", "tt1:1:1", 0, "tt1:1:4", "those after it seen too" },
+    { "1:1 1:2 1:3", "1:1 1:3", "tt1:1:3", 0, "tt1:1:2", "up to date but for one missed" },
+    { "1:1 1:2 9:1", "1:1 1:2", "tt1:1:2", 0, "tt1:9:1", "up to date: the one to air" },
+    { "1:1 1:2 9:1", "1:2", "tt1:1:2", 0, "tt1:1:1", "one to air: a missed one first" },
+    { "1:1 8:1 8:2", "1:1", "tt1:1:1", 0, "tt1:8:1", "no dates" },
+    { TWO, "1:1 1:2 1:3 2:1 2:2", "tt1:2:2", 0, "tt1:1:1", "all seen: from the start, not a special" },
+    { TWO, "1:1 1:2 0:1", "tt1:0:1", 0, "tt1:1:3", "a special seen in between" },
+    { TWO, "1:1", "tt1:7:7", 50, "tt1:1:2", "the last one is not in this list" },
+    { "a b c", "a", "a", 0, "b", "names only, in the order of the list" },
+    { "a b c", "b", "b", 0, "c", "names only, from the middle" },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    const char *got = offer(C[i].list, C[i].seen, C[i].last, C[i].to);
+    CHECK(!strcmp(got, C[i].want), "%s: %s, want %s", C[i].why, got, C[i].want);
+  }
+  cJSON *v = list_of("1:1 1:2");
+  CHECK(!strcmp(js_str(sb_series_next(NULL, v, NOW), "id", ""), "tt1:1:1"), "not in the library");
+  cJSON_Delete(v);
+}
+/* the day an episode airs, where the viewer is */
+static void test_air_day(void) {
+  static const char *C[][3] = {
+    { "EST5", "2026-12-29T02:00:00.000Z", "2026-12-28" }, /* 21:00 the evening before */
+    { "JST-9", "2026-12-28T16:00:00.000Z", "2026-12-29" },
+    { "UTC0", "2026-12-29T02:00:00.000Z", "2026-12-29" },
+    { "EST5", "2026-12-29T00:00:00.000Z", "2026-12-29" }, /* a day with no hour */
+    { "EST5", "2026-12-29", "2026-12-29" },
+    { "EST5", "soon", "" },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    setenv("TZ", C[i][0], 1);
+    tzset();
+    cJSON *v = cJSON_CreateObject();
+    cJSON_AddStringToObject(v, "released", C[i][1]);
+    char day[16];
+    int has = sb_video_air_day(v, day);
+    CHECK(!strcmp(day, C[i][2]) && has == (*C[i][2] != 0), "%s in %s: %s", C[i][1], C[i][0], day);
+    cJSON_Delete(v);
+  }
+  unsetenv("TZ");
+  tzset();
 }
 static time_t utc(int y, int mo, int d, int h, int mi) {
   struct tm tm = { .tm_year = y - 1900, .tm_mon = mo - 1, .tm_mday = d, .tm_hour = h, .tm_min = mi };
@@ -759,6 +960,43 @@ static void test_countdown(void) {
   tzset();
 }
 
+/* the episodes marked in one go: what comes before one, and a whole season */
+static void test_mark_many(void) {
+  cJSON *vs = cJSON_Parse("[{\"id\":\"s1\",\"season\":0,\"episode\":1,\"released\":\"2020-01-01T00:00:00Z\"},"
+                          "{\"id\":\"b2\",\"season\":2,\"episode\":2,\"released\":\"2021-01-08T00:00:00Z\"},"
+                          "{\"id\":\"b1\",\"season\":2,\"episode\":1,\"released\":\"2021-01-01T00:00:00Z\"},"
+                          "{\"id\":\"a1\",\"season\":1,\"episode\":1,\"released\":\"2020-01-01T00:00:00Z\"},"
+                          "{\"id\":\"a2\",\"season\":1,\"episode\":2,\"released\":\"2020-01-08T00:00:00Z\"},"
+                          "{\"id\":\"b3\",\"season\":2,\"episode\":3,\"released\":\"2099-01-01T00:00:00Z\"}]");
+  time_t now = 1700000000;
+  int flags[6] = { 0 }, on;
+  const char *ids[6];
+  CHECK(sb_eps_before(vs, flags, "b2", now, ids) == 3, "two of season 1 and one of season 2");
+  for (int i = 0; i < 3; i++)
+    CHECK(strcmp(ids[i], "s1") && strcmp(ids[i], "b2") && strcmp(ids[i], "b3"), "%s is not before it", ids[i]);
+  CHECK(sb_eps_before(vs, flags, "a1", now, ids) == 0, "the first has none before it");
+  CHECK(sb_eps_before(vs, flags, "s1", now, ids) == 0, "a special");
+  CHECK(sb_eps_before(vs, flags, "gone", now, ids) == 0 && sb_eps_before(vs, flags, "", now, ids) == 0, "not listed");
+  flags[4] = 1; /* a2 */
+  CHECK(sb_eps_before(vs, flags, "b2", now, ids) == 2, "a2 is marked already");
+  CHECK(sb_eps_before(vs, flags, "b1", now, ids) == 0, "the one right before is marked");
+  CHECK(sb_eps_season(vs, flags, 1, now, ids, &on) == 1 && on && !strcmp(ids[0], "a1"), "what is left of season 1");
+  flags[3] = 1;
+  CHECK(sb_eps_season(vs, flags, 1, now, ids, &on) == 2 && !on, "season 1 is seen: to unmark");
+  CHECK(sb_eps_season(vs, flags, 2, now, ids, &on) == 2 && on, "b3 is still to air");
+  flags[1] = flags[2] = flags[5] = 1;
+  CHECK(sb_eps_season(vs, flags, 2, now, ids, &on) == 3 && !on, "one marked before it aired is unmarked too");
+  CHECK(sb_eps_season(vs, flags, 0, now, ids, &on) == 1 && on && !strcmp(ids[0], "s1"), "the specials");
+  CHECK(sb_eps_season(vs, flags, 7, now, ids, &on) == 0, "no such season");
+  cJSON_Delete(vs);
+  vs = cJSON_Parse("[{\"id\":\"e1\",\"episode\":1},{\"id\":\"e2\",\"episode\":2},{\"id\":\"e3\",\"episode\":3}]");
+  memset(flags, 0, sizeof flags);
+  CHECK(sb_eps_before(vs, flags, "e3", now, ids) == 2, "a list without seasons");
+  cJSON_Delete(vs);
+  CHECK(sb_eps_before(NULL, flags, "e3", now, ids) == 0 && sb_eps_season(NULL, flags, 1, now, ids, &on) == 0,
+        "no list");
+}
+
 int main(void) {
   static const char *const TBA[] = { "{\"name\":\"TBA\"}",     "{\"title\":\"TBA\"}",
                                      "{\"title\":\" tba 4\"}", "{\"name\":\"Pilot\",\"title\":\"TBA\"}",
@@ -778,8 +1016,18 @@ int main(void) {
   CHECK(!credit_prompt_due(1320, 1305, 1, 1, 1310), "wait for late credits");
   CHECK(credit_prompt_due(7200, 7115, 0, 0, 0), "movie recommendations");
   CHECK(episode_credit_lead(85) == 15 && episode_credit_lead(12) == 12, "learned estimate");
+  CHECK(episode_over(1, 1240, 1235, 0) && !episode_over(1, 1230, 1235, 0), "an episode's credits");
+  CHECK(!episode_over(1, 1240, -1, 0) && !episode_over(1, 1240, 0, 0), "nobody says when they start");
+  CHECK(episode_over(1, 1300, 1310, 1) && episode_over(0, 7000, -1, 1), "at the end");
+  CHECK(!episode_over(0, 6600, 6500, 0), "a film's credits");
+  CHECK(sb_at_end(95.1, 100) && !sb_at_end(95, 100) && !sb_at_end(5, 0), "95 %%");
+  test_series_next();
+  test_mark_many();
+  test_air_day();
   test_equivalence();
   test_other_writers();
+  test_list_changed();
+  test_join();
   test_long_series();
   test_huge_title();
   test_invalidation();

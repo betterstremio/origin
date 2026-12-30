@@ -27,6 +27,25 @@ time_t sb_airs_change(time_t now, time_t at); /* when that answer changes next; 
 int sb_video_is_tba(const cJSON *v);
 /* the latest valid released or firstAired of an episode, a date alone being midnight UTC */
 int sb_video_release_at(const cJSON *v, time_t *out);
+int sb_video_out(const cJSON *v, time_t now); /* not one still to air: a date to come, or no date and named TBA */
+/* the day it airs where the viewer is, as "2026-12-28" (a date alone: the day written); 0 and "": no date */
+int sb_video_air_day(const cJSON *v, char out[16]);
+
+/* a place this far into a film or an episode is its end: it counts as watched, and is nowhere "being watched" */
+int sb_at_end(double at, double length);
+/* the episode a series goes on with, for Play on its page: the one being watched; else the first not seen after the
+   last one watched (as Continue Watching, where one without a date is left out); else one missed before it, one still
+   to air, or the first of all. The specials count only when there is nothing else. NULL: no episodes. l may be NULL */
+const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now);
+
+/* The episodes to mark in one go, for flags as sb_watched_map gives them; ids holds one per video, and points into the
+   list. Only what has aired is marked as watched.
+   before: those not seen before episode vid, in the order a series is watched in (its specials left out). 0 too when
+   the one right before it is seen
+   season: *on = 1 and those not seen; with all of them seen *on = 0 and every one that is marked. An episode without a
+   season belongs to season 0 */
+int sb_eps_before(const cJSON *videos, const int *flags, const char *vid, time_t now, const char **ids);
+int sb_eps_season(const cJSON *videos, const int *flags, int season, time_t now, const char **ids, int *on);
 
 /* each video's place in the order the watched bitfield counts in, which is stremio-core's: by season and episode, the
    specials (season 0) after the last season, then those without both numbers by release date. An id listed twice has
@@ -34,6 +53,16 @@ int sb_video_release_at(const cJSON *v, time_t *out);
 int *sb_video_order(const cJSON *videos, int *count);
 /* the bitfield string for videos[i] watched as flags[i]; the caller frees it. NULL: no memory */
 char *sb_watched_bits(const cJSON *videos, const int *flags);
+#define EP_ID_MAX 160
+/* that string in the place of `was`, what the title holds now. The marks of episodes this list does not have are kept.
+   1: *out is the caller's to free, and gone the id of an episode seen that no bit can say any more (empty: none);
+   0: `was` has marks that cannot be read in this list: it must stay as it is; -1: no memory */
+int sb_watched_replace(const char *was, const cJSON *videos, const int *flags, char **out, char gone[EP_ID_MAX]);
+/* two devices' marks of a title made one. base: what both had before (NULL: not known, all the marks of both are
+   kept); an episode changed here since then is as here, any other as there. aside[i] (one per video): marked here, and
+   to be kept by its id, as the marks there cannot be read in this list. 1, 0: cannot be joined in this list, -1 */
+int sb_watched_join(const char *here, const char *there, const char *base, const cJSON *videos, char **out, int *aside,
+                    char gone[2][EP_ID_MAX]);
 /* flags[i] (zeroed here) for videos[i]: watched per the library item's bitfield, "nvEps" and "watchedEpisodes" */
 void sb_watched_map(const cJSON *lit, const cJSON *videos, int *flags);
 /* the bitfield string has at least one episode marked (an all-clear one, as unmarking leaves, has none) */

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <SDL2/SDL_timer.h>
 
 static cJSON *lib, *mine; /* mine: the viewer's own collections */
 static unsigned serial = 1;
@@ -58,6 +59,24 @@ unsigned iptv_meta_rev(void) {
 }
 int sp_local_only(void) {
   return 1;
+}
+int app_away(void) {
+  return 0;
+}
+unsigned char *cache_read(const char *key, long maxAge, size_t *n) {
+  (void)key;
+  (void)maxAge;
+  (void)n;
+  return NULL;
+}
+cJSON *net_json(const unsigned char *body) {
+  return cJSON_Parse((const char *)body);
+}
+void net_json_free(cJSON *j) {
+  cJSON_Delete(j);
+}
+Uint32 SDL_GetTicks(void) {
+  return 0;
 }
 void nv_push_soon(void) {}
 void store_touch_lazy(void) {}
