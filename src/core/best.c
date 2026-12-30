@@ -5,6 +5,7 @@
    source, size (with the running time: its bitrate), seeds. Debrid files are taken at the best quality the
    TV and the line carry, P2P streams need live peers. The scoring is the web app's, number for number. */
 #include "core/best.h"
+#include "core/dialect.h"
 #include "core/i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -472,6 +473,10 @@ static int other_audio(const char *l) {
    title's own, then the default); one naming only others (a Russian dub for a French viewer) last, played only when
    nothing else can be; none named, the original: as it was */
 static char prefAudio[8], prefSubs[8];
+static int mySpanish;
+void best_set_spanish(int mine) {
+  mySpanish = mine;
+}
 void best_set_langs(const char *audio, const char *subs) {
   snprintf(prefAudio, sizeof prefAudio, "%s", audio ? audio : "");
   snprintf(prefSubs, sizeof prefSubs, "%s", subs ? subs : "");
@@ -1370,6 +1375,13 @@ static int tier_of(const Stream *s, const char *raw, const char *l, LangMask *mO
     return 2;
   return 3;
 }
+/* 1 for a source with the other Spanish than the viewer's, when it is for its Spanish that it is wanted */
+static int other_spanish(const char *raw, int tier) {
+  int spa = lang_index("spa");
+  return mySpanish && curLangs &&
+         ((!tier && lang_index(curLangs->pri) == spa) || (tier == 1 && lang_index(curLangs->fb) == spa)) &&
+         spanish_other(mySpanish, raw);
+}
 static int lang_score(const Stream *s, const char *raw, const char *l) {
   int ia, is, sc = 0;
   LangMask m, sub = 0;
@@ -1385,6 +1397,8 @@ static int lang_score(const Stream *s, const char *raw, const char *l) {
       sc -= 160;
     else if (t == 2 && m && !(m & LBIT(lang_index("eng"))))
       sc -= 20; /* multi, naming only others */
+    if (other_spanish(raw, t))
+      sc -= 25;
   } else {
     int ie = lang_index("eng");
     ia = lang_index(prefAudio);
@@ -1588,6 +1602,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->noPicture = has_word(l, "av1") && !c->av1;
   o->sized = mb > 0;
   o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
+  o->other = other_spanish(t, o->tier);
   o->rank = qrank;
   o->place = 0;
   if (resOut)
@@ -1790,7 +1805,7 @@ static int cmp_criterion(int k, const BestRate *a, const BestRate *b, const Best
   case BEST_C_LANG:
     if (a->tier < 0 || b->tier < 0)
       return 0; /* no language wanted (Auto audio track off): nothing to order by */
-    d = b->tier - a->tier;
+    d = b->tier != a->tier ? b->tier - a->tier : b->other - a->other;
     break;
   case BEST_C_RES:
     d = (a->res ? a->res : 720) - (b->res ? b->res : 720);

@@ -389,6 +389,29 @@ int main(void) {
     printf("FAIL pick hin: %s\n", p ? p->title : "none");
     fails++;
   }
+  /* of two Spanish ones the viewer's own, though the other is the larger */
+  Stream lat = mk("Addon", "Movie 2024 1080p WEB-DL Latino"), cas = mk("Addon", "Movie 2024 1080p WEB-DL Castellano");
+  lat.size = 9e9;
+  cas.size = 4e9;
+  const Stream *two[2] = { &lat, &cas };
+  BestLangs spa = { "spa", "", "spa" };
+  for (int mine = 0; mine < 3; mine++) {
+    best_set_spanish(mine);
+    p = best_pick_l(two, 2, 130, NULL, 100, NULL, &spa);
+    if (p != (mine == 1 ? &cas : &lat)) {
+      printf("FAIL pick spanish %d: %s\n", mine, p ? p->title : "none");
+      fails++;
+    }
+  }
+  best_set_spanish(1); /* Latin American Spanish still comes before another language */
+  Stream eng = mk("Addon", "Movie 2024 1080p WEB-DL ENG");
+  eng.size = 9e9;
+  const Stream *le[2] = { &eng, &lat };
+  if (best_pick_l(le, 2, 130, NULL, 100, NULL, &spa) != &lat) {
+    printf("FAIL pick spanish: English before Latin American\n");
+    fails++;
+  }
+  best_set_spanish(0);
   /* the subtitle line's language is the wanted subtitles' */
   BestLangs enEs = { "eng", "", "spa" };
   Stream c = mk("Addon", "Movie 2024 1080p WEB-DL\nAudio: EN"),

@@ -27,10 +27,10 @@ int main(void) {
   };
   VidTrack tracks[] = { {.lang = "und-Latn", .name = "Por"}, {.lang = "pt-BR", .forced = 1},
                         {.name = "Brazilian Portuguese"}, {.lang = "eng", .name = "Por"} };
-  assert(file_first_track(tracks, 3, "pob") == tracks + 2);
-  assert(file_first_track(tracks, 2, "pob") == tracks + 1);
-  assert(file_first_track(tracks, 1, "pob") == tracks);
-  assert(!find_embedded_sub(tracks + 3, 1, "por"));
+  assert(file_first_track(tracks, 3, "pob", 0) == tracks + 2);
+  assert(file_first_track(tracks, 2, "pob", 0) == tracks + 1);
+  assert(file_first_track(tracks, 1, "pob", 0) == tracks);
+  assert(!find_embedded_sub(tracks + 3, 1, "por", 0));
   /* Forced subtitles: only a forced track, in the sound's language (its name when it has none), never for "und" */
   VidTrack forced[] = { { .lang = "eng" },
                         { .lang = "spa", .forced = 1 },
@@ -40,6 +40,40 @@ int main(void) {
   assert(find_forced_sub(forced, 4, "Spanish") == forced + 1);
   assert(find_forced_sub(forced, 4, "pob") == forced + 3);
   assert(!find_forced_sub(forced, 1, "eng"));
+  /* Spain's Spanish and Latin America's */
+  assert(spanish_of_locale("es-ES") == SPANISH_SPAIN && spanish_of_locale("en_ES.UTF-8") == SPANISH_SPAIN);
+  assert(spanish_of_locale("es_MX.UTF-8") == SPANISH_AMERICA && spanish_of_locale("es-419") == SPANISH_AMERICA);
+  assert(spanish_of_locale("es-US") == SPANISH_AMERICA && !spanish_of_locale("en-US") && !spanish_of_locale("es"));
+  assert(!spanish_of_locale(NULL) && !spanish_of_locale("") && !spanish_of_locale("es-") && !spanish_of_locale("ar"));
+  static const struct {
+    const char *name;
+    int is;
+  } said[] = { { "Castellano AC3 5.1", SPANISH_SPAIN },
+               { "Spanish (EU)", SPANISH_SPAIN },
+               { "Español (España)", SPANISH_SPAIN },
+               { "European Spanish", SPANISH_SPAIN },
+               { "Español Latino", SPANISH_AMERICA },
+               { "Español (Latinoamérica)", SPANISH_AMERICA },
+               { "Spanish (LA)", SPANISH_AMERICA },
+               { "Spanish (Latin America)", SPANISH_AMERICA },
+               { "es-419", SPANISH_AMERICA },
+               { "Dual Castellano Latino", SPANISH_ANY },
+               { "Español", SPANISH_ANY },
+               { "Platinum", SPANISH_ANY },
+               { "", SPANISH_ANY } };
+  for (size_t i = 0; i < sizeof said / sizeof *said; i++)
+    if (spanish_of_name(said[i].name) != said[i].is) {
+      printf("FAILED: %s: %d\n", said[i].name, spanish_of_name(said[i].name));
+      return 1;
+    }
+  const VidTrack two[] = { { .idx = 0, .lang = "spa", .name = "Forzados Castellano", .forced = 1 },
+                           { .idx = 1, .lang = "spa", .name = "Latino" },
+                           { .idx = 2, .lang = "es-ES", .name = "" },
+                           { .idx = 3, .lang = "eng", .name = "" } };
+  assert(find_embedded_sub(two, 4, "spa", SPANISH_SPAIN) == two + 2);
+  assert(find_embedded_sub(two, 4, "spa", SPANISH_AMERICA) == two + 1 &&
+         find_embedded_sub(two, 4, "spa", 0) == two + 1);
+  assert(find_embedded_sub(two, 2, "spa", SPANISH_SPAIN) == two + 1); /* the other whole one before a forced one */
   assert(!find_forced_sub(forced, 4, "und") && !find_forced_sub(forced, 4, "") && !find_forced_sub(forced, 4, NULL));
   assert(!find_forced_sub(forced, 4, "fre"));
   char buf[64];
