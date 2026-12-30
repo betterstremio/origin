@@ -866,7 +866,10 @@ void cwmenu_show(const Item *it) {
     add(A_DETAILS, "info", T("Details"));
   if (plays && !page)
     add(A_WATCH, "play", T("Watch live"));
-  if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
+  /* a title with a page and sources: also one of a type its addon made up ("anime", "Arabic movie") */
+  int titled =
+      !strcmp(it->type, "movie") || !strcmp(it->type, "series") || (!plays && !it->video && !sb_is_channel(it));
+  if (!it->ep && !it->airs && titled)
     add(A_REFRESH, "refresh", T("Refresh sources"));
   int canMark = !it->airs && it->video != VID_CHANNEL &&
                 ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
@@ -886,7 +889,7 @@ void cwmenu_show(const Item *it) {
         T(live_favourite(it->id) ? "Remove from favorites" : "Add to favorites"));
   else
     add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
-  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series") || it->anime))
+  if (!it->ep && (titled || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
