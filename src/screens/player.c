@@ -538,6 +538,11 @@ static struct {
   int lineAll; /* nothing at all answers, as the line on the screen says it: OK asks again, another source is no help */
   unsigned lineReq, lineTok;
   int lineSt, lineAsked, lineOver;
+  /* its own questions fail too, so a server that is gone alone soon looks like no network at all: somebody else is
+     asked as well. lineElse: 1 that one answered, 0 not known yet */
+  double lineElseAt;
+  int lineElse, lineElseReq;
+  unsigned lineElseTok;
   int lastVw, lastVh;
   float layoutW, layoutH;
   PicRect picture;
@@ -1005,7 +1010,9 @@ static char failSaid[300], failedWhy[300];
 static unsigned failedSess;
 #define LINE_ASK_S 8
 #define LINE_GIVE_UP_S 1800
+#define LINE_ELSE_S 20
 static void line_lost(void);
+static int line_all(void);
 static void play_again(double at);
 static void fail(const char *t) {
   if (t != failSaid)
@@ -1020,7 +1027,7 @@ static void fail(const char *t) {
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
   line_lost();
-  P.lineAll = P.lineFrom > 0 && net_link_down();
+  P.lineAll = P.lineFrom > 0 && line_all();
   if (P.lineFrom > 0)
     t = T("No connection. Playback goes on when it is back");
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES && P.lineFrom <= 0 && !P.lineOver;
@@ -1362,6 +1369,8 @@ static void line_lost(void) {
       strncmp(P.st.url, "http", 4) || (P.httpSt > 0 && !blip_new(at)))
     return;
   P.lineFrom = at;
+  P.lineElse = P.lineElseReq = 0;
+  P.lineElseAt = 0;
   P.lineT0 = now_();
   P.lineAt = P.lineT0 + (P.httpSt > 0 ? 1 : LINE_ASK_S);
 }
@@ -1374,6 +1383,27 @@ static void on_line(int st, const unsigned char *body, size_t len, void *ud) {
   P.lineSt = st;
   P.lineAt = now_() + LINE_ASK_S;
 }
+static void on_line_else(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)body;
+  (void)len;
+  if (!P.open || P.lineFrom <= 0 || (unsigned)(uintptr_t)ud != P.lineElseTok)
+    return;
+  P.lineElseReq = 0;
+  P.lineElse = st > 0;
+  P.lineElseAt = now_() + LINE_ELSE_S;
+}
+static int line_all(void) { /* nobody answers, as far as is known */
+  return net_link_down() && !P.lineElse;
+}
+static void line_else_tick(void) {
+  static unsigned tok;
+  if (P.lineElseReq || now_() < P.lineElseAt || (!P.lineElse && !net_link_down()))
+    return;
+  P.lineElseTok = ++tok;
+  P.lineElseReq = net_get_bg(CINEMETA "/manifest.json", 8000, on_line_else, (void *)(uintptr_t)P.lineElseTok) != 0;
+  if (!P.lineElseReq)
+    P.lineElseAt = now_() + LINE_ELSE_S;
+}
 /* no longer waited for: the failure says why, and "Try again" is the viewer's */
 static void line_end(void) {
   P.lineFrom = 0;
@@ -1385,7 +1415,7 @@ static void line_end(void) {
 }
 /* the keys of the line follow what is known: the first failure can come before it is clear that nothing answers */
 static void line_say(void) {
-  int all = net_link_down() != 0;
+  int all = line_all();
   if (all == P.lineAll || form_touch())
     return;
   P.lineAll = all;
@@ -1411,6 +1441,7 @@ static int line_now(void) {
 static int line_tick(void) {
   if (!P.failed || P.closing || P.lineFrom <= 0)
     return 0;
+  line_else_tick();
   line_say();
   int st = P.lineSt;
   P.lineSt = 0;
