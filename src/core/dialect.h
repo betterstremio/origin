@@ -51,6 +51,9 @@ static inline int spanish_of_name(const char *s) {
             { "cast", 1, SPANISH_SPAIN },
             { "latin", 0, SPANISH_AMERICA },
             { "latam", 1, SPANISH_AMERICA },
+            { "hispanoam", 0, SPANISH_AMERICA },
+            { "(argentin", 0, SPANISH_AMERICA },
+            { "(m\xc3\xa9x", 0, SPANISH_AMERICA },
             { "lat", 1, SPANISH_AMERICA },
             { "419", 1, SPANISH_AMERICA },
             { "mexic", 0, SPANISH_AMERICA },
@@ -62,7 +65,8 @@ static inline int spanish_of_name(const char *s) {
             { "(la)", 0, SPANISH_AMERICA }, /* the app's own names for OpenSubtitles' two */
             { "(eu)", 0, SPANISH_SPAIN } };
   static const char spain[] = "\xf0\x9f\x87\xaa\xf0\x9f\x87\xb8", mexico[] = "\xf0\x9f\x87\xb2\xf0\x9f\x87\xbd";
-  int spa = strstr(s, spain) != NULL, ame = strstr(s, mexico) || strstr(s, "\xf0\x9f\x92\x83"); /* (the dancer) */
+  int spa = 0, ame = 0, fs = strstr(s, spain) != NULL,
+      fa = strstr(s, mexico) || strstr(s, "\xf0\x9f\x92\x83"); /* (the dancer) */
   for (const char *p = s; *p; p++) {
     if (p > s && (isalnum((unsigned char)p[-1]) || (unsigned char)p[-1] >= 0x80))
       continue;
@@ -75,6 +79,10 @@ static inline int spanish_of_name(const char *s) {
       else
         ame = 1;
     }
+  }
+  if (spa == ame || (fs && fa)) { /* (a word goes before the one flag beside it: Spain's stands for the language) */
+    spa |= fs;
+    ame |= fa;
   }
   return spa == ame ? SPANISH_ANY : spa ? SPANISH_SPAIN : SPANISH_AMERICA;
 }

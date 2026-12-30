@@ -2141,7 +2141,9 @@ static int auto_preferred(const char *w) {
   int preferred = -1;
   for (int i = 0; i < P.nAdx; i++)
     if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
-        (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
+        (preferred < 0 || sub_other_spanish(&P.adx[i]) < sub_other_spanish(&P.adx[preferred]) ||
+         (sub_other_spanish(&P.adx[i]) == sub_other_spanish(&P.adx[preferred]) &&
+          P.adx[i].preferred < P.adx[preferred].preferred)))
       preferred = i;
   if (preferred < 0)
     return 0;
@@ -2228,7 +2230,7 @@ static int auto_forced_sub(void) {
     return 0;
   char audio[32];
   audio_lang_now(audio, sizeof audio);
-  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
+  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio, i18n_spanish());
   if (!track)
     return *audio && wait_for_embedded_sub(P.embKnown);
   fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
