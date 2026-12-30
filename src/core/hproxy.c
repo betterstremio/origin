@@ -35,12 +35,24 @@
 typedef struct {
   unsigned id;
   char url[4096], req[512], resp[256];
+  /* where the link led the last time ("" nowhere, or not known) and the size of the file there: asked first, so that an
+     addon's link is not asked again for every part. Not for a stream with headers of its own: they are for its server */
+  char led[4096];
+  long long ledSize;
 } Ent;
 static Ent ents[NENT];
 static int entAt;
 static unsigned nextId = 1;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int lsock = -1, port;
+/* who else sees a stream go by (hproxy_tap) */
+static pthread_mutex_t tapMu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+  unsigned id;
+  HproxyTap fn;
+  void *ud;
+} tap;
+static unsigned connN; /* under tapMu */
 
 static int send_all(int fd, const void *p, size_t n) {
   const char *c = p;
@@ -65,6 +77,10 @@ typedef struct {
   char *body, held[3072], base[4096];
   size_t bn, heldN;
   unsigned id;
+  int led, whole; /* led: asked where the link led the last time; whole: this is the stream itself, no address in it */
+  int cut; /* an address on the way was longer than what is seen of it here */
+  unsigned conn; /* its number for the tap */
+  long long at, size; /* the place in the file of the next byte, and the file's size; -1 unknown */
 } Conn;
 #define PL_MAX (2 << 20) /* a bigger "playlist" is passed on as it is */
 static const char *const PASS[] = {
@@ -119,6 +135,27 @@ static int all_of_it(const Conn *c) {
   }
   return 0;
 }
+static void led_to(unsigned id, const char *url, long long size) {
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < NENT; i++)
+    if (ents[i].id == id && !ents[i].req[0]) {
+      snprintf(ents[i].led, sizeof ents[i].led, "%s", strcmp(url, ents[i].url) ? url : "");
+      ents[i].ledSize = size;
+    }
+  pthread_mutex_unlock(&mu);
+}
+static void tap_show(Conn *c, const unsigned char *p, size_t n) {
+  if (!c->whole || c->at < 0)
+    return;
+  pthread_mutex_lock(&tapMu);
+  if (tap.fn && tap.id == c->id) {
+    if (!c->conn)
+      c->conn = ++connN ? connN : ++connN;
+    tap.fn(tap.ud, c->conn, c->at, p, n);
+  }
+  pthread_mutex_unlock(&tapMu);
+  c->at += (long long)n;
+}
 static void on_hdr(const char *line, void *ud) {
   Conn *c = ud;
   if (c->sent || c->pl)
@@ -128,9 +165,12 @@ static void on_hdr(const char *line, void *ud) {
     c->status = code;
     c->hl = 0;
     c->plType = 0;
+    c->at = code == 200 ? 0 : -1;
+    c->size = -1;
     return;
   } /* a new hop */
   if (c->status >= 300 && c->status < 400 && !strncasecmp(line, "location:", 9)) {
+    c->cut |= !strchr(line, '\n');
     char loc[4096], b[4096];
     const char *v = line + 9;
     while (*v == ' ')
@@ -142,9 +182,18 @@ static void on_hdr(const char *line, void *ud) {
   }
   if (!strncasecmp(line, "content-type:", 13) && strcasestr(line, "mpegurl"))
     c->plType = 1;
+  if (c->status == 206 && !strncasecmp(line, "content-range:", 14) &&
+      sscanf(line + 14, " bytes %lld-%*[0-9]/%lld", &c->at, &c->size) < 1)
+    c->at = -1;
+  if (c->status == 200 && !strncasecmp(line, "content-length:", 15))
+    c->size = atoll(line + 15);
   if (line[0] == '\r' || line[0] == '\n') {
     if (c->status < 200 || (c->status >= 300 && c->status < 400))
       return; /* the end of a redirect's head */
+    if (c->led && (c->status >= 400 || c->size != c->e->ledSize)) {
+      c->failed = 1; /* (refused, or another file, a notice: not passed on, the link itself is asked again) */
+      return;
+    }
     const char *q = c->base + strcspn(c->base, "?#");
     int named = q - c->base >= 5 && (!strncasecmp(q - 5, ".m3u8", 5) || !strncasecmp(q - 4, ".m3u", 4));
     if (!c->head && (c->status == 200 || (c->status == 206 && all_of_it(c))) && (c->plType || named)) {
@@ -152,6 +201,8 @@ static void on_hdr(const char *line, void *ud) {
       c->heldN = (size_t)head_make(c, c->held, sizeof c->held, -1);
       return;
     }
+    if (c->whole && !c->cut && c->status < 300 && c->size > 0 && !c->plType && !named)
+      led_to(c->id, c->base, c->size);
     char head[3072];
     int k = head_make(c, head, sizeof head, -1);
     c->sent = 1;
@@ -201,6 +252,7 @@ static int on_body(const unsigned char *p, size_t n, void *ud) {
   }
   if (!c->sent)
     return 1;
+  tap_show(c, p, n); /* (first: what it finds is there before the player has these bytes) */
   if (!send_all(c->fd, p, n)) {
     c->failed = 1;
     return 0;
@@ -1348,8 +1400,22 @@ static void *serve(void *a) {
       c.e = &e;
       c.head = !strcmp(method, "HEAD");
       c.id = id;
-      snprintf(c.base, sizeof c.base, "%s", e.url);
-      int st = net_pipe_sync(e.url, hdrs, c.head, on_hdr, on_body, &c, 60);
+      c.whole = !sub[0];
+      c.led = c.whole && e.led[0];
+      c.at = -1;
+      snprintf(c.base, sizeof c.base, "%s", c.led ? e.led : e.url);
+      int st = net_pipe_sync(c.led ? e.led : e.url, hdrs, c.head, on_hdr, on_body, &c, 60);
+      if (c.led && !c.sent && !c.pl) { /* it does not answer there any more */
+        fprintf(stderr, "[hproxy] the last address failed (HTTP %d): the link is asked again\n", c.status);
+        led_to(id, e.url, -1);
+        c.led = c.failed = c.status = 0;
+        c.hl = 0;
+        c.at = -1;
+        snprintf(c.base, sizeof c.base, "%s", e.url);
+        st = net_pipe_sync(e.url, hdrs, c.head, on_hdr, on_body, &c, 60);
+      }
+      if (c.conn)
+        tap_show(&c, NULL, 0);
       if (c.pl && !c.failed && (st == 200 || st == 206))
         pl_send(&c); /* (one cut short is not sent: the player asks again) */
       free(c.body);
@@ -1457,6 +1523,17 @@ static int start_locked(void) {
   fprintf(stderr, "[hproxy] on 127.0.0.1:%d\n", port);
   return 1;
 }
+void hproxy_tap(const char *localUrl, HproxyTap fn, void *ud) {
+  unsigned id = 0;
+  int at = 0;
+  if (!localUrl || sscanf(localUrl, "http://127.0.0.1:%d/s/%u", &at, &id) != 2 || at != port)
+    id = 0;
+  pthread_mutex_lock(&tapMu);
+  tap.id = id;
+  tap.fn = id ? fn : NULL;
+  tap.ud = ud;
+  pthread_mutex_unlock(&tapMu);
+}
 int hproxy_base(char *out, size_t cap) {
   if (!start())
     return 0;
@@ -1481,6 +1558,7 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
     snprintf(e->url, sizeof e->url, "%s", url);
     snprintf(e->req, sizeof e->req, "%s", req ? req : "");
     snprintf(e->resp, sizeof e->resp, "%s", resp ? resp : "");
+    e->led[0] = 0;
   }
   /* the file's name stays at the end: players and the subtitle reader guess the container from it */
   const char *q = strchr(url, '?'), *sl = url;
