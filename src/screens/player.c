@@ -5,6 +5,7 @@
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
 #include "core/loadwatch.h"
+#include "core/failreason.h"
 #include "core/creditprompt.h"
 #include "core/livewin.h"
 #include "core/postcredits.h"
@@ -144,17 +145,6 @@ static void lower(const char *s, char *out, size_t cap) {
   for (; s[i] && i + 1 < cap; i++)
     out[i] = (char)tolower((unsigned char)s[i]);
   out[i] = 0;
-}
-static int has_word(const char *s, const char *w) {
-  const char *p = s;
-  size_t n = strlen(w);
-  while ((p = strstr(p, w))) {
-    int a = p == s || !isalnum((unsigned char)p[-1]), b = !isalnum((unsigned char)p[n]);
-    if (a && b)
-      return 1;
-    p += n;
-  }
-  return 0;
 }
 static const char *res_of_video(int w, int h) {
   if (!w || !h)
@@ -1012,79 +1002,82 @@ static void fail(const char *t) {
                                            : T("Press Back to close"));
   set_status(s);
 }
-/* why a stream did not play, in words: what its server answered, the P2P stream's peers, then the TV's own codes
-   ("202 Media Not Found; 203 AV Type Not Founded") read with what the stream's text says it is */
-static int tv_code(const char *tv, int lo, int hi) {
-  for (const char *p = tv; p && *p; p = strstr(p, "; "), p = p ? p + 2 : NULL) {
-    int k = atoi(p);
-    if (k >= lo && k <= hi)
-      return 1;
-  }
-  return 0;
-}
+/* why a stream did not play, in words (core/failreason.h chooses): what its server answered, the P2P stream's peers,
+   then what the player said, read with what the stream's text says it is */
 static const char *fail_reason(void) {
   const char *tv = video_error();
-  char lab[1100];
+  char lab[1100], hdr[64];
   snprintf(lab, sizeof lab, "%s %s", P.sname, P.st.filename);
   for (char *c = lab; *c; c++)
     *c = (char)tolower((unsigned char)*c);
-  const TvCaps *c = best_caps();
-  int http = !P.isP2p && !strncmp(P.url, "http", 4) && P.sizeTok;
-  fprintf(stderr, "[player] why: tv \"%s\", %s %d, peers \"%s\"\n", log_player_message(tv),
-          P.isP2p ? "P2P" : "http", P.httpSt, P.p2pLine);
-  if (http && P.httpSt == 0)
-    return T("The stream’s server didn’t answer");
-  if (live_tv() && P.httpSt != 429) {
-    if (http && (P.httpSt == 401 || P.httpSt == 403))
-      return T("The channel’s server refused it");
-    if ((http && P.httpSt >= 400) || !tv[0])
-      return T("This channel isn’t available right now");
-  }
-  if (http && (P.httpSt == 401 || P.httpSt == 403))
-    return T("The stream’s server refused it: check your debrid account");
-  if (http && (P.httpSt == 404 || P.httpSt == 410))
-    return T("The stream’s server can’t find this file");
-  if (http && P.httpSt == 429)
-    return T("The stream’s server is busy: try again in a moment");
-  if (http && P.httpSt >= 500)
-    return T("The stream’s server has a problem");
-  if (http && P.httpSt >= 400)
-    return T("The stream’s server didn’t send the video");
-  if (P.isP2p && (!P.p2pLine[0] || atoi(P.p2pLine) < 2))
-    return T("Not enough peers yet");
-  if (strstr(tv, "Network") || tv_code(tv, 300, 399))
-    return T("The connection to the stream dropped");
-  int hevc = has_word(lab, "x265") || has_word(lab, "h265") || strstr(lab, "h.265") || strstr(lab, "h 265") ||
-             has_word(lab, "hevc"),
-      ten = strstr(lab, "10bit") || strstr(lab, "10 bit") || strstr(lab, "10-bit") || has_word(lab, "hdr") ||
-            has_word(lab, "hdr10");
-  char hdr[64];
   best_hdr_of(P.sname, hdr, sizeof hdr);
-  const char *res = best_res_of(P.sname);
-  if (c && has_word(lab, "av1") && !c->av1)
-    return T(form_touch() ? "This device can’t play AV1 video" : "This TV can’t play AV1 video");
-  if (c && hevc && ten && !c->hdr)
-    return T(form_touch() ? "This device can’t play HEVC 10-bit video" : "This TV can’t play HEVC 10-bit video");
-  if (c && strstr(hdr, "DV") && !strstr(hdr, "HDR") && !c->dv)
-    return T(form_touch() ? "This device can’t play Dolby Vision video" : "This TV can’t play Dolby Vision video");
-  if (c && res && !strcmp(res, "4K") && c->maxRes && c->maxRes < 2160)
-    return T(form_touch() ? "This device can’t play 4K video" : "This TV can’t play 4K video");
-  int hdrS = has_word(lab, "hdr") || has_word(lab, "hdr10") || strstr(lab, "hdr10+") || has_word(lab, "hlg");
-  if (c && hdrS && !c->hdr)
-    return T(form_touch() ? "This device can’t show HDR video" : "This TV can’t show HDR video");
-  if (video_audio_unsupported() ||
-      (c && ((strstr(lab, "truehd") && !c->truehd) ||
-             ((has_word(lab, "dts") || strstr(lab, "dts-hd") || strstr(lab, "dts-x")) && !c->dts))))
-    if (tv_code(tv, 200, 200) || tv_code(tv, 203, 203) || video_audio_unsupported())
-      return T(form_touch() ? "This device can’t play this video’s sound (DTS or TrueHD)"
-                            : "This TV can’t play this video’s sound (DTS or TrueHD)");
-  if (tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"))
+  fprintf(stderr, "[player] why: tv \"%s\", %s %d, peers \"%s\", %s\n", log_player_message(tv),
+          P.isP2p ? "P2P" : "http", P.httpSt, P.p2pLine, P.pictured ? "was playing" : "no picture yet");
+#if SB_WINDOWED
+  const TvCaps *caps = NULL; /* (mpv plays every format, whatever the screen can show) */
+#else
+  const TvCaps *caps = best_caps();
+#endif
+  FailSeen f = { .said = tv,
+                 .pictured = P.pictured,
+                 .soundOff = video_audio_unsupported(),
+                 .gaveUp = P.nlGaveUp,
+                 .http = !P.isP2p && !strncmp(P.url, "http", 4) && P.sizeTok,
+                 .status = P.httpSt,
+                 .size = P.isHls || strstr(P.st.url, ".mpd") ? 0 : P.size, /* (a playlist is small) */
+                 .p2p = P.isP2p,
+                 .peers = atoi(P.p2pLine),
+                 .local = P.downloadKey != 0,
+                 .live = live_tv(),
+                 .caps = caps,
+                 .label = lab,
+                 .hdr = hdr,
+                 .res = best_res_of(P.sname) };
+  int dev = form_touch();
+  switch (fail_why(&f)) {
+  case FAIL_NO_ANSWER:
+    return T("The stream’s server didn’t answer");
+  case FAIL_CHANNEL_REFUSED:
+    return T("The channel’s server refused it");
+  case FAIL_CHANNEL_OFF:
+    return T("This channel isn’t available right now");
+  case FAIL_REFUSED:
+    return T("The stream’s server refused it: check your debrid account");
+  case FAIL_NOT_FOUND:
+    return T("The stream’s server can’t find this file");
+  case FAIL_BUSY:
+    return T("The stream’s server is busy: try again in a moment");
+  case FAIL_SERVER:
+    return T("The stream’s server has a problem");
+  case FAIL_NOT_SENT:
+    return T("The stream’s server didn’t send the video");
+  case FAIL_PEERS:
+    return T("Not enough peers yet");
+  case FAIL_DROPPED:
+    return T("The connection to the stream dropped");
+  case FAIL_AV1:
+    return T(dev ? "This device can’t play AV1 video" : "This TV can’t play AV1 video");
+  case FAIL_HEVC10:
+    return T(dev ? "This device can’t play HEVC 10-bit video" : "This TV can’t play HEVC 10-bit video");
+  case FAIL_DV:
+    return T(dev ? "This device can’t play Dolby Vision video" : "This TV can’t play Dolby Vision video");
+  case FAIL_4K:
+    return T(dev ? "This device can’t play 4K video" : "This TV can’t play 4K video");
+  case FAIL_HDR:
+    return T(dev ? "This device can’t show HDR video" : "This TV can’t show HDR video");
+  case FAIL_SOUND:
+    return T(dev ? "This device can’t play this video’s sound (DTS or TrueHD)"
+                 : "This TV can’t play this video’s sound (DTS or TrueHD)");
+  case FAIL_FORMAT:
     return FORM_SAYS(T("The video format isn’t supported by this TV"),
                      T("The video format isn’t supported by this computer"),
                      T("The video format isn’t supported by this device"));
-  if (tv_code(tv, 202, 202) || P.nlGaveUp)
-    return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
-  return live_tv() ? T("This channel isn’t available right now") : T("Playback error");
+  case FAIL_OPEN:
+    return T(dev ? "The device couldn’t open the video" : "The TV couldn’t open the video");
+  case FAIL_PLAIN:
+    break;
+  }
+  return T("Playback error");
 }
 /* a live channel playing: a "tv" one, or a "channel" played as itself (not one of a YouTube-like channel's videos) */
 static int live_channel(void) {
@@ -7307,6 +7300,8 @@ static int status_from_reader(void) {
   int st;
   if (!mkv || !mkv_first_read(mkv, &sz, &st))
     return 0;
+  if (!P.size && sz > 0)
+    set_size((double)sz); /* (a page of a few KB is no film: fail_why) */
   P.sizeAns = 1;
   P.httpSt = st;
   if (st >= 400)
