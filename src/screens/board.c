@@ -910,8 +910,9 @@ static void recs_page_rows(Board *b, int pg) {
     r->nrec = cnt;
   }
 }
-static void home_recs_rows(Board *b) {
-  recs_page_rows(b, 0);
+static void home_recs_rows(Board *b) { /* (none over a profile's sports or channels: they would come 36 rows down) */
+  if (sb_films_wanted())
+    recs_page_rows(b, 0);
 }
 #define MYLIST_MIN 8
 #define MYLIST_MAX 40
@@ -1259,7 +1260,7 @@ void board_hero_changed(void) {
 /* the billboard's titles: the chosen catalogue's on Home, else the Top picks (none: no billboard, Home as before) */
 static void bill_fill(Board *b, int first, int pg) {
   ItemList l = { 0 };
-  int cat = !pg && hero_cat_fill(b), n = cat ? 0 : recs_billboard_k(pg, &l);
+  int cat = !pg && hero_cat_fill(b), n = cat || (!pg && !sb_films_wanted()) ? 0 : recs_billboard_k(pg, &l);
   if (pg && n <= 0) { /* a tab's page with no billboard: the Cinemeta spotlight stays */
     itemlist_clear(&l);
     if (b->recsFeat && b->nfeat) { /* its picks were up and are all seen now: the spotlight's titles instead */
@@ -1522,6 +1523,16 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     b->rowIdx = 0;
   if (an)
     fprintf(stderr, "[anime] page: %d rows (%s) in %.0f ms\n", b->n, ANI_MODE[aniMode], (app_now() - t0) * 1000);
+  static int homeSaid; /* (said once for each page it makes, not at every change of Continue Watching) */
+  int foryou = 0, films = sb_films_wanted();
+  for (int i = 0; !disc && i < b->n; i++)
+    foryou += b->rows[i].recsIdx >= 0;
+  int say = (foryou * 1000 + nd) * 2 + films;
+  if (!disc && say != homeSaid) {
+    homeSaid = say;
+    fprintf(stderr, "[home] %d rows: %d For You, %d catalogues of its addons%s\n", b->n, foryou, nd,
+            films ? "" : ", none of films or series");
+  }
   if (disc && b->dtype && !an) {
     if (b->dtype == 3) {
       static HomeRow one;
