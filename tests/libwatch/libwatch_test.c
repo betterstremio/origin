@@ -313,7 +313,7 @@ static void long_channel(void) {
   assert(!strcmp(cJSON_GetObjectItem(st, "video_id")->valuestring, ID) && !cJSON_GetObjectItem(dismissed, ID));
   /* a stand-in whose id was pushed out by many others is kept nowhere */
   Item lost = { .id = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef", .type = "tv", .name = "Lost" };
-  assert(!lib_toggle(&lost));
+  assert(!lib_new_item(&lost) && !lib_toggle(&lost));
   lib_toggle_watched(&lost, NULL);
   lib_set_progress(lost.id, &lost, lost.id, 400, 1000, 1);
   assert(cJSON_GetArraySize(lib) == 1);

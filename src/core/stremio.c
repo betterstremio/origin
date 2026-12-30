@@ -2583,6 +2583,8 @@ static const char *lib_shape(const Item *it) {
   return video_shape(kind);
 }
 cJSON *lib_new_item(const Item *it) {
+  if (addon_id_lost(it->id))
+    return NULL;
   char iso[40];
   now_iso(iso, sizeof iso);
   cJSON *o = cJSON_CreateObject();
@@ -2627,8 +2629,8 @@ int lib_toggle(const Item *it) {
     lib_save(l);
     return 1;
   } /* removing leaves temp as it was */
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return 0;
   char added[40]; /* played before it was saved: added now, not when it was first played ("Recently added") */
   now_iso(added, sizeof added);
   set_str(l, "_ctime", added);
@@ -3135,8 +3137,8 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   if (addon_id_lost(id) || (vid && addon_id_lost(vid)))
     return;
   cJSON *l = lib_get(id);
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return;
   if (to > 0 && js_bool(l, "removed", 0) && !js_bool(l, "temp", 0)) {
     cJSON_DeleteItemFromObjectCaseSensitive(l, "temp");
     cJSON_AddBoolToObject(l, "temp", 1);
@@ -3630,8 +3632,8 @@ void lib_toggle_watched(const Item *it, const cJSON *videos) {
   if (addon_id_lost(it->id))
     return;
   cJSON *l = lib_get(it->id);
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return;
   int on = !lib_is_marked_watched(it);
   if (!strcmp(it->type, "series") && strchr(it->videoId, ':')) {
     const char *ids[1] = { it->videoId };

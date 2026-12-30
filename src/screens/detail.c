@@ -658,6 +658,10 @@ static void toggle_watched_all(void) {
   cJSON *l = lib_get(ID());
   if (!l)
     l = lib_new_item(&it);
+  if (!l) {
+    toast(T("Could not load title"), 2000, NULL);
+    return;
+  }
   if (is_series())
     lib_set_series_aired(l, js_arr(D.meta, "videos"), on); /* only what has aired */
   else

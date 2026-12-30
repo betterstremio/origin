@@ -120,6 +120,17 @@ int main(void) {
     f = addon_id_full(s2);
     eq("long id: itself again", f ? f : "(none)", id2);
     free(f);
+    /* an addon whose prefix is longer than what the stand-in keeps is asked for its own channels, and only those */
+    cJSON *far = cJSON_Parse("{\"manifest\":{\"types\":[\"tv\"],\"resources\":[\"stream\"]}}");
+    cJSON *pre = cJSON_AddArrayToObject(cJSON_GetObjectItem(far, "manifest"), "idPrefixes");
+    char p50[51];
+    snprintf(p50, sizeof p50, "%s", id2);
+    cJSON_AddItemToArray(pre, cJSON_CreateString(p50));
+    eq("long id: a long prefix", addon_serves(far, "stream", "tv", s2) ? "asked" : "not asked", "asked");
+    p50[49] = p50[49] == 'x' ? 'y' : 'x';
+    cJSON_ReplaceItemInArray(pre, 0, cJSON_CreateString(p50));
+    eq("long id: another long prefix", addon_serves(far, "stream", "tv", s2) ? "asked" : "not asked", "not asked");
+    cJSON_Delete(far);
     eq("a short id is itself", addon_id_short("tt0816692", s3, sizeof s3) ? s3 : "(none)", "tt0816692");
     eq("a short id has none behind it", addon_id_full("tt0816692") ? "no" : "yes", "yes");
     eq("an unknown stand-in", addon_id_full("cnc:abc~~0123456789abcdef") ? "no" : "yes", "yes");

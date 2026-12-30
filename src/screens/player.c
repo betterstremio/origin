@@ -1360,8 +1360,8 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
   if (addon_id_lost(it->id))
     return;
   cJSON *l = lib_get(it->id);
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return;
   if (eps && videos) {
     const char *ids[1] = { vid };
     lib_set_eps_watched(l, videos, ids, 1, 1);
