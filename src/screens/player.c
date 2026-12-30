@@ -8,6 +8,7 @@
 #include "core/creditprompt.h"
 #include "core/livewin.h"
 #include "core/postcredits.h"
+#include "core/resume.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -1300,9 +1301,6 @@ static int short_clip_undecided(void) {
 static int clip_suspect(void) {
   return short_clip() || short_clip_undecided();
 }
-static int resume_sane(double sec) { /* a second a film can be at */
-  return isfinite(sec) && sec > 0 && sec <= 7 * 86400.0;
-}
 /* An end the player reports far from the length: the connection dropped for longer than the player holds and it took
  * what it had for the whole file (mpv gives up reconnecting and says "end of file"). That is no title watched to its
  * end: the same stream is asked again at the place reached. A second end within EARLY_END_SAME_SEC of it is believed (a
@@ -1333,6 +1331,7 @@ static double ended_early(void) {
   snprintf(earlyEnd.url, sizeof earlyEnd.url, "%s", P.st.url);
   return at;
 }
+static int shuffle_leaves_place(void);
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
@@ -1350,7 +1349,7 @@ static void save_progress(int push) {
     return; /* (buffering: no clock this moment) */
   if (P.downloadKey) {
     downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
-  } else {
+  } else if (!shuffle_leaves_place()) {
     Item it = lib_item();
     lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
   }
@@ -1379,30 +1378,29 @@ static void mark_watched(int completed) {
   mark_watched_of(&it, P.vid, P.videos, episodic());
 }
 static char resumeMsg[80];
+/* the length of this very video as the library has it (s): of the source it was last played from. 0: not known */
+static double kept_length(void) {
+  const cJSON *st = js_obj(lib_get(P.id), "state");
+  return !strcmp(js_str(st, "video_id", ""), P.vid) ? js_num(st, "duration", 0) / 1000 : 0;
+}
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
    load, try_resume jumps to it at the first picture), so they cannot disagree. 0: from the start. *fromLib is 1 when
    the library's saved place gives it (and the toast says so), 0 when the caller named it (P.startAt: another source,
    the same moment). A negative P.startAt is "Watch from the beginning". A saved place counts when it is of this very
-   video (series: this episode), past 5 s and not within the last 30 s (or the length is unknown). Either way a place
-   that is not a number or is over a week is no place: from the start. */
-static double resume_sec(int *fromLib) {
+   video (series: this episode) and not at its end (resume_kept). now: this file's length once it is known, which may be
+   a version shorter than the place (resume_fit); 0 before the load, when the player still has the last film's. */
+static double resume_sec(int *fromLib, double now) {
   *fromLib = 0;
   if (P.isTrailer || P.startAt < 0 || live_tv())
     return 0;
   if (P.startAt != 0)
-    return resume_sane(P.startAt) ? P.startAt : 0;
-  cJSON *l = lib_get(P.id);
-  const cJSON *st = js_obj(l, "state");
-  if (!st)
+    return resume_fit(P.startAt, kept_length(), now);
+  const cJSON *st = js_obj(lib_get(P.id), "state");
+  if (!st || strcmp(js_str(st, "video_id", ""), P.vid))
     return 0;
-  if (!strcmp(js_str(st, "video_id", ""), P.vid) && js_num(st, "timeOffset", 0) > 5000) {
-    double sec = js_num(st, "timeOffset", 0) / 1000, d = js_num(st, "duration", 0) / 1000;
-    if (resume_sane(sec) && (!d || sec < d - 30)) {
-      *fromLib = 1;
-      return sec;
-    }
-  }
-  return 0;
+  double d = kept_length(), sec = resume_fit(resume_kept(js_num(st, "timeOffset", 0) / 1000, d), d, now);
+  *fromLib = sec > 0;
+  return sec;
 }
 /* said as the picture comes up, not while it loads behind the art */
 static void resume_say(double sec) {
@@ -1420,7 +1418,7 @@ static void try_resume(void) {
   if (short_clip())
     return; /* a stale link's notice clip: no place of the title's is sought in it */
   int fromLib;
-  double sec = resume_sec(&fromLib);
+  double sec = resume_sec(&fromLib, d);
   if (sec <= 0)
     return;
   video_seek(sec);
@@ -1436,7 +1434,7 @@ static void try_resume(void) {
    conversion's, the reloads after an audio change or an error call pl_load / pl_load_timed and keep their jump. */
 static void pl_load_resume(const char *u) {
   int fromLib = 0;
-  double sec = P.didResume ? 0 : resume_sec(&fromLib);
+  double sec = P.didResume ? 0 : resume_sec(&fromLib, 0);
   if (sec <= 0) {
     pl_load(u);
     return;
@@ -1461,6 +1459,37 @@ static void pl_load_resume(const char *u) {
   if (fromLib)
     resume_say(sec);
 }
+static void play_again(double at);
+/* The place asked with the load turns out to be past the end of this file, a shorter version of the film: the same
+   share of it instead. A player that began past the end can be at its end at once, with no picture: the film is loaded
+   again, and that end is not one. 1: it was */
+static int resume_refit(void) {
+  if (P.loadAt <= 0)
+    return 0;
+  double d = video_duration(), fit = resume_fit(P.loadAt, kept_length(), d);
+  int over = video_state() == VID_ENDED && !P.ended && r81_place_sure();
+  if (over && fit == P.loadAt && !clip_suspect() && resume_unread(P.loadAt, kept_length(), d)) {
+    resumeMsg[0] = 0;
+    play_again(-1); /* (a list that is still being made and has not come that far: from its start) */
+    return 1;
+  }
+  if (fit == P.loadAt || !(over || video_live()))
+    return 0;
+  fprintf(stderr, "[player] this file ends at %.0f s, the place asked was %.0f s: from %.0f s\n", d, P.loadAt, fit);
+  int said = resumeMsg[0] != 0;
+  resumeMsg[0] = 0;
+  if (over)
+    play_again(fit > 0 ? fit : -1);
+  if (said && fit > 0)
+    resume_say(fit);
+  if (over)
+    return 1;
+  r81_retire();
+  P.loadAt = fit;
+  P.loadAtNext = now_() + 5;
+  video_seek(fit);
+  return 0;
+}
 /* The platform was asked to begin at P.loadAt: some TVs take the request and begin at 0 all the same. Its first
    position report says: before the place by more than a keyframe's worth (30 s, or half the place when that is less,
    so a 20 s place begun at 0 is caught), the jump as before, late (what try_resume would have done), checked again
@@ -1469,8 +1498,7 @@ static void pl_load_resume(const char *u) {
 static void resume_verify(void) {
   if (P.loadAt <= 0 || !video_live())
     return;
-  double dur = video_duration();
-  if (video_start_dropped() || (dur > 0 && P.loadAt >= dur)) {
+  if (video_start_dropped()) {
     P.loadAt = 0;
     resumeMsg[0] = 0;
     r81_retire();
@@ -4746,7 +4774,21 @@ static void paint_prompt(void) {
 }
 static char (*shuffleIds)[80];
 static int shuffleCount, shufflePos;
+static char shufflePlace[80]; /* the episode of the shuffle that is the series' place: it had none */
+/* a random episode is not where the viewer is in the series: what the library has, the episode and the place to go on
+   from, stays (its end still marks it as watched). A series with no place yet has the first one's */
+static int shuffle_leaves_place(void) {
+  if (!shuffleIds)
+    return 0;
+  if (!shufflePlace[0]) {
+    if (js_str(js_obj(lib_get(P.id), "state"), "video_id", "")[0])
+      return 1;
+    snprintf(shufflePlace, sizeof shufflePlace, "%s", P.vid);
+  }
+  return strcmp(shufflePlace, P.vid) != 0;
+}
 static void shuffle_clear(void) {
+  shufflePlace[0] = 0;
   free(shuffleIds);
   shuffleIds = NULL;
   shuffleCount = shufflePos = 0;
@@ -4883,13 +4925,13 @@ static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
-/* this stream again from its link, at a place */
+/* this stream again from its link, at a place (-1: from the beginning) */
 static void play_again(double at) {
   Stream again = P.st;
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
   double delay = P.subDelay; /* (the same file, and the same subtitle by core/trackmem.h) */
-  play_stream(&again, vid, resume_sane(at) ? at : 0);
+  play_stream(&again, vid, at < 0 ? -1 : resume_sane(at) ? at : 0);
   P.subDelay = delay;
 }
 static int can_play(const Stream *s) {
@@ -7547,7 +7589,7 @@ static int ext_handoff(void) {
       usenet_is_url(P.st.url)) /* (its connections and its cache go with this player) */
     return 0;
   int fromLib;
-  double at = resume_sec(&fromLib);
+  double at = resume_sec(&fromLib, 0);
   char title[300];
   if (!player_window_title(title, sizeof title))
     title[0] = 0;
@@ -7659,7 +7701,7 @@ static void start_video(void) {
   }
   if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) {
     int fl, idx = SB_WEBOS && !P.isP2p && hls_conv_available() &&
-                  (P.r81.armed || (P.dts.deferUntil && resume_sec(&fl) > 0)); /* (#81) */
+                  (P.r81.armed || (P.dts.deferUntil && resume_sec(&fl, 0) > 0)); /* (#81) */
     mkv = mkv_open_index(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p, idx); /* not Matroska: it gives up after one
                                                                                    small read */
   }
@@ -9809,6 +9851,8 @@ void player_tick(float dt) {
       auto_audio();
     }
   } /* the TV can list its tracks after the picture starts */
+  if (resume_refit())
+    return;
   resume_verify();
   if (!P.live && !P.dts.nativeOrd && video_live()) {
     if (!P.liveT0) {

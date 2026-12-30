@@ -221,7 +221,7 @@ static void opt_label(int kind, char *out, size_t cap, const char **icon) {
   switch (kind) {
   case O_PLAY: {
     cJSON *lb = lib_get(R.it.id);
-    int rs = R.it.cw || js_num(js_obj(lb, "state"), "timeOffset", 0) > 60000;
+    int rs = R.it.cw || lib_resumes(lb);
     *icon = "play";
     snprintf(out, cap, "%s", T(rs ? "Resume" : "Play"));
     break;

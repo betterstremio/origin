@@ -320,8 +320,10 @@ static void queue_season_act(int a, int b) {
                    : "No episodes to download"),
         2400, NULL);
 }
-static const cJSON *resume_state(void) { /* a live channel has nothing to resume */
-  return is_tv() ? NULL : js_obj(lib_get(ID()), "state");
+/* the place to go on from; NULL: none (a live channel has nothing to resume) */
+static const cJSON *resume_state(void) {
+  const cJSON *l = is_tv() ? NULL : lib_get(ID());
+  return lib_resumes(l) ? js_obj(l, "state") : NULL;
 }
 static void play_vid(const char *vid) {
   const cJSON *v = is_series() ? video_of(vid) : NULL;
@@ -331,8 +333,7 @@ static void play_vid(const char *vid) {
   }
   const cJSON *st = resume_state();
   Stream r;
-  if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
-      sb_resume_stream(ID(), vid, &r)) {
+  if (st && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) && sb_resume_stream(ID(), vid, &r)) {
     app_play_auto(&r, D.p.it.type, ID(), vid, 0);
     return;
   }
@@ -907,8 +908,7 @@ static void draw_page(void) {
     int has = D.meta && play_target(vid, sizeof vid);
     char pl[160];
     const cJSON *st = resume_state();
-    int resume =
-        st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
+    int resume = st && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
     if (is_series() && has) {
       const cJSON *v = video_of(vid);
       snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),
