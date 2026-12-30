@@ -208,6 +208,26 @@ static void go_on_in_language(void) {
   offer_as("Show S01E02 720p WEB-DL English 2 GB", 1);
   on_done(2, (void *)(uintptr_t)1);
   assert(calls == 1 && strstr(lastTitle, "English"));
+  /* one the line carries without much room stays: a smaller one in another language is no better way to go on */
+  static const struct {
+    const char *mbps, *own;
+    int min;
+  } FITS[] = { { "30", "Show S01E02 1080p WEB-DL Castellano 4.5 GB", 45 },
+               { "50", "Show S01E02 1080p WEB-DL Castellano 7 GB", 45 },
+               { "20", "Show S01E02 1080p WEB-DL Castellano 7 GB", 110 } };
+  for (size_t i = 0; i < 2 * sizeof FITS / sizeof *FITS; i++) {
+    size_t k = i / 2;
+    chosen_language("eng", "spa", "picture", 0);
+    snprintf(speed, sizeof speed, "%s", FITS[k].mbps);
+    F.dur = FITS[k].min;
+    offer_as(i & 1 ? "Show S01E02 720p WEB-DL English 1 GB" : FITS[k].own, 0);
+    offer_as(i & 1 ? FITS[k].own : "Show S01E02 720p WEB-DL English 1 GB", 1);
+    on_done(2, (void *)(uintptr_t)1);
+    if (calls != 1 || !strstr(lastTitle, "Castellano")) {
+      printf("FAILED chosen and fits the line, %zu: %s\n", i, lastTitle);
+      exit(1);
+    }
+  }
   /* the language chosen is no reason for a source that plays badly here, when another one plays well; with nothing that
      does, it counts again, and among its own the one that plays well goes first */
   static const struct {

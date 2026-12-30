@@ -2568,9 +2568,11 @@ static int in_chosen(const Stream *s) {
   char l[2048];
   return F.goOnMulti && !audio_named(s, &one, l, sizeof l, NULL) && is_multi(l);
 }
-/* it plays here as it should: a sound and a picture this TV has, and no more than the line carries */
+/* it plays here: a sound and a picture this TV has, and no more than the line carries. Its average with some room, not
+   the 2.5 times of fits_line: that is how much better one source is than another, and a usual one of 4 GB on a line of
+   30 Mbps is no reason to change the language */
 static int plays_well(const BestRate *r) {
-  return !r->mute && !r->weak && fits_line(r);
+  return !r->mute && !r->weak && r->need * FIT_GUESS <= r->cap;
 }
 /* multi: the source chosen said "MULTi" too. The French ones say it of French and the original: it counts for French */
 static void go_on_in(const char *lang, int multi) {
