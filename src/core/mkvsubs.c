@@ -325,7 +325,8 @@ struct MkvSession {
   int dead, refs;
   int state;
   char err[32];
-  double pos, posAt, buffered;
+  double pos, posAt, buffered; /* buffered: -1 the player does not say */
+  int bufSaid; /* it has said so for this film */
   double jumpAt;
   int moving;
   int sel, wantN, listed;
@@ -361,6 +362,7 @@ struct MkvSession {
     long long pos, clStart, end, need;
     long hdr; /* the Cluster's header, for the places in it */
     int inCl;
+    unsigned gen; /* picGen as the Cluster began */
     long long raw;
     double ts;
   } cur;
@@ -2609,7 +2611,8 @@ static int scan_read(MkvSession *s, double hi, long chunk) {
     long long abs = start + o;
     if (s->cur.inCl && abs >= s->cur.end) {
       lock(s);
-      scanned_add(s, s->cur.clStart, s->cur.end, s->cur.ts);
+      if (s->cur.gen == s->picGen) /* (else its first part was not looked through for the track chosen since) */
+        scanned_add(s, s->cur.clStart, s->cur.end, s->cur.ts);
       unlock(s);
       s->cur.inCl = 0;
       s->cur.ts = -1;
@@ -2628,6 +2631,9 @@ static int scan_read(MkvSession *s, double hi, long chunk) {
         if (scanned_has(s, abs))
           goto step; /* read before: skip it */
         s->cur.inCl = 1;
+        lock(s);
+        s->cur.gen = s->picGen;
+        unlock(s);
         s->cur.clStart = abs;
         s->cur.hdr = hdr;
         s->cur.end = abs + total;
@@ -3239,8 +3245,9 @@ static void *session_main(void *arg) {
         continue;
       }
       int urg = !s->cur.on || s->cur.ts < 0 || s->cur.ts < now + 10;
-      if (s->buffered >= 0 &&
-          ((!urg && s->buffered < SCAN_MIN_BUFFER_S) || (pics && s->buffered < pic_min_buffer(s)))) {
+      int stalled = pics && s->p2p && s->bufSaid && s->buffered < 0; /* (what a P2P film that waits looks like) */
+      if (stalled || (s->buffered >= 0 && ((!urg && s->buffered < SCAN_MIN_BUFFER_S) ||
+                                           (pics && s->buffered < pic_min_buffer(s))))) {
         wait_for(s, 1.0);
         continue;
       }
@@ -3484,6 +3491,7 @@ void mkv_set_pos(MkvSession *s, double t, double buffered) {
   s->pos = t;
   s->posAt = mono();
   s->buffered = buffered >= 0 ? buffered : -1;
+  s->bufSaid |= buffered >= 0;
   if (jumped) {
     s->jumpAt = mono();
     s->backoffUntil = 0; /* (#404) the new place is read at once; a read that fails again backs off from where it was */

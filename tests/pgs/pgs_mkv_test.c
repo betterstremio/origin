@@ -28,6 +28,9 @@ static Buf film;
 static long bytesAsked, reads;
 static long long filmSays; /* the size the server gives, when not the film's own */
 static int failNext;
+static long cutAt; /* a read that passes here ends here, and the track cutN is chosen during the one after it */
+static MkvSession *cutS;
+static int cutN;
 static pthread_mutex_t netMu = PTHREAD_MUTEX_INITIALIZER;
 struct NetRange {
   int x;
@@ -58,9 +61,16 @@ int net_range_get(NetRange *r, const char *url, long long start, long len, unsig
   pthread_mutex_lock(&netMu);
   int fail = failNext > 0 && failNext--;
   long n = start + len > film.n ? (long)(film.n - start) : len;
+  if (cutAt && start < cutAt && start + n > cutAt)
+    n = (long)(cutAt - start);
+  int choose = cutAt && start >= cutAt && start < cutAt + 64;
+  if (choose)
+    cutAt = 0;
   bytesAsked += fail ? 0 : n;
   reads++;
   pthread_mutex_unlock(&netMu);
+  if (choose)
+    mkv_select(cutS, cutN);
   if (fail) {
     *status = 0;
     return NR_TIMEOUT;
@@ -118,6 +128,7 @@ static void str(Buf *o, unsigned id, const char *v) {
 enum { PLAIN = 2, ZLIB, STRIPPED, NOINDEX, ODDPACK, TEXT, NTRACK = TEXT };
 #define DUR 600
 #define STEP 4 /* a picture every 4 s, for 2.5 s */
+static long clEnd[DUR / 2]; /* where the Clusters end */
 #define W 900
 #define H 120
 static unsigned char px[W * H];
@@ -144,13 +155,14 @@ static void clear_set(void) {
   end(&seg);
 }
 static long trackBytes; /* the plain track's */
+static int bareText;     /* the index does not name the text track either */
 static void block(Buf *cl, Buf *cues, long clAt, long clData, int track, int ms, int rel, const unsigned char *d,
                   long n) {
   Buf b = { 0 };
   unsigned char h[4] = { (unsigned char)(0x80 | track), (unsigned char)(rel >> 8), (unsigned char)rel, 0 };
   put(&b, h, 4);
   put(&b, d, n);
-  if (track > 1 && track != NOINDEX) {
+  if (track > 1 && track != NOINDEX && !(track == TEXT && bareText)) {
     Buf pt = { 0 }, ps = { 0 };
     num(&pt, 0xB3, (unsigned)(ms + rel));
     num(&ps, 0xF7, (unsigned)track);
@@ -178,10 +190,11 @@ static void pictures(Buf *cl, Buf *cues, long clAt, int ms, int rel) {
   block(cl, cues, clAt, 0, NOINDEX, ms, rel, seg.b, seg.n);
   block(cl, cues, clAt, 0, ODDPACK, ms, rel, seg.b, seg.n);
 }
-static void build(int text) {
+static void build(int text) { /* 2: a text track the index does not name */
   Buf body = { 0 }, info = { 0 }, tracks = { 0 }, cues = { 0 }, eh = { 0 };
   static const char *const LANG[] = { "", "", "eng", "pol", "ger", "fre", "ita", "spa" };
   static unsigned char video[60000];
+  bareText = text == 2;
   num(&info, 0x2AD7B1, 1000000);
   head(&info, 0x4489, 4); /* the length, 600000 ms as a float */
   put(&info, "\x49\x12\x7C\x00", 4);
@@ -237,6 +250,7 @@ static void build(int text) {
         }
       }
       el(&body, 0x1F43B675, &cl);
+      clEnd[c] = body.n;
     }
     cuesAt = body.n;
     el(&body, 0x1C53BB6B, &cues);
@@ -244,7 +258,10 @@ static void build(int text) {
   film.n = 0;
   str(&eh, 0x4282, "matroska");
   el(&film, 0x1A45DFA3, &eh);
+  long all = body.n;
   el(&film, 0x18538067, &body);
+  for (int c = 0; c < DUR / 2; c++)
+    clEnd[c] += film.n - all;
   free(info.b);
   free(tracks.b);
 }
@@ -414,12 +431,41 @@ static void test_low_buffer(void) { /* the film is not read a second time while 
   CHECK(until_ready(s, 5) == 1);
   mkv_set_pos(s, 101, 1);
   mkv_select(s, N);
-  ms_sleep(1500);
+  ms_sleep(5000); /* (the lines of text come first) */
   CHECK(mkv_track_status(s, N) == 0);
   mkv_set_pos(s, 101, 3.4);
   CHECK(until_ready(s, N) == 1 && shows(s, N, 101, &at) == 1 && right(25));
   mkv_close(s);
   filmSays = 0;
+  s = mkv_open("http://t/film.mkv", 101, 1); /* P2P: a film that waits for its pieces has no buffer to say */
+  CHECK(until_ready(s, 5) == 1);
+  mkv_set_pos(s, 101, 40);
+  mkv_set_pos(s, 101, -1);
+  mkv_select(s, N);
+  ms_sleep(5000); /* (the lines of text come first) */
+  CHECK(mkv_track_status(s, N) == 0);
+  mkv_set_pos(s, 101, 40);
+  CHECK(until_ready(s, N) == 1 && shows(s, N, 101, &at) == 1 && right(25));
+  mkv_close(s);
+  s = mkv_open("http://t/film.mkv", 101, 1); /* a player that never says: read as ever */
+  mkv_set_pos(s, 101, -1);
+  mkv_select(s, N);
+  CHECK(until_ready(s, N) == 1);
+  mkv_close(s);
+}
+static void test_chosen_midway(void) { /* the track is chosen with half a Cluster read for a line of text */
+  enum { N = NOINDEX - 2 };
+  MkvPictureAt at;
+  build(2);
+  cutN = N;
+  cutAt = clEnd[26 * STEP / 2] - 8; /* (after the picture, in the Cluster's last block) */
+  MkvSession *s = cutS = mkv_open("http://t/film.mkv", 101, 0);
+  mkv_set_pos(s, 101, 90);
+  CHECK(until_ready(s, N) == 1);
+  CHECK(cutAt == 0);
+  for (int k = 25; k < 28; k++)
+    CHECK(until_shows(s, N, k * STEP + 1, &at) == 1 && right(k));
+  mkv_close(s);
 }
 static void test_unindexed(void) { /* a track the index does not name */
   enum { N = NOINDEX - 2 };
@@ -525,6 +571,7 @@ int main(void) {
   test_damaged();
   test_unindexed();
   test_low_buffer();
+  test_chosen_midway();
   test_pictures_only();
   ms_sleep(300); /* (the sessions' threads end) */
   free(pic.rgba);
