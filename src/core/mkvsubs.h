@@ -14,6 +14,8 @@ typedef struct {
   int n;
   char lang[16], name[128], codec[32];
   int def, forced, sdh, text;
+  int picture; /* a disc's pictures (PGS) that mkv_picture_at gives: 1; 2 the file's index does not name them, so while
+                  chosen the film is read a second time for them; 0 not, -1 not known until the index is read */
 } MkvTrack; /* n = order among the file's subtitle tracks */
 typedef struct {
   double s, e;
@@ -81,4 +83,15 @@ int mkv_chapters(MkvSession *s, MkvChapter *out, int max); /* -1 not read yet, e
 int mkv_track_status(
     MkvSession *s,
     int n); /* track n: 1 its lines are here (or none near the playhead), 0 still reading, -1 it cannot be read */
+/* a track of pictures (core/pgs.h), read only while it is the chosen one: its blocks are counted from 0, and what shows
+   at a time is made of the blocks from..i. Any thread, before mkv_close */
+typedef struct {
+  int i, from; /* i -1: before the first */
+  double s, e; /* from when to when block i holds: until the next one, whatever that is */
+} MkvPictureAt;
+int mkv_picture_at(MkvSession *s, int n, double t, MkvPictureAt *out); /* 1; 0 they are not all read yet (*out says
+                                              which all the same); -1 not a track being read */
+void mkv_picture_delay(MkvSession *s, double d); /* the subtitle delay in seconds: what is read is around the playhead
+                                                    less this */
+unsigned char *mkv_picture_block(MkvSession *s, int n, int i, long *len); /* a copy (free it); NULL it is not here */
 #endif
