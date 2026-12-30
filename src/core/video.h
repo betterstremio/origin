@@ -39,6 +39,15 @@ static inline double video_live_from(void) {
 }
 #endif
 VidState video_state(void);
+/* 1 while the system holds a film that is to play: another app has the sound for a moment (a call, an assistant). It
+   reads as paused, and it goes on by itself unless video_pause is called */
+#ifdef __ANDROID__
+int video_held(void);
+#else
+static inline int video_held(void) {
+  return 0;
+}
+#endif
 const char *video_error(void);
 int video_live(void); /* 1 once a first frame has been shown */
 int video_has_media(void); /* the TV has taken the stream (its media handle exists) */

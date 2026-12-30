@@ -817,7 +817,7 @@ void player_away_save(int leaving) {
   if (!leaving && sleep_tick(&sleepT, now_()) == SLEEP_NOW) {
     P.prompt.autoN = 0; /* (no next episode by itself on the return) */
     P.endGoAt = 0;
-    if (s != VID_PAUSED) {
+    if (s != VID_PAUSED || video_held()) {
       video_pause();
       save_progress(1);
     } else
@@ -8751,7 +8751,8 @@ void player_party_local(PartyLocal *l) {
   l->rendered = l->hasPos = P.live;
   l->posMs = pos * 1000;
   l->durMs = duration * 1000;
-  l->playing = !paused() && state != 4;
+  /* one held here by a call or an assistant is no Pause for the others: this device catches up after it */
+  l->playing = (!paused() || video_held()) && state != 4;
   l->loading = state == 1;
   l->ended = state == 4;
   l->error = state == 5;
@@ -9477,7 +9478,7 @@ static void sleep_timer_tick(void) {
   if (what == SLEEP_NOW && P.open && !P.closing) {
     P.prompt.autoN = 0; /* (no next episode by itself over a paused film) */
     P.endGoAt = 0;
-    if (!paused()) {
+    if (!paused() || video_held()) { /* (one a call holds would go on by itself after it) */
       video_pause();
       save_progress(1);
       toast(T("Paused by the sleep timer"), 6000, NULL);

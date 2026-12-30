@@ -21,7 +21,7 @@ static jmethodID mLoad, mUnload, mPlay, mPause, mSeek, mVol, mPoll, mWin, mCrop,
 static jmethodID mMatch; /* (optional: Settings > Playback > Match the film's frame rate) */
 static jmethodID mStereo; /* (optional: Settings > Audio > Stereo sound) */
 static struct {
-  double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur, loadId, rejected;
+  double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur, loadId, rejected, held;
 } S;
 static char err[256], hdr[32];
 static VidTrack aT[24], tT[24];
@@ -320,6 +320,9 @@ int video_set_rate(float rate) {
 int video_rate_supported(void) {
   return 1;
 }
+int video_held(void) {
+  return S.held != 0;
+}
 int video_settling(void) {
   return S.settling != 0;
 }
@@ -481,14 +484,14 @@ void video_pump(void) {
     return;
   static jdoubleArray arr;
   if (!arr) {
-    jdoubleArray a = (*e)->NewDoubleArray(e, 14);
+    jdoubleArray a = (*e)->NewDoubleArray(e, sizeof S / sizeof(double));
     arr = (*e)->NewGlobalRef(e, a);
     (*e)->DeleteLocalRef(e, a);
   }
   jint flags = (*e)->CallStaticIntMethod(e, cls, mPoll, arr);
   clear_exc(e, "poll");
-  double snap[14];
-  (*e)->GetDoubleArrayRegion(e, arr, 0, 14, snap);
+  double snap[sizeof S / sizeof(double)];
+  (*e)->GetDoubleArrayRegion(e, arr, 0, sizeof S / sizeof(double), snap);
   int current = (int)snap[12] == requestedLoadId;
   if (current) {
     memcpy(&S, snap, sizeof S);
