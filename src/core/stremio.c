@@ -1416,6 +1416,10 @@ void sb_item_id(Item *it, const char *type, const char *id) {
   else
     copy_str(it->id, sizeof it->id, id);
 }
+/* a title whose picture its addon calls wide or square (posterShape) */
+int sb_shape_crop(const Item *it, const char *shape) {
+  return !it->video && !sb_is_channel(it) && shape && (!strcmp(shape, "landscape") || !strcmp(shape, "square"));
+}
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
   copy_str(it->type, sizeof it->type, js_str(m, "type", type ? type : ""));
@@ -1428,6 +1432,7 @@ void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   copy_str(it->description, sizeof it->description, js_str(m, "description", ""));
   const char *ml = js_str(m, "metaLine", NULL);
   it->video = vid_kind(it->type, it->id, js_str(m, "posterShape", NULL));
+  it->crop = sb_shape_crop(it, js_str(m, "posterShape", NULL));
   if (it->video && !ml) {
     char pic[sizeof it->poster];
     vid_line(m, it->metaLine, sizeof it->metaLine);
@@ -1534,8 +1539,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cJSON_AddStringToObject(o, "metaLine", it->metaLine);
       if (it->anime)
         cJSON_AddBoolToObject(o, "anime", 1);
-      if (it->video)
-        cJSON_AddStringToObject(o, "posterShape", video_shape(it->video));
+      if (it->video || it->crop)
+        cJSON_AddStringToObject(o, "posterShape", it->crop ? "landscape" : video_shape(it->video));
       cJSON_AddItemToArray(slim, o);
     }
     char *txt = cJSON_PrintUnformatted(slim);
@@ -2568,10 +2573,11 @@ static void meta_year(const Item *it, char *out, size_t cap) {
 }
 /* a video's or a channel's own shape, kept so that the entry is known for what it is; the player's items name none */
 static const char *lib_shape(const Item *it) {
+  const char *said = js_str(sb_meta_cached(it->type, it->id), "posterShape", NULL);
   int kind = it->video;
   if (!kind)
-    kind = vid_kind(it->type, it->id, js_str(sb_meta_cached(it->type, it->id), "posterShape", NULL));
-  return video_shape(kind);
+    kind = vid_kind(it->type, it->id, said);
+  return !kind && (it->crop || sb_shape_crop(it, said)) ? "landscape" : video_shape(kind);
 }
 cJSON *lib_new_item(const Item *it) {
   if (addon_id_lost(it->id))
@@ -2654,6 +2660,7 @@ static void item_from_lib(Item *out, const cJSON *l) {
   copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
   copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
   out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
+  out->crop = sb_shape_crop(out, js_str(l, "posterShape", NULL));
   const char *vid = lib_vid(l);
   copy_str(out->videoId, sizeof out->videoId, *vid ? vid : out->id);
   double d = js_num(s, "duration", 0), t = js_num(s, "timeOffset", 0);

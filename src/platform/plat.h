@@ -165,6 +165,9 @@ void plat_safe_area(int *top, int *bottom, int *left, int *right);
 void plat_shortcuts(const char *list);
 #endif
 int plat_open_url(const char *url);
+#if SB_APP_LINKS
+int plat_open_app(const char *url); /* the web address in the app made for it, never in a browser; 0: there is none */
+#endif
 #ifdef __ANDROID__
 /* Settings > Playback > Player "Another app": url to a video player the user picks, with its title and the second to
    begin at. 1 when the choice opens, 0 when no other app here plays videos. plat_external_done: 1 once, when that app

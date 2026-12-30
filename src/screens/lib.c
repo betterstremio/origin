@@ -179,6 +179,7 @@ static void load(void) {
     sb_item_id(it, type, js_str(x, "_id", ""));
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
     snprintf(it->type, sizeof it->type, "%s", *type ? type : "movie"); /* (its own: its addon answers to no other) */
+    it->crop = sb_shape_crop(it, js_str(x, "posterShape", NULL));
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));

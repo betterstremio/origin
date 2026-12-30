@@ -2,6 +2,7 @@
 #include "core/net.h"
 #include "core/stremio.h"
 #include "platform/plat.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,6 +10,7 @@
    bytes stub_body was given, and nothing else is used */
 static unsigned char *body;
 static size_t body_len;
+char stub_url[300]; /* what was asked for last */
 void stub_body(const unsigned char *b, size_t n) {
   free(body);
   body = malloc(n + 1);
@@ -16,7 +18,7 @@ void stub_body(const unsigned char *b, size_t n) {
   body_len = n;
 }
 unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs) {
-  (void)url;
+  snprintf(stub_url, sizeof stub_url, "%s", url);
   (void)timeoutMs;
   unsigned char *o = malloc(body_len + 1);
   memcpy(o, body, body_len);

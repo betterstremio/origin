@@ -1934,6 +1934,14 @@ void app_open_external(const char *url, const char *name) {
       toast(T("Could not open the link"), 2000, NULL);
     return;
   } /* a phone: its own browser */
+#if SB_APP_LINKS
+  if (plat_open_app(url))
+    return; /* a TV: the service's own app, when it is here; the code for a phone when not */
+#endif
+#if SB_WINDOWED
+  if (!strncmp(url, "https://", 8) && plat_open_url(url))
+    return; /* a computer's too; the code when there is none */
+#endif
   char nm[120];
   snprintf(nm, sizeof nm, "%.*s", (int)strcspn(name ? name : "", "\n"), name ? name : "");
   QrCardOpts o;

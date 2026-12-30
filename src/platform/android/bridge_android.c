@@ -80,7 +80,7 @@ int plat_install_poll(char *msg, int cap) {
 
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
-static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay,
+static jmethodID mOri, mImm, mHap, mSafe, mOpen, mOpenApp, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay,
     mDownloadNetwork, mDownloadStatus;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
@@ -101,6 +101,7 @@ static int act_ready(JNIEnv *e) {
   mHap = (*e)->GetStaticMethodID(e, act, "uiHaptic", "(I)V");
   mSafe = (*e)->GetStaticMethodID(e, act, "uiSafeArea", "()Ljava/lang/String;");
   mOpen = (*e)->GetStaticMethodID(e, act, "uiOpenUrl", "(Ljava/lang/String;)Z");
+  mOpenApp = (*e)->GetStaticMethodID(e, act, "uiOpenApp", "(Ljava/lang/String;)Z");
   mBrG = (*e)->GetStaticMethodID(e, act, "uiBrightnessGet", "()I");
   mBrS = (*e)->GetStaticMethodID(e, act, "uiBrightnessSet", "(I)V");
   mVoG = (*e)->GetStaticMethodID(e, act, "uiVolumeGet", "()I");
@@ -112,8 +113,8 @@ static int act_ready(JNIEnv *e) {
   mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "([B)V");
   mDownloadNetwork = (*e)->GetStaticMethodID(e, act, "uiDownloadNetwork", "(Z)Z");
   mDownloadStatus = (*e)->GetStaticMethodID(e, act, "uiDownloadStatus", "(IZ)Z");
-  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd ||
-      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus) {
+  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mOpenApp || !mBrG || !mBrS || !mVoG || !mVoS || !mGest ||
+      !mFont || !mKbd || !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -189,20 +190,27 @@ void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   if (js)
     (*e)->DeleteLocalRef(e, js);
 }
-int plat_open_url(const char *url) {
-  if (!url || (strncasecmp(url, "https://", 8) && strncasecmp(url, "http://", 7) && strncasecmp(url, "stremio://", 10)))
-    return 0; /* a web page, or a stremio:// link an add-on hands to the Stremio app; never intent:, content:, file:... */
+static int open_with(const jmethodID *m, const char *url) { /* (they are looked up in act_ready) */
   JNIEnv *e = env();
   if (!act_ready(e))
     return 0;
   jstring a = (*e)->NewStringUTF(e, url);
-  jboolean ok = (*e)->CallStaticBooleanMethod(e, act, mOpen, a);
+  jboolean ok = (*e)->CallStaticBooleanMethod(e, act, *m, a);
   if ((*e)->ExceptionCheck(e)) {
     (*e)->ExceptionClear(e);
     ok = 0;
   }
   (*e)->DeleteLocalRef(e, a);
   return ok != 0;
+}
+int plat_open_url(const char *url) {
+  if (!url || (strncasecmp(url, "https://", 8) && strncasecmp(url, "http://", 7) && strncasecmp(url, "stremio://", 10)))
+    return 0; /* a web page, or a stremio:// link an add-on hands to the Stremio app; never intent:, content:, file:...
+               */
+  return open_with(&mOpen, url);
+}
+int plat_open_app(const char *url) {
+  return url && (!strncasecmp(url, "https://", 8) || !strncasecmp(url, "http://", 7)) && open_with(&mOpenApp, url);
 }
 /* Settings > Playback > Player "Another app": MainActivity.uiPlayExternal opens the system's choice of video players,
    and nativeExternalDone (onActivityResult, on the UI thread) says how the chosen one ended */
