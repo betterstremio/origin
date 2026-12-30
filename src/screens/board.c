@@ -38,6 +38,7 @@
 #include "core/recs_core.h"
 #include "core/json.h"
 #include "core/pace.h"
+#include "core/addon_guide.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
 #include "core/anime_page.h"
@@ -3336,42 +3337,70 @@ int board_live_find(const char *id, int *row, int *col) {
 unsigned board_live_gen(void) {
   return boards[B_LIVE].gen;
 }
+/* an addon's channel in view whose programmes are not known, or are all over (its details hold those of some hours):
+   asked for, and again after some minutes. An addon that has none is asked once an hour */
+static int channel_ask(Board *b, int row, int col) {
+  static struct {
+    unsigned h;
+    int at;
+  } asked[256];
+  static int na;
+  const Item *it = &b->rows[row].items.items[col];
+  if (iptv_is_id(it->id))
+    return 0;
+  const LiveShow *s;
+  const cJSON *m = sb_meta_cached(it->type, it->id), *v;
+  if (livelist_shows(it, time(NULL), &s))
+    return 0;
+  int had = 0, now = (int)app_now(), i = 0;
+  cJSON_ArrayForEach(v, js_arr(m, "videos"))
+    had |= js_str(v, "endTime", "")[0] != 0;
+  unsigned h = 2166136261u;
+  for (const char *c = it->id; *c; c++)
+    h = (h ^ (unsigned char)*c) * 16777619u;
+  while (i < 256 && asked[i].h != h)
+    i++;
+  if (i < 256 && now - asked[i].at < (had || !m ? 300 : 3600))
+    return 0;
+  int first = i == 256;
+  if (first)
+    i = na++ & 255;
+  asked[i].h = h;
+  asked[i].at = now;
+  if (!m)
+    meta_ask(b, row, col);
+  else if (had || !first) /* (details that just came without programmes: there are none) */
+    sb_meta_renew(it->type, it->id);
+  else
+    return 0;
+  return 1;
+}
 void board_live_seen(int row, int first, int last) {
   Board *b = &boards[B_LIVE];
   if (row < 0 || row >= b->n)
     return;
-  if (form_touch()) { /* (a phone says it once, when the finger's list is at rest) */
+  if (form_touch()) { /* (a phone says it when the finger's list is at rest, then once a minute) */
     iptv_looked();
     const Row *q = &b->rows[row];
+    if (q->hasDef && addon_guide_seen(&q->def, time(NULL)))
+      return;
     for (int c = first; c >= 0 && c <= last && c < q->items.n && c < first + 16; c++)
-      if (!iptv_is_id(q->items.items[c].id) && !sb_meta_cached(q->items.items[c].type, q->items.items[c].id))
-        meta_ask(b, row, c);
+      channel_ask(b, row, c);
     return;
   }
   kind_ask(b, row);
   Row *r = &b->rows[row];
   if (r->items.n)
     row_more_at(b, row, last);
-  static unsigned asked[256]; /* (once each: an addon that answers nothing is not asked again and again) */
-  static int na;
   static double next;
   if (app_idle() < 0.3f || app_now() < next)
     return;
+  if (r->hasDef && addon_guide_seen(&r->def, time(NULL)))
+    return;
   int left = 3;
   for (int c = first < 0 ? 0 : first; c <= last && c < r->items.n && left; c++) {
-    const Item *it = &r->items.items[c];
-    if (iptv_is_id(it->id) || sb_meta_cached(it->type, it->id))
+    if (!channel_ask(b, row, c))
       continue;
-    unsigned h = 2166136261u;
-    for (const char *s = it->id; *s; s++)
-      h = (h ^ (unsigned char)*s) * 16777619u;
-    int seen = 0;
-    for (int i = 0; i < 256 && !seen; i++)
-      seen = asked[i] == h;
-    if (seen)
-      continue;
-    asked[na++ & 255] = h;
-    meta_ask(b, row, c);
     left--;
     next = app_now() + 0.25;
   }

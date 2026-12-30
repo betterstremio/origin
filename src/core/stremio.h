@@ -34,6 +34,7 @@ typedef struct {
   char title[96], type[16], url[ADDON_URL_MAX + 256], key[48], path[ADDON_URL_MAX], extra[200];
   int skip, noAnime;
   int video; /* a catalogue of videos or their channels (core/videos.h) */
+  int guide; /* a catalogue of channels whose addon gives a TV guide for all of it (core/addon_guide.h) */
 } CatalogDef;
 
 int sb_init(void);
@@ -232,6 +233,7 @@ int lib_node_watched(const cJSON *l, const Item *it, int *caught); /* lib_item_w
 /* seen: a film watched (lib_movie_watched, as its badge), a series begun (an episode watched or part of one played).
    Saved to My List alone is not seen. For You and Similar leave these titles out */
 int lib_seen(const cJSON *lit);
+void sb_meta_renew(const char *type, const char *id); /* the same from its addon, whatever is in memory */
 void sb_meta_warm(const char *type, const char *id); /* the title's metadata into memory, nothing called back */
 unsigned sb_meta_version(void); /* bumps when a title's metadata comes into (or leaves) memory */
 int sb_series_ended(const cJSON *meta); /* 1 ended, 0 still going, -1 can't tell */
