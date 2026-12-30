@@ -3,7 +3,7 @@
    Stremio server converts, /hlsv2/, when it has "failconv"); SB_VID_SIZE=1920x1080
    sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START where the first load
    starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
-   can be watched. */
+   can be watched. SB_VID_CUT=40: the first one that plays ends after 40 s, as from a server that stops sending. */
 #include "core/video.h"
 #include "core/logurl.h"
 #include <SDL2/SDL.h>
@@ -235,6 +235,11 @@ void video_pump(void) {
     pos = now - t0;
     if (pos >= dur) {
       pos = dur;
+      st = VID_ENDED;
+    }
+    static int cut;
+    if (!cut && getenv("SB_VID_CUT") && pos >= atof(getenv("SB_VID_CUT"))) {
+      cut = 1;
       st = VID_ENDED;
     }
   }

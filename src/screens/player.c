@@ -4937,8 +4937,11 @@ static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
-/* this stream again from its link, at a place */
+static int low_again(double at);
+/* this stream again from its link, at a place; in lower quality when it was (as it is it may be too much for the TV) */
 static void play_again(double at) {
+  if (low_again(resume_sane(at) ? at : 0))
+    return;
   Stream again = P.st;
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
@@ -8499,25 +8502,21 @@ static void on_low_hello(int st, const unsigned char *body, size_t len, void *ud
   set_status(T("Your Stremio server is preparing it…"));
   net_get_timeout(P.url, 45000, on_low_ready, ud);
 }
-/* the same source, from the same place, in lower quality */
-static void low_start(int kind) {
-  if (kind == LOW_NONE)
-    return;
+/* the same source in lower quality, from a place: the list up to bw, or this wide from the viewer's server; name: what
+   the page calls the quality */
+static void low_load(int kind, double at, long bw, int width, const char *name) {
   Stream s = P.st;
-  long bw = P.low.nextBw;
-  int h = P.low.nextH, panel = best_caps() ? best_caps()->maxRes : 0,
-      width =
-          lowq_width(P.low.on == LOW_SERVER && !P.low.noServer ? P.low.width : 0, low_res(P.sname), panel, P.failed);
+  char nm[sizeof P.sname];
+  snprintf(nm, sizeof nm, "%s", name);
   if (LOW.has && !strcmp(LOW.vid, P.vid))
     LOW.tried = 1;
-  prepare(P.vid, place_now(), 1);
+  prepare(P.vid, at, 1);
   P.st = s;
   snprintf(P.saddon, sizeof P.saddon, "%s", s.addon);
+  snprintf(P.sname, sizeof P.sname, "%s", nm);
   P.low.on = kind;
   if (kind == LOW_LIST) {
     P.low.bw = bw;
-    if (h)
-      snprintf(P.sname, sizeof P.sname, "%dp", h);
     if (!hproxy_url(s.url, s.hdrs, s.rhdrs, P.url, sizeof P.url)) {
       fail(T("The lower quality didn’t play either"));
       return;
@@ -8528,12 +8527,33 @@ static void low_start(int kind) {
     return;
   }
   P.low.width = width;
-  snprintf(P.sname, sizeof P.sname, "%s AAC", width > 1280 ? "1080p" : "720p");
   set_status(T("Asking your Stremio server…"));
   char host[32] = "", u[80];
   lan_endpoint(store_get("lanStream", ""), host, sizeof host);
   snprintf(u, sizeof u, "http://%s/settings", host);
   net_get_timeout(u, 6000, on_low_hello, (void *)(uintptr_t)p2pTok); /* (prepare counted it: this load's) */
+}
+static void low_start(int kind) {
+  char name[sizeof P.sname];
+  int panel = best_caps() ? best_caps()->maxRes : 0,
+      width =
+          lowq_width(P.low.on == LOW_SERVER && !P.low.noServer ? P.low.width : 0, low_res(P.sname), panel, P.failed);
+  if (kind == LOW_SERVER)
+    snprintf(name, sizeof name, "%s AAC", width > 1280 ? "1080p" : "720p");
+  else if (P.low.nextH)
+    snprintf(name, sizeof name, "%dp", P.low.nextH);
+  else
+    snprintf(name, sizeof name, "%s", P.sname);
+  if (kind != LOW_NONE)
+    low_load(kind, place_now(), P.low.nextBw, width, name);
+}
+/* what plays, or failed, in lower quality once more in that quality; 0 for a source as it is, and for one the server
+   cannot convert */
+static int low_again(double at) {
+  if (!P.low.on || P.low.noServer == 2)
+    return 0;
+  low_load(P.low.on, at, P.low.bw, P.low.width, P.sname);
+  return 1;
 }
 /* the failure page has buttons on a TV too: the source failed for what the device can play */
 static int low_page(void) {
