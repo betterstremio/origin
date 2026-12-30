@@ -3,6 +3,7 @@
    have them), one that the index does not name (found by reading the film near the playhead), and one packed in a way
    nobody can read. Which are offered, what shows at a time (after a jump too), and how much of the file is asked for.
    */
+#undef pthread_mutex_lock /* (run.sh: the reader's own is test_lock) */
 #include "core/mkvsubs.h"
 #include "core/net.h"
 #include "core/pgs.h"
@@ -12,6 +13,7 @@
 #include <time.h>
 #include <zlib.h>
 
+#define DUR 600
 static int bad;
 #define CHECK(c)                                    \
   do {                                              \
@@ -31,7 +33,21 @@ static int failNext;
 static long cutAt; /* a read that passes here ends here, and the track cutN is chosen during the one after it */
 static MkvSession *cutS;
 static int cutN;
+static int lockAt, endSeen; /* the track cutN is chosen just before the reader's lock number lockAt after endSeen: the
+                               film's last block was read */
+static __thread int reader; /* this is a session's own thread */
 static pthread_mutex_t netMu = PTHREAD_MUTEX_INITIALIZER;
+int test_lock(pthread_mutex_t *m);
+int test_lock(pthread_mutex_t *m) {
+  if (reader) {
+    pthread_mutex_lock(&netMu);
+    int choose = endSeen && lockAt && !--lockAt;
+    pthread_mutex_unlock(&netMu);
+    if (choose)
+      mkv_select(cutS, cutN);
+  }
+  return pthread_mutex_lock(m);
+}
 struct NetRange {
   int x;
 };
@@ -46,7 +62,9 @@ void net_range_strict(NetRange *r, int on) {
 }
 void plat_thread_background(int level) {
   (void)level;
+  reader = 1;
 }
+static long clEnd[DUR / 2]; /* where the Clusters end */
 int net_range_get(NetRange *r, const char *url, long long start, long len, unsigned char **out, long *got,
                   long long *total, int *status, int timeoutMs) {
   (void)r;
@@ -66,6 +84,7 @@ int net_range_get(NetRange *r, const char *url, long long start, long len, unsig
   int choose = cutAt && start >= cutAt && start < cutAt + 64;
   if (choose)
     cutAt = 0;
+  endSeen |= start < clEnd[DUR / 2 - 1] && start + n > clEnd[DUR / 2 - 1] - 60000;
   bytesAsked += fail ? 0 : n;
   reads++;
   pthread_mutex_unlock(&netMu);
@@ -126,9 +145,7 @@ static void str(Buf *o, unsigned id, const char *v) {
   put(o, v, (long)strlen(v));
 }
 enum { PLAIN = 2, ZLIB, STRIPPED, NOINDEX, ODDPACK, TEXT, NTRACK = TEXT };
-#define DUR 600
 #define STEP 4 /* a picture every 4 s, for 2.5 s */
-static long clEnd[DUR / 2]; /* where the Clusters end */
 #define W 900
 #define H 120
 static unsigned char px[W * H];
@@ -453,6 +470,17 @@ static void test_low_buffer(void) { /* the film is not read a second time while 
   CHECK(until_ready(s, N) == 1);
   mkv_close(s);
 }
+static int until_chosen(void) { /* by the reader, at cutAt or lockAt */
+  for (int i = 0, left = 1; i < 600; i++) {
+    pthread_mutex_lock(&netMu);
+    left = cutAt || lockAt;
+    pthread_mutex_unlock(&netMu);
+    if (!left)
+      return 1;
+    ms_sleep(10);
+  }
+  return 0;
+}
 static void test_chosen_midway(void) { /* the track is chosen with half a Cluster read for a line of text */
   enum { N = NOINDEX - 2 };
   MkvPictureAt at;
@@ -466,6 +494,24 @@ static void test_chosen_midway(void) { /* the track is chosen with half a Cluste
   for (int k = 25; k < 28; k++)
     CHECK(until_shows(s, N, k * STEP + 1, &at) == 1 && right(k));
   mkv_close(s);
+}
+static void test_chosen_at_the_end(void) { /* the track is chosen as the reading for the lines of text ends the film */
+  enum { N = NOINDEX - 2 };
+  MkvPictureAt at;
+  build(2);
+  for (int k = 1; k <= 32; k++) { /* (the reader notes the end at its 24th lock) */
+    cutN = N;
+    pthread_mutex_lock(&netMu);
+    endSeen = 0;
+    lockAt = k;
+    MkvSession *s = cutS = mkv_open("http://t/film.mkv", 595, 0);
+    pthread_mutex_unlock(&netMu);
+    mkv_set_pos(s, 595, 90);
+    CHECK(until_chosen());
+    CHECK(until_ready(s, N) == 1);
+    CHECK(shows(s, N, 597, &at) == 1 && right(149));
+    mkv_close(s);
+  }
 }
 static void test_unindexed(void) { /* a track the index does not name */
   enum { N = NOINDEX - 2 };
@@ -572,6 +618,7 @@ int main(void) {
   test_unindexed();
   test_low_buffer();
   test_chosen_midway();
+  test_chosen_at_the_end();
   test_pictures_only();
   ms_sleep(300); /* (the sessions' threads end) */
   free(pic.rgba);

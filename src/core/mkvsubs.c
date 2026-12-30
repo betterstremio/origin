@@ -2599,8 +2599,8 @@ static int scan_read(MkvSession *s, double hi, long chunk) {
                                                             gigabytes between them to narrow into a 32-bit long) */
   if (len <= 0) { /* the end of the file */
     lock(s);
+    s->scanEnd = s->cur.on; /* (off: another track was chosen meanwhile, and nothing is read for it yet) */
     s->cur.on = 0;
-    s->scanEnd = 1;
     unlock(s);
     return NR_OK;
   }

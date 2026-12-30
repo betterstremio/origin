@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; OUT="${OUT:-$ROOT/build}"; mkdir -p
 CF=(-std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$ROOT/src")
 "${CC:-cc}" "${CF[@]}" "$ROOT/tests/pgs/pgs_test.c" "$ROOT/src/core/pgs.c" -o "$OUT/pgs_test" -lm
 "$OUT/pgs_test"
-"${CC:-cc}" "${CF[@]}" -DSB_PICTURE_SUBS=1 $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} "$ROOT/tests/pgs/pgs_mkv_test.c" "$ROOT/src/core/mkvsubs.c" \
+"${CC:-cc}" "${CF[@]}" -DSB_PICTURE_SUBS=1 -Dpthread_mutex_lock=test_lock $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} "$ROOT/tests/pgs/pgs_mkv_test.c" "$ROOT/src/core/mkvsubs.c" \
   "$ROOT/src/core/pgs.c" -lz -lm -lpthread -o "$OUT/pgs_mkv_test" 2>"$OUT/pgs_mkv_test.log" || { cat "$OUT/pgs_mkv_test.log"; exit 1; }
 "$OUT/pgs_mkv_test" 2>"$OUT/pgs_mkv_test.log" || { cat "$OUT/pgs_mkv_test.log"; exit 1; }
 # what shows as the time runs, with the drawing stubbed (the GL header alone: OpenGL's on a Mac, GLES2's elsewhere)
