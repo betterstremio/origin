@@ -2667,7 +2667,7 @@ void settings_ui_size_apply(int pct) {
     pct = 100;
 #if SB_ADAPTIVE_LAYOUT
   gfx_set_ui_zoom(pct < 100 ? pct / 100.0f : 1); /* the canvas again, as a window resize does */
-  img_set_draw_scale(gfx_scale());
+  settings_scale_apply();
   form_safe_refresh();
 #endif
   text_set_zoom(pct > 100 ? pct / 100.0f : 1);
@@ -2703,12 +2703,26 @@ static void screen_fit_set(const char *v) {
   if (form_touch())
     return;
   gfx_set_screen_fit(atoi(v) / 100.0f);
-  img_set_draw_scale(gfx_scale());
+  settings_scale_apply();
 }
 /* Artwork quality: the cards' pictures again, from the addresses it asks for now */
+static float artScale; /* the smallest scale a card on screen may have been made at */
 void settings_art_apply(void) {
+  artScale = gfx_scale();
   img_set_high(sb_art_quality() == SB_ART_HIGH);
   sb_art_applied(img_high_fine());
+}
+/* the drawing's scale moved (a window resized, Interface size, Screen fit): new pictures are made for it. Those there
+   are made again when they were made for a clearly smaller one, and would be soft now; above 1 only High makes finer */
+void settings_scale_apply(void) {
+  if (form_touch())
+    return;
+  float s = gfx_scale(), most = sb_art_quality() == SB_ART_HIGH ? s : 1;
+  img_set_draw_scale(s);
+  if (fminf(s, most) > fminf(artScale, most) * 1.1f)
+    settings_art_apply();
+  else if (s < artScale)
+    artScale = s;
 }
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
