@@ -8,6 +8,9 @@ mkdir -p "$OUT"
   "$ROOT/tests/mkvidx/window_test.c" -lz -lm -lpthread -o "$OUT/window_test"
 "$OUT/window_test"
 "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
+  "$ROOT/tests/mkvidx/order_test.c" -lz -lm -lpthread -o "$OUT/order_test"
+"$OUT/order_test"
+"${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
   "$ROOT/tests/mkvidx/mkvidx_test.c" "$ROOT/src/core/mkvsubs.c" -lz -lm -lpthread -o "$OUT/mkvidx_test"
 "$OUT/mkvidx_test"
 # #404: the reader's wait after a failed read (a timeout, a busy server) and what ends it
