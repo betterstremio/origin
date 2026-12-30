@@ -3140,6 +3140,7 @@ void app_tick(float dt) {
   if (!restricted)
     tick_regular_input_and_page(dt);
   sync_tick();
+  sb_meta_tick();
   partyapp_tick();
   recs_tick();
   anilist_tick();

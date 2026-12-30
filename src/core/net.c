@@ -5,6 +5,7 @@
 #include "core/net.h"
 #include "core/file_read.h"
 #include "core/logurl.h"
+#include "core/slowaddon.h"
 #include "core/update.h"
 #include "core/sbthread.h"
 #include "cJSON.h"
@@ -192,7 +193,8 @@ typedef struct Req {
   char *eff;
   int file; /* net_file: url is a local path */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
-  unsigned long long qAt; /* ms_now() when it was queued */
+  unsigned long long qAt, runAt; /* ms_now() when it was queued, and when a quick worker took it */
+  unsigned long long who; /* (the quick lane) the addon or host it is asked of: slow_who */
   double waitMs; /* how long it waited for a worker (for the [net] lines) */
   int spare; /* made from the reserve (no memory for a new record): given back, not freed */
   struct Req *next;
@@ -235,13 +237,39 @@ static void req_release(Req *r) {
   pthread_mutex_unlock(&mu);
 }
 static int npending;
-#define WORKERS 16
-#define SLOW0 5 /* 0-4: quick requests; 5-7: blocking fallback for the slow lane */
+#define WORKERS 17
+#define SLOW0 6 /* 0-5: quick requests, one addon never on all of them (quick_pop); 6-8: the slow lane's fallback */
 #define BG0                                                                                                          \
-  8 /* 8-15: the previews' lane (stream lookups and link resolving for a card at rest): never the slots a title page \
+  9 /* 9-16: the previews' lane (stream lookups and link resolving for a card at rest): never the slots a title page \
        waits on. Eight, because every addon is asked at once: with two, an addon that never answers held a slot for  \
        its whole timeout and the fast ones waited behind it */
 static Req *inflight[WORKERS];
+/* the addons and hosts the quick lane asked last: whether the last request to each got an answer (under mu) */
+#define NHEARD 32
+static struct {
+  unsigned long long who, at;
+  int good;
+} heard[NHEARD];
+static void heard_note(unsigned long long who, int good) {
+  int k = 0;
+  for (int i = 0; i < NHEARD; i++) {
+    if (heard[i].who == who) {
+      k = i;
+      break;
+    }
+    if (heard[i].at < heard[k].at)
+      k = i;
+  }
+  heard[k].who = who;
+  heard[k].at = ms_now();
+  heard[k].good = good;
+}
+static int heard_good(unsigned long long who) {
+  for (int i = 0; i < NHEARD; i++)
+    if (heard[i].who == who)
+      return heard[i].good;
+  return 0;
+}
 #define SLOW_MAX 32
 typedef struct {
   Req *req; /* published under mu; only the multi thread touches the easy handle and headers */
@@ -640,7 +668,64 @@ static int fix_retry(const char *url) {
 static pthread_mutex_t lkMu = PTHREAD_MUTEX_INITIALIZER;
 static int lkFails, lkWhy;
 static unsigned long long lkAt;
-static void link_note(CURLcode rc, long code) {
+/* the last hosts that could not be reached ("https://host:port/", nothing else of the address): net_link_probe */
+#define LK_HOSTS 4
+static char lkHost[LK_HOSTS][160];
+static int lkNext, lkProbe;
+static char lkGood[sizeof lkHost[0]]; /* the last one on the internet that answered: it tells a lost network from a host
+                                         that is gone */
+static int lkAsk; /* the probes since the last answer */
+static int link_host(const char *url, char *out, size_t cap) {
+  const char *h = url ? strstr(url, "://") : NULL;
+  if (!h)
+    return 0;
+  int scheme = (int)(h - url) + 3, n = (int)strcspn(h += 3, "/?#");
+  for (const char *p; (p = memchr(h, '@', (size_t)n));) { /* (a sign-in in it stays out) */
+    n -= (int)(p + 1 - h);
+    h = p + 1;
+  }
+  return n > 0 && snprintf(out, cap, "%.*s%.*s/", scheme, url, n, h) < (int)cap;
+}
+static int link_at_home(const char *base) { /* (this device or one beside it: they answer without the internet too) */
+  const char *h = strstr(base, "://") + 3;
+  size_t n = strcspn(h, ":/");
+  int a = 0, b = 0;
+  return !strncmp(h, "127.", 4) || !strncmp(h, "10.", 3) || !strncmp(h, "192.168.", 8) || *h == '[' ||
+         (sscanf(h, "172.%d.%d", &a, &b) == 2 && b >= 0 && a >= 16 && a <= 31) || !memchr(h, '.', n) ||
+         (n > 6 && !strncmp(h + n - 6, ".local", 6));
+}
+static void link_host_note(const char *url) { /* (under lkMu) */
+  char s[sizeof lkHost[0]];
+  if (!link_host(url, s, sizeof s))
+    return;
+  for (int i = 0; i < LK_HOSTS; i++)
+    if (!strcmp(lkHost[i], s))
+      return;
+  snprintf(lkHost[lkNext++ % LK_HOSTS], sizeof lkHost[0], "%s", s);
+}
+static void link_good_note(CURL *c) {
+  char *eff = NULL, s[sizeof lkGood];
+  f_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
+  int away = link_host(eff, s, sizeof s) && !link_at_home(s);
+  pthread_mutex_lock(&lkMu);
+  lkAsk = 0;
+  if (away)
+    snprintf(lkGood, sizeof lkGood, "%s", s);
+  pthread_mutex_unlock(&lkMu);
+}
+static void link_note(CURL *c, CURLcode rc, long code) {
+  if (rc == CURLE_OPERATION_TIMEDOUT &&
+      !code) { /* it connected just now, and the server said nothing: the network works,
+                  and one addon that hangs is not taken for a lost connection */
+    long made = 0;
+    double sent = 0;
+    f_easy_getinfo(c, CURLINFO_NUM_CONNECTS, &made);
+    f_easy_getinfo(c, CURLINFO_PRETRANSFER_TIME, &sent);
+    if (made > 0 && sent > 0)
+      return;
+  }
+  if (rc == CURLE_OK && code > 0)
+    link_good_note(c);
   int why = rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_COULDNT_RESOLVE_PROXY ? NET_WHY_NAME
             : rc == CURLE_COULDNT_CONNECT                                         ? NET_WHY_CONNECT
             : rc == CURLE_OPERATION_TIMEDOUT                                      ? NET_WHY_TIMEOUT
@@ -654,6 +739,9 @@ static void link_note(CURLcode rc, long code) {
     lkFails++;
     lkWhy = why;
     lkAt = ms_now();
+    char *eff = NULL;
+    f_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
+    link_host_note(eff);
   }
   pthread_mutex_unlock(&lkMu);
 }
@@ -667,6 +755,24 @@ int net_link_down(void) {
   int d = lkFails >= 2 && ms_now() - lkAt < 90000 ? lkWhy : 0;
   pthread_mutex_unlock(&lkMu);
   return d;
+}
+static void on_probe(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)st; /* (link_note has seen it: any answer at all, 404 too, and the link is no longer down) */
+  (void)b;
+  (void)n;
+  (void)ud;
+}
+void net_link_probe(void) {
+  char u[sizeof lkHost[0]] = "";
+  pthread_mutex_lock(&lkMu);
+  /* (first one that did answer: those that failed may be gone for good, with a network that works) */
+  if (!(lkAsk++ & 1))
+    snprintf(u, sizeof u, "%s", lkGood);
+  for (int i = 0; i < LK_HOSTS && !u[0]; i++)
+    snprintf(u, sizeof u, "%s", lkHost[lkProbe++ % LK_HOSTS]);
+  pthread_mutex_unlock(&lkMu);
+  if (u[0])
+    net_get_timeout(u, 8000, on_probe, NULL);
 }
 int net_host_blocked(void) {
   int r = 0;
@@ -696,7 +802,7 @@ static void net_stats(CURL *c, CURLcode rc, double waitMs) {
   char *pip = NULL;
   f_easy_getinfo(c, CURLINFO_PRIMARY_IP, &pip);
   fix_result(host, rc, code, pip);
-  link_note(rc, code);
+  link_note(c, rc, code);
   int failed = rc != CURLE_OK || code == 0 || code == 429 || code >= 500;
   pthread_mutex_lock(&mu);
   if (netLog < 0)
@@ -941,6 +1047,55 @@ static Req *pop_req(Req **head, Req **tail) { /* under mu, with a nonempty queue
   r->next = NULL;
   return r;
 }
+/* the next quick request that may start (slow_may_start), the oldest first: the ones of an addon that holds its share
+   of the workers wait, and the ones behind them go by. NULL: none may. Under mu */
+static Req *quick_pop(void) {
+  unsigned long long now = ms_now();
+  int idle = 0;
+  for (int i = 0; i < SLOW0; i++)
+    idle += !inflight[i];
+  for (Req *r = queue, *prev = NULL; r; prev = r, r = r->next) {
+    int fresh = 0, stuck = 0;
+    for (int i = 0; i < SLOW0; i++)
+      if (inflight[i] && inflight[i]->who == r->who) {
+        if (now - inflight[i]->runAt < SLOW_S * 1000)
+          fresh++;
+        else
+          stuck++;
+      }
+    if (!slow_may_start(idle, fresh, stuck, heard_good(r->who)))
+      continue;
+    if (!prev)
+      return pop_req(&queue, &queueTail);
+    prev->next = r->next;
+    if (queueTail == r)
+      queueTail = prev;
+    r->next = NULL;
+    return r;
+  }
+  return NULL;
+}
+static Req *quick_wait(void) { /* under mu */
+  for (;;) {
+    Req *r = quick_pop();
+    if (r) {
+      r->runAt = ms_now();
+      return r;
+    }
+    if (!queue) {
+      pthread_cond_wait(&cv, &mu);
+      continue;
+    }
+    struct timespec t; /* (one may start when another has run for SLOW_S: nobody signals that) */
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_nsec += 250 * 1000000L;
+    if (t.tv_nsec >= 1000000000L) {
+      t.tv_nsec -= 1000000000L;
+      t.tv_sec++;
+    }
+    pthread_cond_timedwait(&cv, &mu, &t);
+  }
+}
 static void finish_req(Req *r) { /* under mu */
   r->next = NULL;
   if (finishedTail)
@@ -1017,16 +1172,13 @@ static void *worker(void *arg) {
     else if (slot >= SLOW0)
       while (!slowQ)
         pthread_cond_wait(&slowCv, &mu);
-    else
-      while (!queue)
-        pthread_cond_wait(&cv, &mu);
     Req *r;
     if (slot >= BG0)
       r = pop_req(&bgQ, &bgTail);
     else if (slot >= SLOW0)
       r = pop_req(&slowQ, &slowTail);
     else
-      r = pop_req(&queue, &queueTail);
+      r = quick_wait();
     inflight[slot] = r;
     pthread_mutex_unlock(&mu);
     if (!is_cancelled(r)) {
@@ -1036,6 +1188,12 @@ static void *worker(void *arg) {
     }
     pthread_mutex_lock(&mu);
     inflight[slot] = NULL;
+    if (slot < SLOW0) {
+      if (!r->cancelled)
+        heard_note(r->who, r->status > 0);
+      if (queue)
+        pthread_cond_broadcast(&cv); /* (more than one may start now) */
+    }
     finish_req(r);
     pthread_mutex_unlock(&mu);
   }
@@ -1386,6 +1544,7 @@ static void push_req(Req *r) { /* under mu */
     slowTail = r;
     pthread_cond_signal(&slowCv);
   } else {
+    r->who = slow_who(r->url);
     if (queueTail)
       queueTail->next = r;
     else
@@ -1894,7 +2053,7 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
       url_host(url, h, sizeof h);
       fix_result(h, rc, code, pip); /* (net_stats does this for kept handles) */
     }
-    link_note(rc, code);
+    link_note(c, rc, code);
     f_easy_cleanup(c);
   }
   if (hs)
