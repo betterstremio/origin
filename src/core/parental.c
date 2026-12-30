@@ -129,12 +129,13 @@ static void on_net(int st, const unsigned char *body, size_t len, void *ud) {
         }
         break;
       }
+  int answered = cJSON_IsObject(j);
   net_json_free(j);
   fprintf(stderr, "[parental] %s: status %d, %d categories\n", a->id, st, g.n);
-  if (st == 200) {
+  if (answered) {
     keep(a->id, &g);
     disk_write(a->id, &g);
-  } /* (a failure is not kept: asked again next time) */
+  } /* (a failure, or a web page in place of the answer, is not kept: asked again next time) */
   for (Ask **pp = &flying; *pp; pp = &(*pp)->next)
     if (*pp == a) {
       *pp = a->next;

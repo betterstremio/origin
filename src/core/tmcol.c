@@ -110,14 +110,31 @@ unsigned tmcol_search(const char *query, const char *lang, TmcolCb cb, void *ud)
 typedef struct {
   int id;
   char title[256], date[16], poster[64], imdb[16];
+  int missed; /* its id got no answer */
 } Film;
 typedef struct {
   TmcolCb cb;
   void *ud;
   Film f[TMCOL_MAX_FILMS];
-  int n, pending;
+  int n, pending, again;
 } OpenReq;
+static void ask_ids(OpenReq *o);
 static void finish(OpenReq *o) {
+  int missed = 0, have = 0;
+  for (int i = 0; i < o->n; i++) {
+    missed += o->f[i].missed;
+    have += o->f[i].imdb[0] != 0;
+  }
+  if (missed && !o->again) { /* all are asked at once: TMDB may turn some away. Those once more */
+    o->again = 1;
+    ask_ids(o);
+    return;
+  }
+  if (missed && !have) { /* no answer at all is no empty collection */
+    o->cb(NULL, o->ud);
+    free(o);
+    return;
+  }
   ItemList *l = calloc(1, sizeof *l);
   if (l)
     l->items = calloc(o->n ? (size_t)o->n : 1, sizeof(Item));
@@ -152,10 +169,35 @@ static void on_ids(int st, const unsigned char *body, size_t len, void *ud) {
   int i = q->i;
   free(q);
   cJSON *j = st == 200 ? net_json(body) : NULL;
+  o->f[i].missed = !cJSON_IsObject(j) && st != 404 && st != -1;
   const char *im = js_str(j, "imdb_id", "");
   if (im[0] == 't' && im[1] == 't' && strlen(im) < sizeof o->f[i].imdb)
     snprintf(o->f[i].imdb, sizeof o->f[i].imdb, "%s", im);
   net_json_free(j);
+  if (--o->pending == 0)
+    finish(o);
+}
+/* each film's IMDb id; the second time only of those that got no answer */
+static void ask_ids(OpenReq *o) {
+  int n = o->n, again = o->again;
+  o->pending = n + 1; /* the extra one is this loop's: an answer that comes at once must not end it early */
+  for (int i = 0; i < n; i++) {
+    if (again && !o->f[i].missed) {
+      o->pending--;
+      continue;
+    }
+    IdReq *q = malloc(sizeof *q);
+    char path[48];
+    snprintf(path, sizeof path, "/movie/%d/external_ids", o->f[i].id);
+    if (q) {
+      q->o = o;
+      q->i = i;
+      if (tmdb_request(path, on_ids, q))
+        continue;
+      free(q);
+    }
+    o->pending--; /* not asked: this film stays without an id */
+  }
   if (--o->pending == 0)
     finish(o);
 }
@@ -217,22 +259,7 @@ static void on_collection(int st, const unsigned char *body, size_t len, void *u
     }
     o->f[k] = t;
   }
-  o->pending = o->n + 1; /* the extra one is this loop's: an answer that comes at once must not end it early */
-  for (int i = 0; i < o->n; i++) {
-    IdReq *q = malloc(sizeof *q);
-    char path[48];
-    snprintf(path, sizeof path, "/movie/%d/external_ids", o->f[i].id);
-    if (q) {
-      q->o = o;
-      q->i = i;
-      if (tmdb_request(path, on_ids, q))
-        continue;
-      free(q);
-    }
-    o->pending--; /* not asked: this film stays without an id */
-  }
-  if (--o->pending == 0)
-    finish(o);
+  ask_ids(o);
 }
 void tmcol_open(int tmdbId, const char *lang, TmcolCb cb, void *ud) {
   char lg[16], path[64];

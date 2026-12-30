@@ -57,6 +57,7 @@ int tmdb_wanted(const char *id); /* the UI is not English, there is a key, and i
    or when lookups are off. light = 1 for rows (no episodes); 0 for a title page (a series' episodes too). */
 const TmdbLoc *tmdb_loc(const char *type, const char *id, int light);
 int tmdb_state(const char *type, const char *id, int light); /* TMDB_OFF / PENDING / READY / NONE; asks too */
+int tmdb_part(const char *id); /* a page's lookup came with a season missing: the rest is asked for in a while */
 void tmdb_first(const char *type, const char *id, int light); /* the focused title goes ahead of the queue */
 
 /* the wait pattern: a screen keeps one TmdbWait per thing it holds back (the focused card, the hero, the page).
