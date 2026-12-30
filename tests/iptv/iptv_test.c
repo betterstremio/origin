@@ -156,7 +156,9 @@ static void caps(void) {
   int n = parse(t, &l);
   CHECK(n == IPTV_MAX_CHANNELS && l.n == IPTV_MAX_CHANNELS && l.truncated);
   CHECK(l.ngroups == 41); /* 40 and the empty one */
-  CHECK(!strcmp(iptv_name(&l, IPTV_MAX_CHANNELS - 1), "Channel 19999"));
+  char last[32];
+  snprintf(last, sizeof last, "Channel %d", IPTV_MAX_CHANNELS - 1);
+  CHECK(!strcmp(iptv_name(&l, IPTV_MAX_CHANNELS - 1), last));
   iptv_free(&l);
   free(t);
   /* a text past the byte cap: its start is read, cut at a line end */

@@ -16,7 +16,10 @@ const LiveShow *live_on_now(const LiveShow *s, int n, time_t now);
 const LiveShow *live_up_next(const LiveShow *s, int n, time_t now);
 float live_progress(time_t start, time_t stop, time_t now); /* 0..1 of the way through it */
 
-/* a row's title "Sports · My playlist": its name, and where it comes from ("" when it does not say) */
+/* a row's title "Sports · My playlist": its name, and where it comes from ("" when it does not say). The name may have
+   a " · " of its own ("ES · Sports"), so the last one parts them; live_title_make leaves none in where it comes from,
+   and cuts a name that is too long rather than that */
+void live_title_make(char *out, size_t cap, const char *name, const char *from);
 void live_title(const char *title, char *name, size_t cap, const char **from);
 
 /* The chips: All, the favourites (when there are any), then each category once, in the order of the rows. Rows of one

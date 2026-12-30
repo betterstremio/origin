@@ -9,7 +9,7 @@
 #include "core/stremio.h"
 #include "core/iptv_guide.h"
 
-#define IPTV_MAX_LISTS 3 /* each can hold 20 000 channels, kept in memory once it is used */
+#define IPTV_MAX_LISTS 3 /* each can hold 50 000 channels, kept in memory once it is used */
 #define IPTV_NAME_MAX 64
 
 /* what Settings may show of a playlist (never its address) */
@@ -21,7 +21,8 @@ typedef struct {
   int state; /* IPTV_OK, or why the last fetch failed */
   int truncated; /* more channels than are kept */
 } IptvInfo;
-enum { IPTV_OK = 0, IPTV_NEW, IPTV_NO_ANSWER, IPTV_NOT_A_LIST };
+enum { IPTV_OK = 0, IPTV_NEW, IPTV_NO_ANSWER, IPTV_NOT_A_LIST, IPTV_REFUSED };
+const char *iptv_state_words(int state); /* the same for the viewer ("" for IPTV_OK) */
 
 int iptv_count(void);
 int iptv_info(int i, IptvInfo *out); /* 1 when there is a playlist i */
@@ -75,8 +76,38 @@ int iptv_channel_facts(const char *channelId, char *group, size_t gcap, char *li
 int iptv_channel_favorite(const char *channelId, int set);
 
 /* ---- Live TV ---- */
-/* the rows of the Live TV tab for the playlists: want is the tab's choice of source ("" all, "iptv:<id>" one playlist;
-   anything else names an addon and gives none). At most max rows, in out[0..]; the count */
+/* The categories of the Live TV tab: want is the tab's choice of source ("" all, "iptv:<id>" one playlist; anything
+   else names an addon and gives none). A big playlist has hundreds of categories and tens of thousands of channels: a
+   category only knows where its channels are, and a channel is made when it is asked for. A category stays usable when
+   its playlist changes, is locked or goes: it follows the change (or has no channels any more) */
+typedef struct {
+  char title[200]; /* "Sports \xc2\xb7 My playlist" (core/livetv.h) */
+  int fav, loading; /* the favourites; a playlist that was not read yet, on its way */
+  int n; /* its channels (iptv_cat_n looks again) */
+  int col; /* whoever shows it: the channel the viewer is on */
+  /* where they are (core/iptv_lists.c) */
+  char list[9], only[9]; /* "": the channels may be of several playlists, or of the one in only */
+  int g, *at, cap;
+  unsigned long long key;
+  unsigned rev;
+} IptvCat;
+int iptv_cats(const char *want, IptvCat **out); /* how many; iptv_cats_free when done */
+void iptv_cats_free(IptvCat *c, int n);
+int iptv_cat_n(IptvCat *c);
+int iptv_cat_item(IptvCat *c, int pos, Item *out);
+int iptv_cat_find(IptvCat *c, const char *channelId); /* the channel's place in it, or -1 */
+/* the channel step places after this one in its own category, going round at the ends; 0 when there is no other */
+int iptv_neighbour(const char *channelId, int step, Item *out);
+/* why the tab has no channel of a playlist: a line for each one that shows none ("" when there is nothing to say) */
+void iptv_why_empty(const char *want, char *out, size_t cap);
+/* The channels whose name holds every word of q (or whose number it is), the names that begin with it first: of every
+   playlist that is not locked, the hidden ones left out. A search is asked as a catalogue is: iptv_search_url is its
+   address, and cb gets at most n channels on a later frame (see iptv_catalog) */
+void iptv_search_url(const char *q, char *out, size_t cap);
+int iptv_is_search(const char *url);
+void iptv_search(const char *url, int n, void (*cb)(ItemList *list, int cached, void *ud), void *ud);
+unsigned iptv_channels_rev(void); /* changes when a search may find other channels (not with the minute) */
+/* the same as rows of a catalogue each. At most max rows, in out[0..]; the count */
 int iptv_live_defs(CatalogDef *out, int max, const char *want);
 int iptv_is_def(const char *url); /* a row's address that is one of these (not a network address) */
 /* the channels of a row (its address: CatalogDef.url) from item skip on, up to n: cb gets them on a later frame

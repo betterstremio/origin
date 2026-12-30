@@ -7,6 +7,7 @@
 #include "core/httpd.h"
 #include "core/i18n.h"
 #include "core/json.h"
+#include "core/livetv.h"
 #include "core/net.h"
 #include "core/sbthread.h"
 #include "core/store.h"
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #define REFRESH_S (12 * 3600) /* a playlist is fetched again after this long */
@@ -38,7 +40,9 @@ typedef struct {
   time_t guideDue;
   unsigned guidePending;
   int *channels, groups[IPTV_MAX_GROUPS], start[IPTV_MAX_GROUPS], ng;
+  int *shown, nshown[IPTV_MAX_GROUPS]; /* channels without the hidden ones: a category's begin where they do there */
   int loaded, diskTried, busy, state, force; /* force: fetched again though Live TV is off */
+  int wanted; /* the Live TV tab is up and waits for it: its first read does not wait for the app's start to be over */
   uint64_t shape; /* a hash of its channels' ids, names and categories (not their addresses) */
 } PL;
 static PL lists[IPTV_MAX_LISTS];
@@ -280,6 +284,20 @@ static int group_hidden(const PL *L, int g) {
   order_key(&L->data, 1, g, key);
   return js_bool(L->prefs, key, 0);
 }
+static void index_shown(PL *L) {
+  const IptvList *d = &L->data;
+  free(L->shown);
+  L->shown = L->channels && d->n ? malloc((size_t)d->n * sizeof *L->shown) : NULL;
+  for (int g = 0; L->shown && g < d->ngroups; g++) {
+    int n = 0;
+    for (int j = 0; j < d->groupCount[g]; j++) {
+      int i = L->channels[L->start[g] + j];
+      if (!js_bool(channel_pref(L, i), "hidden", 0))
+        L->shown[L->start[g] + n++] = i;
+    }
+    L->nshown[g] = n;
+  }
+}
 static int save_pref(PL *L, const char *key, cJSON *value) {
   if (!value)
     return 0;
@@ -297,6 +315,7 @@ static int save_pref(PL *L, const char *key, cJSON *value) {
   }
   cJSON_Delete(old);
   index_preferences(L);
+  index_shown(L);
   gen++;
   metaRev++;
   return 1;
@@ -469,8 +488,10 @@ static void rebuild_order(PL *L) {
     off += d->groupCount[g];
   }
   apply_row(L, 1, L->groups, L->ng, js_str(L->order, "groups", ""));
-  if (!L->channels)
+  if (!L->channels) {
+    index_shown(L);
     return;
+  }
   for (int i = 0; i < d->n; i++)
     L->channels[pos[d->ch[i].group]++] = i;
   for (int g = 0; g < d->ngroups; g++) {
@@ -478,6 +499,7 @@ static void rebuild_order(PL *L) {
     order_key(d, 1, g, key);
     apply_row(L, 0, L->channels + L->start[g], d->groupCount[g], js_str(L->order, key, ""));
   }
+  index_shown(L);
 }
 static int load(PL *L) {
   if (L->loaded || L->diskTried)
@@ -861,10 +883,16 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
     }
     iptv_free(&nl);
     st = n < 0 ? IPTV_NO_ANSWER : IPTV_NOT_A_LIST;
-  }
+  } else if (status == 401 || status == 403)
+    st = IPTV_REFUSED; /* (an account that ran out, mostly) */
   L->state = st;
   L->nextTry = now + RETRY_S;
-  fprintf(stderr, "[iptv] a playlist could not be read (%s%s)\n", status == 200 ? "not a playlist" : "no answer",
+  if (!L->loaded)
+    gen++; /* (Live TV says why instead of waiting) */
+  fprintf(stderr, "[iptv] a playlist could not be read (%s%s)\n",
+          status == 200        ? "not a playlist"
+          : st == IPTV_REFUSED ? "refused"
+                               : "no answer",
           L->loaded ? ", the kept copy stays" : "");
   flush_waits(L);
 }
@@ -881,7 +909,7 @@ static void start_fetch(PL *L) {
   if (!id)
     return;
   L->busy = 1;
-  L->force = 0;
+  L->force = L->wanted = 0;
   /* a playlist over the limit: its start, one byte more than iptv_parse reads, so that it knows to cut at a line end
      (an Xtream get.php list holds the films and series too, and is often larger) */
   if (!net_get_bg_start(L->url, FETCH_MS, IPTV_MAX_BYTES + 1, on_fetch, id)) {
@@ -889,6 +917,7 @@ static void start_fetch(PL *L) {
     L->busy = 0;
     L->state = IPTV_NO_ANSWER;
     L->nextTry = time(NULL) + RETRY_S;
+    gen += !L->loaded;
     flush_waits(L);
   }
 }
@@ -993,6 +1022,7 @@ void iptv_remove(const char *id) {
     if (L->loaded)
       iptv_free(&L->data);
     free(L->channels);
+    free(L->shown);
     cJSON_Delete(L->order);
     cJSON_Delete(L->prefs);
     free(L->byChannel);
@@ -1010,6 +1040,13 @@ void iptv_remove(const char *id) {
 int iptv_count(void) {
   init();
   return nlists;
+}
+const char *iptv_state_words(int state) {
+  return state == IPTV_NO_ANSWER    ? T("Could not reach it")
+         : state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
+         : state == IPTV_REFUSED    ? T("Its server refused it: the account may have expired")
+         : state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
+                                    : "";
 }
 int iptv_info(int i, IptvInfo *out) {
   init();
@@ -1111,11 +1148,12 @@ unsigned iptv_tick(int busy) {
   guide_take();
   if (saveDue > 0 && (app_idle() > 1.5f || app_now() > saveDue))
     save_lists();
-  if (!busy && nlists && app_now() > 15 && !fetching()) {
+  if (!busy && nlists && !fetching()) {
     int wanted = looked || !whenAsked;
     time_t now = time(NULL);
     static time_t minute;
-    for (int i = 0; i < nlists; i++) {
+    int started = app_now() > 15;
+    for (int i = 0; started && i < nlists; i++) {
       if (now >= lists[i].guideDue && lists[i].prefs && wanted)
         guide_fetch(&lists[i]);
       if (lists[i].guide && minute != now / 60) {
@@ -1127,7 +1165,8 @@ unsigned iptv_tick(int busy) {
     }
     int liveOn = !strcmp(store_get("liveTab", "false"), "true");
     for (int i = 0; i < nlists; i++)
-      if (now >= lists[i].nextTry && (!lists[i].at || (liveOn && wanted) || lists[i].force)) {
+      if (now >= lists[i].nextTry && (started || lists[i].wanted) &&
+          (!lists[i].at || (liveOn && (wanted || lists[i].wanted)) || lists[i].force)) {
         start_fetch(&lists[i]);
         break; /* one at a time: the text and its channels are big */
       }
@@ -1162,18 +1201,289 @@ static void make_def(CatalogDef *d, const char *id, int gi, const char *title) {
   snprintf(d->key, sizeof d->key, "iptv_%s_%d", id, gi);
   d->skip = 1;
 }
-int iptv_live_defs(CatalogDef *out, int max, const char *want) {
+/* the tab's choice of source: 1 when playlists are part of it; only: the one it names, -1 for all */
+static int source_of(const char *want, int *only) {
   init();
-  int only = -1;
-  if (!want)
-    want = "";
-  if (!strncmp(want, "iptv:", 5)) {
-    for (int i = 0; i < nlists; i++)
-      if (!strcmp(lists[i].id, want + 5))
-        only = i;
-    if (only < 0)
+  *only = -1;
+  if (!want || !*want)
+    return 1;
+  for (int i = 0; i < nlists && !strncmp(want, "iptv:", 5); i++)
+    if (!strcmp(lists[i].id, want + 5))
+      *only = i;
+  return *only >= 0;
+}
+
+/* ---- the tab's categories: where their channels are ---- */
+#define AT_LIST \
+  0x1000000 /* a place in a category of several playlists: the playlist's number times this, and the channel */
+static uint64_t text_key(const char *s) {
+  return fnv(FNV0, s, strlen(s));
+}
+static int open_list(const PL *L) {
+  return !locked(L) && L->loaded && L->shown;
+}
+static int cat_put(IptvCat *c, int at) {
+  if (c->n == c->cap) {
+    int cap = c->cap ? c->cap * 2 : 32;
+    int *p = realloc(c->at, (size_t)cap * sizeof *p);
+    if (!p)
       return 0;
-  } else if (*want)
+    c->at = p;
+    c->cap = cap;
+  }
+  c->at[c->n++] = at;
+  return 1;
+}
+/* finds the category's channels again when a playlist changed (its channels, what the viewer chose, its PIN) */
+static void cat_bind(IptvCat *c) {
+  if (c->rev == iptv_channels_rev())
+    return;
+  c->rev = iptv_channels_rev();
+  c->n = 0;
+  if (*c->list) {
+    const PL *L = find(c->list);
+    for (int g = 0; L && open_list(L) && g < L->data.ngroups; g++)
+      if (text_key(iptv_group_name(&L->data, g)) == c->key) {
+        c->g = g;
+        c->n = group_hidden(L, g) ? 0 : L->nshown[g];
+        return;
+      }
+    return;
+  }
+  for (int p = 0; p < nlists; p++) {
+    const PL *L = &lists[p];
+    if ((*c->only && strcmp(c->only, L->id)) || !open_list(L) || !L->byChannel)
+      continue;
+    for (int k = 0; k < L->ng; k++) {
+      int g = L->groups[k];
+      for (int j = 0, hid = group_hidden(L, g); !hid && j < L->nshown[g]; j++) {
+        int i = L->shown[L->start[g] + j];
+        if (channel_pref(L, i) && in_row(L, i, c->g) && !cat_put(c, p * AT_LIST + i))
+          return;
+      }
+    }
+  }
+}
+static IptvCat *cat_new(IptvCat **out, int *n, int *cap) {
+  if (*n == *cap) {
+    int nc = *cap ? *cap * 2 : 64;
+    IptvCat *p = realloc(*out, (size_t)nc * sizeof *p);
+    if (!p)
+      return NULL;
+    *out = p;
+    *cap = nc;
+  }
+  IptvCat *c = &(*out)[(*n)++];
+  memset(c, 0, sizeof *c);
+  c->rev = iptv_channels_rev() - 1; /* (not looked for yet) */
+  return c;
+}
+int iptv_cats(const char *want, IptvCat **out) {
+  int only, n = 0, cap = 0;
+  IptvCat *c;
+  *out = NULL;
+  if (!source_of(want, &only))
+    return 0;
+  for (int i = 0; i < nlists; i++)
+    if ((only < 0 || i == only) && !locked(&lists[i]))
+      load(&lists[i]);
+  /* the favourites, and the viewer's own categories, first: one name over several playlists is one category */
+  for (int fav = 1; fav >= 0; fav--)
+    for (int p = 0; p < nlists; p++) {
+      const PL *L = &lists[p];
+      if ((only >= 0 && p != only) || !open_list(L) || !L->byChannel)
+        continue;
+      for (int k = 0; k < L->ng; k++) {
+        int g = L->groups[k];
+        for (int j = 0, hid = group_hidden(L, g); !hid && j < L->nshown[g]; j++) {
+          const cJSON *pref = channel_pref(L, L->shown[L->start[g] + j]);
+          const char *name = !pref ? "" : fav ? (js_bool(pref, "favorite", 0) ? "*" : "") : js_str(pref, "folder", "");
+          int row = !*name ? 0 : fav ? FAVORITES_ROW : folder_row(name), f = 0;
+          while (row && f < n && (*out)[f].g != row)
+            f++;
+          if (!row || f < n)
+            continue;
+          if (!(c = cat_new(out, &n, &cap)))
+            return n;
+          c->g = row;
+          c->fav = fav;
+          snprintf(c->only, sizeof c->only, "%s", only < 0 ? "" : lists[only].id);
+          live_title_make(c->title, sizeof c->title, fav ? T("Favorites") : name, "");
+          iptv_cat_n(c);
+        }
+      }
+    }
+  for (int i = 0; i < nlists; i++) {
+    PL *L = &lists[i];
+    if ((only >= 0 && i != only) || locked(L))
+      continue;
+    if (!L->loaded) { /* not read yet: a place for it while it is on its way */
+      L->wanted = 1;
+      if ((!L->busy && time(NULL) < L->nextTry) || !(c = cat_new(out, &n, &cap)))
+        continue;
+      snprintf(c->list, sizeof c->list, "%s", L->id);
+      c->loading = 1;
+      live_title_make(c->title, sizeof c->title, L->name, "");
+      continue;
+    }
+    for (int k = 0; k < L->ng; k++) {
+      const char *name = iptv_group_name(&L->data, L->groups[k]);
+      if (!(c = cat_new(out, &n, &cap)))
+        return n;
+      snprintf(c->list, sizeof c->list, "%s", L->id);
+      c->key = text_key(name);
+      if (L->data.ngroups <= 1) /* (no categories: the playlist itself) */
+        live_title_make(c->title, sizeof c->title, L->name, "");
+      else
+        live_title_make(c->title, sizeof c->title, *name ? name : T("Channels"), L->name);
+      if (!iptv_cat_n(c))
+        n--; /* (hidden, or all its channels are) */
+    }
+  }
+  return n;
+}
+void iptv_cats_free(IptvCat *c, int n) {
+  for (int i = 0; i < n; i++)
+    free(c[i].at);
+  free(c);
+}
+int iptv_cat_n(IptvCat *c) {
+  cat_bind(c);
+  return c->n;
+}
+int iptv_cat_item(IptvCat *c, int pos, Item *out) {
+  if (pos < 0 || pos >= iptv_cat_n(c))
+    return 0;
+  const PL *L = *c->list ? find(c->list) : &lists[c->at[pos] / AT_LIST];
+  fill_item(out, L, *c->list ? L->shown[L->start[c->g] + pos] : c->at[pos] % AT_LIST);
+  return 1;
+}
+/* a channel among those its own category shows, or -1 */
+static int place_of(const PL *L, int i) {
+  int g = L->data.ch[i].group;
+  if (!L->shown || group_hidden(L, g))
+    return -1;
+  for (int j = 0; j < L->nshown[g]; j++)
+    if (L->shown[L->start[g] + j] == i)
+      return j;
+  return -1;
+}
+int iptv_cat_find(IptvCat *c, const char *channelId) {
+  int i;
+  const PL *L = channel_of(channelId, &i);
+  if (!L || (*c->list && strcmp(c->list, L->id)))
+    return -1;
+  int n = iptv_cat_n(c);
+  if (*c->list)
+    return n && L->data.ch[i].group == c->g ? place_of(L, i) : -1;
+  for (int j = 0, at = (int)(L - lists) * AT_LIST + i; j < n; j++)
+    if (c->at[j] == at)
+      return j;
+  return -1;
+}
+int iptv_neighbour(const char *channelId, int step, Item *out) {
+  int i;
+  const PL *L = channel_of(channelId, &i);
+  int at = L ? place_of(L, i) : -1, g = at < 0 ? 0 : L->data.ch[i].group, n = at < 0 ? 0 : L->nshown[g];
+  if (n < 2)
+    return 0;
+  if (out)
+    fill_item(out, L, L->shown[L->start[g] + ((at + step) % n + n) % n]);
+  return 1;
+}
+void iptv_why_empty(const char *want, char *out, size_t cap) {
+  int only;
+  size_t o = 0;
+  if (cap)
+    *out = 0;
+  if (!source_of(want, &only))
+    return;
+  for (int i = 0; i < nlists && o < cap; i++) {
+    const PL *L = &lists[i];
+    if ((only >= 0 && i != only) || open_list(L))
+      continue;
+    int n;
+    if (locked(L))
+      n = snprintf(out + o, cap - o, "%s%s", o ? "\n" : "",
+                   T1("{name} is locked. Its PIN is asked in Settings, under Keys.", "name", L->name));
+    else
+      n = snprintf(out + o, cap - o, "%s%s: %s", o ? "\n" : "", L->name,
+                   iptv_state_words(L->busy ? IPTV_NEW : L->state));
+    o += n > 0 ? (size_t)n : 0;
+  }
+}
+/* ---- searching them ---- */
+#define SEARCH_URL "iptv:?"
+#define SEARCH_MOST 60
+void iptv_search_url(const char *q, char *out, size_t cap) {
+  snprintf(out, cap, SEARCH_URL "%s", q);
+}
+int iptv_is_search(const char *url) {
+  return url && !strncmp(url, SEARCH_URL, sizeof SEARCH_URL - 1);
+}
+unsigned iptv_channels_rev(void) {
+  return gen - clockGen;
+}
+/* 0 when a word of q is not in the name; 1 when they all are, 2 when one of them begins a word, 3 when q begins it */
+static int name_rank(const char *name, const char *q) {
+  int rank = strncasecmp(name, q, strlen(q)) ? 1 : 3;
+  for (const char *w = q; *w;) {
+    size_t n = strcspn(w, " ");
+    const char *p = name;
+    while (*p && strncasecmp(p, w, n))
+      p++;
+    if (!*p)
+      return 0;
+    if (rank < 2 && (p == name || p[-1] == ' '))
+      rank = 2;
+    w += n;
+    w += strspn(w, " ");
+  }
+  return rank;
+}
+void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), void *ud) {
+  char q[128];
+  const char *s = url + sizeof SEARCH_URL - 1;
+  s += strspn(s, " ");
+  snprintf(q, sizeof q, "%s", s);
+  for (size_t k = strlen(q); k && q[k - 1] == ' ';)
+    q[--k] = 0;
+  int number = strspn(q, "0123456789") == strlen(q) ? atoi(q) : 0;
+  int hit[3][SEARCH_MOST], nh[3] = { 0 }; /* the best first; a name of one word or two is found in one look at each */
+  ItemList *l = calloc(1, sizeof *l);
+  if (n > SEARCH_MOST)
+    n = SEARCH_MOST;
+  if (l && n > 0 && !(l->items = calloc((size_t)n, sizeof(Item)))) {
+    free(l);
+    l = NULL;
+  }
+  init();
+  for (int p = 0; l && *q && p < nlists; p++) {
+    PL *L = &lists[p];
+    if (!locked(L))
+      load(L);
+    for (int k = 0; open_list(L) && k < L->ng; k++) {
+      int g = L->groups[k];
+      for (int j = 0, hid = group_hidden(L, g); !hid && j < L->nshown[g]; j++) {
+        int i = L->shown[L->start[g] + j], r = name_rank(iptv_name(&L->data, i), q);
+        if (number && (int)js_num(channel_pref(L, i), "number", 0) == number)
+          r = 3;
+        if (r && nh[3 - r] < n)
+          hit[3 - r][nh[3 - r]++] = p * AT_LIST + i;
+      }
+    }
+  }
+  for (int r = 0; l && r < 3; r++)
+    for (int j = 0; j < nh[r] && l->n < n; j++)
+      fill_item(&l->items[l->n++], &lists[hit[r][j] / AT_LIST], hit[r][j] % AT_LIST);
+  if (l)
+    l->total = l->n;
+  deliver(l, 0, cb, ud);
+}
+
+int iptv_live_defs(CatalogDef *out, int max, const char *want) {
+  int only;
+  if (!source_of(want, &only))
     return 0;
   int n = 0, left = only >= 0 ? 1 : nlists;
   /* Reserve the first rows for favorites and user categories. */
@@ -1233,7 +1543,7 @@ int iptv_live_defs(CatalogDef *out, int max, const char *want) {
         continue;
       room--;
       const char *gn = iptv_group_name(&L->data, g);
-      snprintf(title, sizeof title, "%s \xc2\xb7 %s", *gn ? gn : T("Channels"), L->name);
+      live_title_make(title, sizeof title, *gn ? gn : T("Channels"), L->name);
       make_def(&out[n++], L->id, g, title);
     }
   }

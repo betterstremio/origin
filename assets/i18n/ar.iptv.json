@@ -1,6 +1,8 @@
 {
   "Updating…": "جارٍ التحديث…",
   "Could not reach it": "تعذّر الوصول إليها",
+  "Its server refused it: the account may have expired": "رفضها خادمها: قد يكون الحساب منتهي الصلاحية",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} مقفلة. يُطلب رمز PIN الخاص بها في الإعدادات، ضمن المفاتيح.",
   "That link is not a playlist": "هذا الرابط ليس قائمة تشغيل",
   "Getting its channels…": "جارٍ جلب قنواتها…",
   "Channels: {n}": "القنوات: {n}",

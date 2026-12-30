@@ -16,6 +16,8 @@
 #include "core/httpd.h"
 #include "core/tmdb.h"
 #include "core/tmcol.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include "ui/qr.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -27,7 +29,7 @@
 
 #define SKEYS SEARCH_KEYS
 #define NK SEARCH_NK
-#define SMAX 24
+#define SMAX 60 /* channels; anything else: smax() */
 #define NCAT 32 /* (on_cat's token keeps the catalog's number in 5 bits) */
 #define SGC 4
 #define SROWH 456.0f /* the scroll step per row (the web's; its rows lie 420 apart) */
@@ -40,7 +42,14 @@
    the session (not across restarts) */
 static int liveOnly; /* SEARCH_LIVE, or SEARCH_VIDEOS: the same page over the Videos tab's catalogues; 0 everything */
 static int chipScope = SEARCH_LIVE; /* which of the two the chip turns on: the one Search was last opened from */
-static unsigned channelSearchSerial;
+static unsigned channelSearchSerial; /* scope_rev() when the catalogs were asked */
+static int smax(void) {
+  return liveOnly == SEARCH_LIVE ? SMAX : 24;
+}
+/* it changes when an answer kept may be wrong now: the addons (for channels), the playlists' channels or a PIN */
+static unsigned scope_rev(void) {
+  return (liveOnly ? store_serial() : 0) + iptv_channels_rev() * 65599u;
+}
 #define LV_W 360.0f
 #define LV_H 202.5f
 #define LV_PX 388.0f /* a tile and the space beside it */
@@ -235,7 +244,7 @@ static void smem_put(const char *q, const ItemList *l) {
   } /* about 85 KB each; a Firestick keeps half */
   char k[48];
   q_key(q, k, sizeof k);
-  if (!*k || !l->n || (liveOnly && channelSearchSerial != store_serial()))
+  if (!*k || !l->n || channelSearchSerial != scope_rev())
     return;
   int at = 0;
   for (int i = 0; i < smemN; i++) {
@@ -254,7 +263,7 @@ static void smem_put(const char *q, const ItemList *l) {
   snprintf(m->q, sizeof m->q, "%s", k);
   memcpy(m->sug, S.sug, sizeof m->sug);
   m->nsug = S.nsug;
-  m->storeSerial = liveOnly ? channelSearchSerial : 0;
+  m->storeSerial = channelSearchSerial;
   m->at = app_now();
 }
 static const SMem *smem_get(const char *q) {
@@ -263,8 +272,7 @@ static const SMem *smem_get(const char *q) {
   if (!*k)
     return NULL;
   for (int i = 0; i < 12; i++)
-    if (smem[i].items && !strcmp(smem[i].q, k) && app_now() - smem[i].at < 600 &&
-        (!liveOnly || smem[i].storeSerial == store_serial()))
+    if (smem[i].items && !strcmp(smem[i].q, k) && app_now() - smem[i].at < 600 && smem[i].storeSerial == scope_rev())
       return &smem[i];
   return NULL;
 } /* (10 minutes) */
@@ -352,8 +360,7 @@ static int from_memory(void) {
   S.items.n = m->n;
   for (int i = 0; i < m->n && i < SMAX; i++)
     sb_poster_of(&S.items.items[i], S.pu[i], sizeof S.pu[i]);
-  if (liveOnly)
-    channelSearchSerial = m->storeSerial;
+  channelSearchSerial = m->storeSerial;
   memcpy(S.sug, m->sug, sizeof S.sug);
   S.nsug = m->nsug;
   snprintf(S.askedQ, sizeof S.askedQ, "%s", S.q);
@@ -405,7 +412,8 @@ static void set_q(const char *q) {
   qLogged = 0;
   if (from_memory())
     return;
-  if (liveOnly && channelSearchSerial != store_serial()) {
+  if (channelSearchSerial != scope_rev()) {
+    channelSearchSerial = scope_rev();
     drop_asked();
     itemlist_clear(&S.items);
     S.nsug = 0;
@@ -598,8 +606,8 @@ static void results_draw_state(void) {
 }
 /* the same title from two sources (an IMDb id and another addon's id): the same kind, name and year */
 static int same_title(const Item *a, const Item *b) {
-  if (a->video || b->video)
-    return !strcmp(a->id, b->id); /* (two videos may well have one name) */
+  if (a->video || b->video || iptv_is_id(a->id) || iptv_is_id(b->id))
+    return !strcmp(a->id, b->id); /* (two videos, or two countries' channels, may well have one name) */
   return !strcmp(a->id, b->id) ||
          (!strcmp(a->type, b->type) && !strcasecmp(a->name, b->name) && !strncmp(a->metaLine, b->metaLine, 4));
 }
@@ -628,7 +636,7 @@ static int notice_item(const Item *it) {
 static void merge(void) {
   Item *out = calloc(SMAX, sizeof(Item));
   char cine[SMAX] = { 0 };
-  int n = 0;
+  int n = 0, most = smax();
 #define ADD(it, isCine)                                                              \
   do {                                                                               \
     int dup = !tmcol_is(it) && notice_item(it);                                      \
@@ -640,17 +648,17 @@ static void merge(void) {
           cine[d] = 0;                                                               \
         }                                                                            \
       }                                                                              \
-    if (!dup && (it)->id[0] && n < SMAX) {                                           \
+    if (!dup && (it)->id[0] && n < most) {                                           \
       cine[n] = (isCine) != 0;                                                       \
       out[n++] = *(it);                                                              \
     }                                                                                \
   } while (0)
-  for (int i = 0; i < S.col.n && n < SMAX; i++)
+  for (int i = 0; i < S.col.n && n < most; i++)
     ADD(&S.col.items[i], 0); /* a collection card goes first; the titles stay as they were */
-  for (int i = 0; i < S.top.n && n < SMAX; i++)
+  for (int i = 0; i < S.top.n && n < most; i++)
     ADD(&S.top.items[i], 0);
-  for (int j = 0; j < 40 && n < SMAX; j++)
-    for (int c = 0; c < S.ncat && n < SMAX; c++)
+  for (int j = 0; j < SMAX && n < most; j++)
+    for (int c = 0; c < S.ncat && n < most; c++)
       if (j < S.cat[c].n)
         ADD(&S.cat[c].items[j], S.catCine[c]); /* the catalogs take turns */
 #undef ADD
@@ -880,7 +888,7 @@ static void cat_go(void) {
     merge();
     return;
   }
-  channelSearchSerial = store_serial();
+  channelSearchSerial = scope_rev();
   int n = sb_search_defs_chosen(p, defs, NCAT, liveOnly);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
     free(defs);
@@ -889,7 +897,8 @@ static void cat_go(void) {
     merge();
     return;
   }
-  if (!n && !sb_search_defs_type(p, defs, 1, 0)) {
+  int own = n && iptv_is_search(defs[n - 1].url); /* (the playlists' channels are no title's catalog) */
+  if (n == own && !liveOnly && !sb_search_defs_type(p, defs + n, 1, 0)) {
     char enc[200];
     urlenc(p, enc, sizeof enc);
     const char *ty[2] = { "movie", "series" }; /* no installed catalog searches: Cinemeta's */
@@ -916,7 +925,8 @@ static void cat_go(void) {
                                                                  connections, so everything stays on the quick one */
   for (int c = 0; c < n; c++)
     S.reqCat[c] = sb_search_catalog(
-        defs[c].url, defs[c].type, 20, two && (c & 1), on_cat,
+        defs[c].url, defs[c].type, liveOnly == SEARCH_LIVE && iptv_is_search(defs[c].url) ? SMAX : 20, two && (c & 1),
+        on_cat,
         (void *)(uintptr_t)(((uintptr_t)(S.tok & 0x7ffffff) << 5) |
                             (uintptr_t)c)); /* else every other one on the previews' lane: idle on Search */
   free(defs);
@@ -1021,7 +1031,7 @@ static void warm_hosts(void) {
 static void enter(const void *p) {
   (void)p;
   warm_hosts();
-  if (liveOnly && channelSearchSerial != store_serial())
+  if (S.q[0] && channelSearchSerial != scope_rev())
     set_q(S.q);
   recent_show(); /* (another profile's, or one more since) */
   S.zone = (S.zone == 2 && S.items.n) ? 2 : query_is_field() ? QUERY_FIELD : 0;

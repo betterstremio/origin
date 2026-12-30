@@ -1,6 +1,8 @@
 {
   "Updating…": "Aktualizowanie…",
   "Could not reach it": "Nie udało się połączyć",
+  "Its server refused it: the account may have expired": "Serwer ją odrzucił: konto mogło wygasnąć",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} jest zablokowana. PIN podaje się w Ustawieniach, w sekcji Klucze.",
   "That link is not a playlist": "To nie jest link do playlisty",
   "Getting its channels…": "Pobieranie kanałów…",
   "Channels: {n}": "Kanały: {n}",
