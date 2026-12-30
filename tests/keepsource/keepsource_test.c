@@ -46,8 +46,9 @@ void audiolang_langs(const char *type, const char *id, BestLangs *out) {
   memset(out, 0, sizeof *out);
   snprintf(out->pri, sizeof out->pri, "%s", wants);
 }
-void best_go_on_in(const char *vid, const char *lang) {
+void best_go_on_in(const char *vid, const char *lang, int multi) {
   (void)vid;
+  (void)multi;
   snprintf(asked, sizeof asked, "%s", lang);
 }
 #include "source.inc"

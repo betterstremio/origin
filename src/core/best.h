@@ -231,13 +231,12 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
 /* best_choose_preferred, and with playAnyLanguage set the setting "No stream in the language: show the list" is
    ignored, so a stream in another language plays (for a caller with no list to show: Kids mode) */
 /* the one audio language a stream names, as a 3-letter code: of several, langs' first when it is among them. 0: none is
-   named, or it is not clear which one a viewer took it for */
+   named, or it is not clear which one a viewer took it for; 2: it says "MULTi" or "Dual" too */
 int best_stream_lang(const Stream *s, const BestLangs *langs, char out[4]);
-/* the next choice for this very episode puts sound in this language first: the viewer chose a source in it by hand for
-   the series. Once only; no code: nothing is asked for */
-void best_go_on_in(const char *vid, const char *lang);
-/* the languages and the order of a choice with such a language put first (NULL order: the languages alone) */
-void best_lang_first(BestLangs *langs, BestOrder *ord, const char *lang);
+/* the next choice for this very episode prefers the sources with sound in this language: the viewer chose one in it by
+   hand for the series (multi: it said "MULTi" too). Among those, and when there is none, the choice is made as ever.
+   Once only; no code: nothing is asked for */
+void best_go_on_in(const char *vid, const char *lang, int multi);
 unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
                         int (*prefer)(const Stream *s), int playAnyLanguage);
 void best_choose_cancel(unsigned tok);

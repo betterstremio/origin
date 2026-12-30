@@ -158,7 +158,7 @@ static void chosen_language(const char *wanted, const char *lang, const char *ra
   start("100");
   want_order(rank, "size,res,lang");
   want_lang(wanted, list);
-  best_lang_first(&F.langs, &F.ord, lang);
+  go_on_in(lang, 0);
 }
 static void go_on_in_language(void) {
   const char *const ranks[] = { "picture", "lang", "custom" };
@@ -178,6 +178,30 @@ static void go_on_in_language(void) {
   offer_as("Show S01E02 1080p WEB-DL English 4 GB", 0);
   on_done(1, (void *)(uintptr_t)1);
   assert(calls == 1 && !listed);
+  /* ... and it is the very one that would have played: a file that says "English" is no better than one that does not
+   */
+  static const struct {
+    const char *mine, *chosen, *a, *b, *want;
+  } AS[] = {
+    { "eng", "ita", "Show S01E02 1080p WEB-DL DDP5.1 6 GB", "Show S01E02 720p HDTV English 1 GB", "1080p" },
+    { "eng", "fre", "Show S01E02 1080p WEB-DL DDP5.1 6 GB", "Show S01E02 720p HDTV English 1 GB", "1080p" },
+    { "spa", "spa", "Show S01E02 1080p WEB-DL Castellano 4 GB", "Show S01E02 1080p HDTV Castellano 2 GB", "WEB-DL" },
+    { "fre", "fre", "Show S01E02 MULTi 1080p WEB-DL 4 GB", "Show S01E02 FRENCH 720p HDTV 1 GB", "MULTi" },
+    { "spa", "spa", "Show S01E02 MULTi 1080p WEB-DL 4 GB", "Show S01E02 Castellano 720p HDTV 1 GB", "Castellano" },
+    { "spa", "eng", "Show S01E02 1080p WEB-DL Castellano 4 GB", "Show S01E02 720p WEB-DL 2 GB", "720p" },
+    { "eng", "eng", "Show S01E02 MULTi 1080p WEB-DL 4 GB", "Show S01E02 720p WEB-DL 2 GB", "1080p" },
+  };
+  for (size_t i = 0; i < 2 * sizeof AS / sizeof *AS; i++) { /* (both ways round) */
+    size_t k = i / 2;
+    chosen_language(AS[k].mine, AS[k].chosen, "picture", 0);
+    offer_as(i & 1 ? AS[k].b : AS[k].a, 0);
+    offer_as(i & 1 ? AS[k].a : AS[k].b, 1);
+    on_done(2, (void *)(uintptr_t)1);
+    if (calls != 1 || !strstr(lastTitle, AS[k].want)) {
+      printf("FAILED chosen in %s, %zu: %s\n", AS[k].chosen, i, lastTitle);
+      exit(1);
+    }
+  }
   /* English by hand on a Spanish TV; a source that names no language is as good as one that says English */
   chosen_language("spa", "eng", "picture", 0);
   offer_as("Show S01E02 720p WEB-DL Castellano 2 GB", 0);

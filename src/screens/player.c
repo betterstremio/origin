@@ -4957,8 +4957,9 @@ static int series_source(const Stream *before) {
     BestLangs mine;
     char lang[4];
     audiolang_langs(P.type, P.vid, &mine);
-    if (best_stream_lang(&P.previousEpisode, &mine, lang))
-      best_go_on_in(P.vid, lang); /* (nothing goes on with it here: at least the language does) */
+    int named = best_stream_lang(&P.previousEpisode, &mine, lang);
+    if (named)
+      best_go_on_in(P.vid, lang, named > 1); /* (nothing goes on with it here: at least the language does) */
     if (before)
       P.standIn = *before;
     else if (!prev_episode(vid, sizeof vid) || !sb_resume_stream(P.id, vid, &P.standIn))

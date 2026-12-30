@@ -1269,31 +1269,6 @@ void best_order_for(const char *rank, const char *list, BestOrder *o) {
     return;
   }
 }
-void best_lang_first(BestLangs *langs, BestOrder *ord, const char *lang) {
-  if (lang_index(lang) < 0)
-    return;
-  if (strcmp(langs->pri, lang)) {
-    memcpy(langs->fb, langs->pri, sizeof langs->fb);
-    snprintf(langs->pri, sizeof langs->pri, "%s", lang);
-  }
-  if (!ord || !strcmp(lang, "eng"))
-    return; /* (an English source mostly does not say so: one that names it is no better than one that says nothing) */
-  if (ord->picture || !ord->n) {
-    BestOrder by;
-    best_order_for("lang", NULL, &by);
-    memcpy(ord->c, by.c, sizeof ord->c);
-    ord->n = by.n;
-    ord->picture = 0;
-    return;
-  }
-  int at = 0;
-  while (at < ord->n && ord->c[at] != BEST_C_LANG)
-    at++;
-  if (at == ord->n)
-    return;
-  memmove(ord->c + 1, ord->c, (size_t)at * sizeof *ord->c);
-  ord->c[0] = BEST_C_LANG;
-}
 #ifdef SB_BEST_PURE
 static BestOrder testOrder = { 1, 0, { 0 } };
 void best_set_order(const BestOrder *o) {
@@ -1851,7 +1826,7 @@ int best_stream_lang(const Stream *s, const BestLangs *langs, char out[4]) {
       ;
   }
   snprintf(out, 4, "%s", LANG[at].code);
-  return 1;
+  return is_multi(l) ? 2 : 1;
 }
 
 void best_raw_text(const Stream *s, char *out, size_t cap) {
@@ -2484,6 +2459,8 @@ static struct {
   TvCaps rankCaps;
   double rankMbps;
   BestRate rank;
+  char goOn[4]; /* the language the series was chosen in by hand, "" none; goIn: the winner so far has it */
+  int goOnMulti, goIn;
   int (*prefer)(const Stream *s);
   int preferred;
   Stream preferredStream;
@@ -2577,9 +2554,37 @@ static int order_allows_early(const BestOrder *o) {
   best_order_parse("lang,res,quality,size,direct,addon", &lang);
   return o->n == lang.n && !memcmp(o->c, lang.c, sizeof(int) * (size_t)lang.n);
 }
+/* The series was chosen by hand in F.goOn: does this source have that language, as far as its name tells? */
+static int in_chosen(const Stream *s) {
+  BestLangs one = { 0 };
+  snprintf(one.pri, sizeof one.pri, "%s", F.goOn);
+  int tier = best_lang_tier(s, &one);
+  if (tier != 2)
+    return !tier;
+  if (!strcmp(F.goOn, "eng"))
+    return 1; /* (an English source mostly does not say so) */
+  char l[2048];
+  return F.goOnMulti && !audio_named(s, &one, l, sizeof l, NULL) && is_multi(l);
+}
+/* multi: the source chosen said "MULTi" too. The French ones say it of French and the original: it counts for French */
+static void go_on_in(const char *lang, int multi) {
+  if (lang_index(lang) < 0 || (!strcmp(lang, "eng") && !strcmp(F.langs.pri, "eng")))
+    return;
+  snprintf(F.goOn, sizeof F.goOn, "%s", lang);
+  F.goOnMulti = multi || !strcmp(lang, "fre");
+  fprintf(stderr, "[best] the series was chosen in %s: that language first\n", lang);
+}
 /* A likely release match can be a different dub. Keep it unless a playable
    alternative names the wanted language better. Exact torrent matches skip this check. */
 static int likely_kept(void) {
+  if (F.goOn[0]) {
+    if (in_chosen(&F.preferredStream))
+      return 1;
+    for (int i = 0; i < F.n; i++)
+      if (F.all[i].url[0] && first_usable_and_fresh(&F.all[i]) && in_chosen(&F.all[i]) &&
+          best_rate(&F.all[i], NULL, -1, F.dur, NULL))
+        return 0;
+  }
   if (!F.langs.pri[0])
     return 1;
   const TvCaps *c = best_caps();
@@ -2671,7 +2676,7 @@ static void decide(int force) {
       F.rankMbps = mbps;
       F.skipRevision = nSkipped;
       F.winner = -1;
-      F.hasLang = 0;
+      F.hasLang = F.goIn = 0;
     }
     /* Reallocation can move the streams. The index survives and supplies the current pointer. */
     F.rank.s = F.winner >= 0 ? &F.all[F.winner] : NULL;
@@ -2682,7 +2687,11 @@ static void decide(int force) {
         candidate.place = F.ranked < F.placeCap ? F.place[F.ranked] : 0;
         if (candidate.tier == 0 || candidate.tier == 1)
           F.hasLang = 1;
-        if (better_by(&candidate, &F.rank, &F.ord)) {
+        /* the language chosen for the series comes first; between two that have it, or with none, all is as ever */
+        int in = F.goOn[0] && in_chosen(s);
+        F.hasLang |= in;
+        if (in != F.goIn && F.rank.s ? in : better_by(&candidate, &F.rank, &F.ord)) {
+          F.goIn = in;
           F.rank = candidate;
           F.winner = F.ranked;
         }
@@ -2693,7 +2702,8 @@ static void decide(int force) {
     r = F.rank;
     b = r.s;
     if (early) {
-      if (!F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) || !order_allows_early(&F.ord))
+      if ((F.goOn[0] && !F.goIn) || !F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) ||
+          !order_allows_early(&F.ord))
         return;
       fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
     }
@@ -2842,8 +2852,10 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
   return best_choose_ex(type, vid, durMin, status, done, ud, prefer, 0);
 }
 static char goOnVid[128], goOnLang[4];
-void best_go_on_in(const char *vid, const char *lang) {
+static int goOnMulti;
+void best_go_on_in(const char *vid, const char *lang, int multi) {
   snprintf(goOnVid, sizeof goOnVid, "%s", vid);
+  goOnMulti = multi;
   snprintf(goOnLang, sizeof goOnLang, "%s", lang);
 }
 unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
@@ -2856,10 +2868,8 @@ unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatu
   F.first = best_first_on();
   F.waitAll = best_wait_all();
   best_order_load(&F.ord);
-  if (goOnLang[0] && !strcmp(goOnVid, vid)) {
-    best_lang_first(&F.langs, &F.ord, goOnLang);
-    fprintf(stderr, "[best] the series was chosen in %s: that language first\n", goOnLang);
-  }
+  if (goOnLang[0] && !strcmp(goOnVid, vid))
+    go_on_in(goOnLang, goOnMulti);
   goOnLang[0] = 0;
   F.noLangList = !playAnyLanguage && !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;
