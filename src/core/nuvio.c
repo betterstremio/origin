@@ -389,7 +389,7 @@ static const char *const SCOPED[] = {
   "addons",    "lib",        "streams",   "recsDismissed",     "recsDismissedTT", "cwDismissed",   "nvLastSync",
   "recsLang1", "recsLang2",  "recsLang3", "recsLang4",         "recsLang5",       "recsLang6",     "recsLang7",
   "recsLang8", "nvHomeCats", "trackMem",  "watchHistoryGrant", "homeRows",        "recentSearches",
-  "catalogueRows"
+  "catalogueRows", "nvAddonsOf"
 };
 /* (The audio and subtitles remembered for a series are each profile's own too: two viewers of one show on one device
    keep their own choices) */
@@ -436,7 +436,7 @@ static const char *const ACCT_KEYS[] = {
   "recsDismissedTT",   "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem",
   "watchHistoryGrant", "homeRows",    "nvHomeCats", "recsLang1",  "recsLang2", "recsLang3",
   "recsLang4",         "recsLang5",   "recsLang6",  "recsLang7",  "recsLang8", "recentSearches",
-  "catalogueRows"
+  "catalogueRows",     "nvAddonsOf"
 }; /* (a Stremio account's profiles go with it. What a Nuvio profile keeps for itself, SCOPED, is all here too) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {
@@ -1075,11 +1075,36 @@ static cJSON *old_entry(const char *url) {
         return a;
   return NULL;
 }
-static void add_done(AddReq *r) {
-  if (r->gen != syncGen || r->whose != addon_profile()) {
+/* the list kept here is the one of profile whose ("nvAddonsOf"; it is not always the profile in use's own: "uses the
+   main profile's addons") */
+static void addons_of(int whose) {
+  char v[16];
+  snprintf(v, sizeof v, "%d", whose);
+  if (strcmp(store_get("nvAddonsOf", ""), v))
+    store_set("nvAddonsOf", v);
+}
+static int add_late(const AddReq *r) { /* another profile since it was asked, or this one's addons are now its own, or
+                                          the main profile's */
+  return r->gen != syncGen || r->whose != addon_profile();
+}
+/* Nuvio says this profile has no addons. That never wipes its own list here; the list of another profile, kept from
+   when this one used the main profile's, goes */
+static void add_none(AddReq *r) {
+  int of = atoi(store_get("nvAddonsOf", "0"));
+  if (add_late(r) || !of || of == r->whose) {
     add_end(r, 0);
     return;
-  } /* another profile since it was asked, or this one's addons are now its own, or the main profile's */
+  }
+  fprintf(stderr, "[nuvio] addons: none of its own, the ones of profile %d go\n", of);
+  store_remove("addons");
+  store_remove("nvAddonsOf");
+  add_end(r, 1);
+}
+static void add_done(AddReq *r) {
+  if (add_late(r)) {
+    add_end(r, 0);
+    return;
+  }
   cJSON *old = sb_addons_account();
   cJSON *o[ADDONS_MAX];
   int have[ADDONS_MAX], kept = 0, missing = 0, changed = 0, nOld = old ? cJSON_GetArraySize(old) : 0;
@@ -1149,8 +1174,9 @@ static void add_done(AddReq *r) {
     }
     store_set_node("addons", out);
   }
-  fprintf(stderr, "[nuvio] addons: %d -> %d%s%s\n", nOld, kept, changed ? " (changed)" : "",
-          missing ? " (some still to come)" : "");
+  addons_of(r->whose);
+  fprintf(stderr, "[nuvio] addons: %d -> %d%s%s, profile %d's\n", nOld, kept, changed ? " (changed)" : "",
+          missing ? " (some still to come)" : "", r->whose);
   if (missing && addonsRetries < 3) {
     addonsRetries++;
     addonsRetryAt = now + 60;
@@ -1232,9 +1258,9 @@ static void addons_from_rows(AddReq *r, const cJSON *j) {
     }
   }
   if (!r->n) {
-    add_end(r, 0);
+    add_none(r);
     return;
-  } /* an empty answer never wipes the list here */
+  }
   /* a manifest younger than a day is not asked for again: a start costs one small query, not one per addon */
   for (int i = 0; i < r->n; i++) {
     cJSON *e = old_entry(r->urls[i]);
@@ -1261,6 +1287,11 @@ static void on_addons_rpc(int st, const cJSON *j, void *ud) {
   else
     add_end(r, r->heard ? 0 : -1);
 }
+static void addons_ask_rpc(AddReq *r) {
+  cJSON *p = cJSON_CreateObject();
+  cJSON_AddNumberToObject(p, "p_profile_id", r->whose);
+  rpc("sync_pull_addons", p, on_addons_rpc, r);
+}
 static void on_addons_tv(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
   r->heard |= st == 200 && cJSON_IsArray(j);
@@ -1268,15 +1299,17 @@ static void on_addons_tv(int st, const cJSON *j, void *ud) {
     addons_from_rows(r, j);
     return;
   }
-  cJSON *p = cJSON_CreateObject();
-  cJSON_AddNumberToObject(p, "p_profile_id", addon_profile());
-  rpc("sync_pull_addons", p, on_addons_rpc, r);
+  addons_ask_rpc(r);
 }
 static void on_addons(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
   r->heard = st == 200 && cJSON_IsArray(j);
   if (st == 200 && cJSON_IsArray(j) && cJSON_GetArraySize(j)) {
     addons_from_rows(r, j);
+    return;
+  }
+  if (r->whose != 1) { /* (the older table is the account's, from before profiles: another profile's addons) */
+    addons_ask_rpc(r);
     return;
   }
   char q[300];
