@@ -8376,6 +8376,7 @@ static void choose_go(void) {
 static void choose_ready(const char *vid, int fromStart) {
   autoPick = 1;
   autoTries = noticeN = 0;
+  nsrcNone[0] = 0; /* (there may be another by now) */
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
   if (!live_channel()) /* (a channel just comes on) */
@@ -8392,8 +8393,7 @@ static void on_addons_asked(void *ud) {
 static void choose_again(void) { /* (nothing came to choose from, or all of it failed) */
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
-  if (sb_live_play(P.type, P.id, vid))
-    best_pass_clear(); /* (as when a channel is picked again) */
+  best_pass_clear(); /* (as when it is opened anew) */
   choose_ready(vid, autoFromStart);
   if (!sync_addons_first(P.type, P.vid, on_addons_asked, (void *)(uintptr_t)addonAsk))
     choose_go();
@@ -9967,6 +9967,15 @@ void player_tick(float dt) {
         /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
          * the link is forgotten (Resume would play it again) and the title's page opens the sources of that episode or
          * film */
+        if (autoPick) { /* the app chose it and found no other: the list would only lead here again, and
+                                       what is wrong is most often the account that sends the films */
+          sb_forget_stream(P.id, P.vid);
+          streams_invalidate_cache();
+          prepare(P.vid, 0, 0);
+          P.askAgain = 1;
+          fail(T("Only a short notice played. Your debrid subscription may have ended"));
+          return;
+        }
         toast(T("That link played only a short clip. Pick another source"), 6000, NULL);
         sb_forget_stream(P.id, P.vid);
         streams_invalidate_cache();
