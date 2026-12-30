@@ -245,7 +245,7 @@ void phone_live_tick(float dt) {
   LiveRow at;
   if (board_live_row(row, &at))
     snprintf(V.title, sizeof V.title, "%s", at.title);
-  if (V.view == V_LIST && !V.cats && V.list.drag)
+  if ((V.view == V_LIST || !ncat) && !V.cats && V.list.drag)
     V.pullArmed = V.list.off <= -PH_PULL;
   else if (V.pullArmed) {
     V.pullArmed = 0;
@@ -609,14 +609,19 @@ void phone_live_draw(void) {
       guide_draw(row, &r, x, w, top, bottom, now);
     else
       list_draw(row, &r, x, w, top, bottom, now);
-  } else if (board_live_nothing())
+  } else {
+    /* (a page with no channels can be pulled down too: that is when one does) */
+    touch_region(x - PH_M, top, w + 2 * PH_M, bottom - top, NULL, &V.list);
+    scroller_limits(&V.list, 0, 0);
+  }
+  if (!has && board_live_nothing())
     text_draw(T("No live channels"), SB_W / 2, top + 100, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
-  else
+  else if (!has)
     waiting(x, top, w, bottom, list_h());
   bar_draw(has ? &r : NULL);
   if (has && !wide())
     chips_draw(row);
-  float pulled = V.view == V_LIST && V.list.drag ? -V.list.off / PH_PULL : 0;
+  float pulled = (V.view == V_LIST || !has) && V.list.drag ? -V.list.off / PH_PULL : 0;
   if (V.refreshAt > 0 || pulled > 0.05f)
     phone_pull_draw(top + 10 + 30 * (V.refreshAt > 0 || pulled > 1 ? 1 : pulled), V.refreshAt > 0 ? 1 : pulled,
                     V.refreshAt > 0);

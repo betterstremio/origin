@@ -1,6 +1,7 @@
 /* The playlists kept for Live TV (core/iptv_lists.c) with the store, the network and the cache stubbed: a playlist kept
    from an earlier run answers with no network, adding by link, login and phone, the rows and their pages, a channel's
-   details and stream, ids that stay the same through a fetch, a failed fetch that keeps the copy, removal. */
+   details and stream, ids that stay the same through a fetch, a failed fetch that keeps the copy, removal; in runs of
+   their own, the guide kept on the disk ("guide") and the choices an older version saved ("ids"). */
 #include "core/iptv_lists.h"
 #include "core/iptv.h"
 #include "core/iptv_guide.h"
@@ -92,6 +93,10 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   cache[at].len = len;
   if (!len)
     writesEmpty++;
+}
+static cJSON *library; /* My List */
+cJSON *lib_all(void) {
+  return library;
 }
 static struct {
   NetCb cb;
@@ -211,9 +216,163 @@ void itemlist_free(ItemList *l) {
 }
 static const char *LID = "aaaaaaaa";
 
-int main(void) {
+/* the module started afresh with what is on the disk: a run of its own (it is read once a run) */
+static int system_self(const char *me, const char *arg) {
+  char cmd[600];
+  snprintf(cmd, sizeof cmd, "\"%s\" %s", me, arg);
+  return system(cmd) != 0;
+}
+static void write_lists(const char *json) {
+  char path[300];
+  snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
+  FILE *f = fopen(path, "wb");
+  fputs(json, f);
+  fclose(f);
+}
+static const char *read_lists(void) {
+  static char t[8000];
+  char path[300];
+  snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
+  FILE *f = fopen(path, "rb");
+  size_t n = f ? fread(t, 1, sizeof t - 1, f) : 0;
+  t[n] = 0;
+  if (f)
+    fclose(f);
+  return t;
+}
+static void guide_text(char *out, size_t cap, time_t now, const char *title) {
+  time_t start = now - 60, end = now + 3600;
+  char a[40], b[40];
+  strftime(a, sizeof a, "%Y%m%d%H%M%S", gmtime(&start));
+  strftime(b, sizeof b, "%Y%m%d%H%M%S", gmtime(&end));
+  snprintf(out, cap, "<tv><programme start='%s' stop='%s' channel='C1'><title>%s</title></programme></tv>", a, b,
+           title);
+}
+static int on_now(const char *title) {
+  IptvShow s[4];
+  Item it;
+  return iptv_item(LID, 1, 0, &it) && iptv_channel_shows(it.id, time(NULL), s, 4) == 1 && !strcmp(s[0].title, title);
+}
+static int done(void) {
+  char path[300];
+  snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
+  unlink(path);
+  rmdir(dir);
+  return fails != 0;
+}
+/* the guide: from the disk at once, from the network as soon as its playlist is in use, a film alone puts it off */
+static int guide_run(void) {
+  char json[600], text[600], ck[40];
+  time_t now = time(NULL);
+  char *list = playlist(9, 0, 1);
+  cache_write("iptv:aaaaaaaa", (unsigned char *)list, strlen(list));
+  free(list);
+  guide_text(text, sizeof text, now, "From the disk");
+  size_t pn;
+  unsigned char *pack = iptv_guide_pack((unsigned char *)text, strlen(text), 4096, &pn);
+  cache_write("iptvguide:aaaaaaaa", pack, pn);
+  free(pack);
+  snprintf(json, sizeof json,
+           "[{\"id\":\"aaaaaaaa\",\"name\":\"L\",\"url\":\"http://l.example/l.m3u\",\"at\":%ld,\"n\":9,\"guideAt\":%ld,"
+           "\"prefs\":{\"guide\":\"http://g.example/g.xml\"}}]",
+           (long)now, (long)now - 7 * 3600);
+  write_lists(json);
+  nowIs = 3; /* the app has just begun */
+  iptv_tick(0);
+  iptv_tick(0);
+  IptvInfo in;
+  CHECK(fetches == 0 && iptv_info(0, &in) && in.guideState == 1); /* (nobody asked for the playlist yet) */
+  CHECK(iptv_order_count(LID, -1) == 3);
+  iptv_tick(IPTV_BUSY);
+  CHECK(iptv_info(0, &in) && in.guideState == 1 && fetches == 0); /* a film: later */
+  iptv_tick(IPTV_BUSY_LIVE);
+  guide_wait();
+  CHECK(iptv_info(0, &in) && in.guideState == 2 && on_now("From the disk"));
+  CHECK(fetches == 0); /* (guide_wait's frames have a film on) */
+  iptv_tick(IPTV_BUSY_LIVE); /* seven hours old: a new one, though a channel plays and the app has just begun */
+  CHECK(fetches == 1 && !strcmp(lastFetchUrl, "http://g.example/g.xml"));
+  /* it fails: the kept one stays, and the next try is a minute away, not at once */
+  answer_fetch(500, NULL);
+  CHECK(iptv_info(0, &in) && in.guideState == 2 && on_now("From the disk"));
+  iptv_tick(IPTV_BUSY_LIVE);
+  CHECK(fetches == 1);
+  iptv_refresh_now();
+  iptv_tick(IPTV_BUSY_LIVE);
+  CHECK(fetches == 2);
+  guide_text(text, sizeof text, now, "From the network");
+  answer_fetch(200, text);
+  for (int i = 0; i < 200 && !on_now("From the network"); i++) {
+    nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    iptv_tick(IPTV_BUSY);
+  }
+  CHECK(on_now("From the network"));
+  /* it is the copy now, and gone with the guide */
+  size_t n = 0;
+  snprintf(ck, sizeof ck, "iptvguide:%s", LID);
+  unsigned char *c = cache_read(ck, 0, &n);
+  IptvGuide *g = c ? iptv_guide_read(c, n, now) : NULL;
+  IptvShow s[2];
+  CHECK(iptv_guide_shows(g, "c1", now, s, 2) == 1 && !strcmp(s[0].title, "From the network"));
+  iptv_guide_free(g);
+  free(c);
+  const char *at = strstr(read_lists(), "\"guideAt\":");
+  CHECK(at && atol(at + 10) >= (long)now);
+  CHECK(iptv_guide_set(LID, "") && !cache_read(ck, 0, &n) && !strstr(read_lists(), "guideAt"));
+  return done();
+}
+/* choices an older version kept: they stay with their channels through the update, a refresh and the next start */
+static int ids_run(void) {
+#define CH(t, name) "#EXTINF:-1 tvg-id=\"" t "\"," name "\nhttp://a/" name "\n"
+  static const char *const was = "#EXTM3U\n" CH("la1", "HD") CH("la1", "FHD") CH("la1", "4K");
+  cache_write("iptv:aaaaaaaa", (const unsigned char *)was, strlen(was));
+  char json[600];
+  snprintf(json, sizeof json,
+           "[{\"id\":\"aaaaaaaa\",\"name\":\"L\",\"url\":\"http://l.example/l.m3u\",\"at\":%ld,\"n\":3,"
+           "\"prefs\":{\"2b64a493e7e5\":{\"favorite\":true},\"2c3551c05bc0\":{\"hidden\":true}}}]",
+           (long)time(NULL)); /* (HD and FHD, as 3.2.1 named them) */
+  write_lists(json);
+  library =
+      cJSON_Parse("{\"iptv:aaaaaaaa:2d3551c05d73\":{},\"tt0111161\":{},\"iptv:bbbbbbbb:000000000001\":{}}"); /* 4K */
+  IptvChoice c;
+  Item it;
+  CHECK(iptv_order_count(LID, 0) == 3 && iptv_choice(LID, 0, 0, &c) && c.favorite);
+  CHECK(iptv_choice(LID, 0, 1, &c) && c.hidden);
+  CHECK(iptv_item(LID, 0, 2, &it) && !strcmp(it.id, "iptv:aaaaaaaa:2d3551c05d73"));
+  CHECK(strstr(read_lists(), "\"ids\":\"") != NULL);
+  iptv_refresh_now();
+  iptv_tick(0);
+  answer_fetch(200, "#EXTM3U\n" CH("la1", "8K") CH("la1", "4K") CH("la1", "FHD") CH("la1", "HD"));
+  CHECK(iptv_order_count(LID, 0) == 4);
+  CHECK(iptv_choice(LID, 0, 0, &c) && !c.favorite && !c.hidden && iptv_choice(LID, 0, 1, &c) && !c.favorite &&
+        !c.hidden);
+  CHECK(iptv_choice(LID, 0, 2, &c) && c.hidden && iptv_choice(LID, 0, 3, &c) && c.favorite);
+  CHECK(iptv_channel_favorite("iptv:aaaaaaaa:2b64a493e7e5", -1) == 1);
+  cJSON *m = iptv_meta("iptv:aaaaaaaa:2d3551c05d73");
+  cJSON *s =
+      cJSON_GetArrayItem(cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(m, "videos"), 0), "streams"), 0);
+  CHECK(s && !strcmp(cJSON_GetObjectItem(s, "url")->valuestring, "http://a/4K") &&
+        !cJSON_GetObjectItem(s, "behaviorHints"));
+  cJSON_Delete(m);
+  /* HD leaves: nobody takes its place */
+  iptv_refresh_now();
+  iptv_tick(0);
+  answer_fetch(200, "#EXTM3U\n" CH("la1", "8K") "#EXTVLCOPT:http-user-agent=P 1\n" CH("la1", "4K"));
+  CHECK(iptv_choice(LID, 0, 0, &c) && !c.favorite && !c.hidden && iptv_choice(LID, 0, 1, &c) && !c.favorite &&
+        !c.hidden);
+  CHECK(!iptv_meta("iptv:aaaaaaaa:2b64a493e7e5") && !iptv_channel_favorite("iptv:aaaaaaaa:2b64a493e7e5", -1));
+  m = iptv_meta("iptv:aaaaaaaa:2d3551c05d73"); /* and what its server wants goes to the player as an addon's would */
+  char *t = cJSON_PrintUnformatted(m);
+  CHECK(t && strstr(t, "\"behaviorHints\":{\"proxyHeaders\":{\"request\":{\"User-Agent\":\"P 1\"}}}"));
+  free(t);
+  cJSON_Delete(m);
+  cJSON_Delete(library);
+  return done();
+}
+int main(int argc, char **argv) {
   snprintf(dir, sizeof dir, "/tmp/iptv_lists_test_%d", (int)getpid());
   mkdir(dir, 0700);
+  if (argc > 1)
+    return !strcmp(argv[1], "guide") ? guide_run() : ids_run();
   /* a playlist kept from an earlier run: its file and its copy */
   char path[300];
   snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
@@ -503,6 +662,32 @@ int main(void) {
   CHECK(!iptv_guide_shows(guide, "ab", sample, shows, 4) && !iptv_guide_shows(NULL, "abc", sample, shows, 4));
   iptv_guide_free(guide);
   CHECK(!iptv_guide_read((const unsigned char *)xml, 60, sample));
+  { /* ids that differ in their capitals only; an empty title before the one that says something */
+    static const char *const X =
+        "<tv><programme channel='LA1.es' start='20300101090000' stop='20300101100000'><title/><title>One</title>"
+        "</programme><programme channel='La2.es' start='20300101090000' stop='20300101100000'><title></title>"
+        "<title lang='es'>Two</title></programme><programme channel='LA2.ES' start='20300101091000' "
+        "stop='20300101100000'><title>Other</title></programme><programme channel='m' start='20300101090000' "
+        "stop='20300101100000'><title/></programme></tv>";
+    guide = iptv_guide_read((const unsigned char *)X, strlen(X), sample);
+    CHECK(iptv_guide_shows(guide, "la1.ES", sample, shows, 4) == 1 && !strcmp(shows[0].title, "One"));
+    CHECK(iptv_guide_shows(guide, "La2.es", sample, shows, 4) == 1 && !strcmp(shows[0].title, "Two"));
+    CHECK(iptv_guide_shows(guide, "LA2.ES", sample, shows, 4) == 1 && !strcmp(shows[0].title, "Other"));
+    CHECK(iptv_guide_shows(guide, "la2.es", sample, shows, 4) == 1); /* (one of them, never both mixed) */
+    CHECK(!iptv_guide_shows(guide, "m", sample, shows, 4) && !iptv_guide_shows(guide, "la", sample, shows, 4));
+    iptv_guide_free(guide);
+    size_t pn = 0;
+    unsigned char *pack = iptv_guide_pack((const unsigned char *)X, strlen(X), 4096, &pn), *twice;
+    CHECK(pack && pn < strlen(X) && (guide = iptv_guide_read(pack, pn, sample)) != NULL);
+    CHECK(iptv_guide_shows(guide, "La1.es", sample, shows, 4) == 1);
+    iptv_guide_free(guide);
+    size_t tn = 0;
+    CHECK((twice = iptv_guide_pack(pack, pn, 4096, &tn)) && tn == pn &&
+          !memcmp(twice, pack, pn)); /* (gzip as it came) */
+    CHECK(!iptv_guide_pack((const unsigned char *)X, strlen(X), 40, &tn) && !iptv_guide_pack(pack, pn, 40, &tn));
+    free(twice);
+    free(pack);
+  }
   /* what guides out there hold: numeric references, CDATA, times without seconds or with a named zone, gzip */
   const char *wild = "<tv><programme start='203001010900' stop='20300101110000 UTC' channel='a&#38;b'>"
                      "<title>Don&#039;t &#x4C;ook &#233;t&#xE9; &#8364; &#0; &#xD800; &#38</title>"
@@ -576,6 +761,9 @@ int main(void) {
   answer_fetch(200, "<tv></tv>");
   guide_wait();
   CHECK(iptv_info(0, &in) && in.guideState == -1);
+  int asked = fetches;
+  iptv_tick(0);
+  CHECK(fetches == asked); /* (a guide that failed: not again on the next frame) */
   CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
   answer_fetch(200, program);
   guide_wait();
@@ -648,6 +836,28 @@ int main(void) {
     }
   }
 
+  /* a page pulled down asks for the playlists again, not twice in half a minute */
+  int pulls = fetches;
+  iptv_pulled();
+  iptv_tick(0);
+  CHECK(fetches == pulls + 1);
+  while (fetchCb) {
+    answer_fetch(0, NULL);
+    iptv_tick(0);
+  }
+  pulls = fetches;
+  iptv_pulled();
+  iptv_tick(0);
+  CHECK(fetches == pulls);
+  nowIs += 31;
+  iptv_pulled();
+  iptv_tick(0);
+  CHECK(fetches == pulls + 1);
+  while (fetchCb) {
+    answer_fetch(0, NULL);
+    iptv_tick(0);
+  }
+
   /* removal: the channel is gone with its playlist */
   iptv_remove(LID);
   CHECK(iptv_count() == 2 && iptv_meta(firstId) == NULL);
@@ -665,6 +875,10 @@ int main(void) {
   CHECK(strstr(buf, "http://phone.example:99/get.php") != NULL && !strstr(buf, "kept.example"));
   unlink(path);
   rmdir(dir);
+  if (argc < 2) { /* the module again from its start, with what another run left */
+    fails += system_self(argv[0], "guide");
+    fails += system_self(argv[0], "ids");
+  }
   if (fails) {
     fprintf(stderr, "%d check(s) failed\n", fails);
     return 1;

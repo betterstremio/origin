@@ -3349,7 +3349,20 @@ static int tv_number(const char *value) {
   c.number = atoi(value);
   return tv_save(c);
 }
+static void tv_guide_asked(int yes, void *ud) {
+  (void)ud;
+  if (yes && iptv_guide_set(tvList, ""))
+    tvGeneration = iptv_position_revision();
+}
 static int tv_guide(const char *value) {
+  /* The link in use is not shown (it can hold a login), so its box opens empty: Save on it as it opened would have
+     removed the guide. It asks first */
+  if (!*value) {
+    if (tv_info().guideState)
+      confirm_show(T1("Remove {s}?", "s", T("Programme guide")), tv_info().name, T("Remove"), T("Cancel"),
+                   tv_guide_asked, NULL);
+    return 1;
+  }
   if (!iptv_guide_set(tvList, value)) {
     toast(T("Check the XMLTV link"), 2000, NULL);
     return 0;

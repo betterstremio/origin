@@ -2807,8 +2807,9 @@ unsigned board_col_gen(void) {
 }
 void board_col_tick(void) {
   static unsigned iptvSeen, clockSeen;
+  int busy = !player_open() ? 0 : player_on_air() ? IPTV_BUSY_LIVE : IPTV_BUSY;
   iptv_only_when_asked(form_touch()); /* (a phone is on somebody's mobile data: a list can be 16 MB) */
-  unsigned iptvGen = iptv_tick(player_open()), /* the Live TV playlists: new ones in, due ones fetched again */
+  unsigned iptvGen = iptv_tick(busy), /* the Live TV playlists: new ones in, due ones fetched again */
       clock = iptv_clock_generation();
   if (iptvGen != iptvSeen) { /* their channels or the playlists themselves changed: Live TV's rows are made again */
     /* (only the minute: the list reads the guide itself, and a row made again would lose its pages and its place) */
@@ -5297,6 +5298,8 @@ void board_ph_enter(int kind) {
 void board_ph_refresh(int kind) {
   Board *b = phb(kind);
   net_link_reset();
+  if (b == &boards[B_LIVE])
+    iptv_pulled(); /* (the playlists too: their next try could be half an hour away) */
   b->retryAt = app_now();
   b->built = 0;
   board_ph_enter(kind);

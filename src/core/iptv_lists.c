@@ -21,6 +21,9 @@
 
 #define REFRESH_S (12 * 3600) /* a playlist is fetched again after this long */
 #define RETRY_S (30 * 60) /* and after this long when the fetch failed */
+#define GUIDE_S (6 * 3600) /* a guide too; one that failed, after 1 minute, then 2, 4 ... RETRY_S */
+#define GUIDE_KEPT (4u << 20) /* the most of the disk a guide's copy takes (gzip: some 40 MB of XMLTV) */
+#define PULL_S 30 /* a page pulled down asks for the playlists again, not more often than this */
 #define FETCH_MS 90000 /* big Xtream lists are slow to make */
 #define MAX_WAITS 48
 #define LIST_FILE_LIMIT (4u << 20) /* includes saved positions for up to three large playlists */
@@ -32,10 +35,13 @@ typedef struct {
   int n; /* the channels it had then */
   IptvList data;
   cJSON *order, *prefs, **byChannel;
+  IptvKept *kept; /* ids that stay with their channels (iptv_keep_ids) */
+  int nkept;
   int unlocked, misses, guideError;
   double retry;
   IptvGuide *guide;
-  time_t guideDue;
+  time_t guideDue, guideAt; /* the next fetch; when the copy on the disk was fetched (0: there is none) */
+  int guideFails, guideRead; /* guideRead: that copy has been read (or there was none) */
   unsigned guidePending;
   int *channels, groups[IPTV_MAX_GROUPS], start[IPTV_MAX_GROUPS], ng;
   int loaded, diskTried, busy, state, force; /* force: fetched again though Live TV is off */
@@ -85,6 +91,34 @@ static void cache_key(const PL *L, char *out, size_t cap) {
  */
 #define SAVE_AT_LATEST_S 60
 static double saveDue;
+static void guide_key(const char *id, char *out, size_t cap) {
+  snprintf(out, cap, "iptvguide:%s", id);
+}
+/* the ids kept for channels, as one text of 24 digits each */
+static int kept_add(cJSON *o, const PL *L) {
+  char *t = malloc((size_t)L->nkept * 24 + 1);
+  if (!t)
+    return 0;
+  for (int i = 0; i < L->nkept; i++)
+    snprintf(t + i * 24, 25, "%012llx%012llx", (unsigned long long)L->kept[i].name, (unsigned long long)L->kept[i].id);
+  int ok = cJSON_AddStringToObject(o, "ids", t) != NULL;
+  free(t);
+  return ok;
+}
+static uint64_t hex12(const char *s) {
+  char t[13];
+  snprintf(t, sizeof t, "%.12s", s);
+  return strtoull(t, NULL, 16);
+}
+static void kept_read(PL *L, const char *t) {
+  size_t n = strlen(t) / 24;
+  if (!n || n > IPTV_MAX_KEPT || strspn(t, "0123456789abcdef") != strlen(t))
+    return;
+  /* (room as iptv_keep_ids makes it: 64 at a time) */
+  L->kept = malloc((n + 63) / 64 * 64 * sizeof *L->kept);
+  for (size_t i = 0; L->kept && i < n; i++)
+    L->kept[L->nkept++] = (IptvKept){ hex12(t + i * 24), hex12(t + i * 24 + 12) };
+}
 static int save_lists(void) {
   saveDue = 0;
   cJSON *a = cJSON_CreateArray();
@@ -101,7 +135,10 @@ static int save_lists(void) {
     cJSON_AddStringToObject(o, "url", lists[i].url);
     cJSON_AddNumberToObject(o, "at", (double)lists[i].at);
     cJSON_AddNumberToObject(o, "n", lists[i].n);
-    if ((lists[i].prefs && !cJSON_AddItemReferenceToObject(o, "prefs", lists[i].prefs)) ||
+    if (lists[i].guideAt)
+      cJSON_AddNumberToObject(o, "guideAt", (double)lists[i].guideAt);
+    if ((lists[i].nkept && !kept_add(o, &lists[i])) ||
+        (lists[i].prefs && !cJSON_AddItemReferenceToObject(o, "prefs", lists[i].prefs)) ||
         (lists[i].order && !cJSON_AddItemReferenceToObject(o, "order", lists[i].order))) {
       cJSON_Delete(o);
       cJSON_Delete(a);
@@ -151,6 +188,8 @@ static void init(void) {
       L->prefs = cJSON_Duplicate(prefs, 1);
     L->at = (time_t)js_num(o, "at", 0);
     L->n = (int)js_num(o, "n", 0);
+    L->guideAt = (time_t)js_num(o, "guideAt", 0);
+    kept_read(L, js_str(o, "ids", ""));
     L->nextTry = L->at ? L->at + REFRESH_S : 0;
     L->state = L->at ? IPTV_OK : IPTV_NEW;
   }
@@ -359,21 +398,39 @@ int iptv_pin(const char *id, int action, const char *pin) {
 typedef struct GuideRequest {
   char id[9];
   unsigned serial;
-  unsigned char *body;
-  size_t len;
+  int disk; /* the copy kept on the disk is read, nothing is fetched */
+  unsigned char *body, *pack; /* what came; the same made small, to be kept */
+  size_t len, packLen;
   IptvGuide *guide;
   struct GuideRequest *next;
 } GuideRequest;
 static unsigned guideSerial;
 static pthread_mutex_t guideMu = PTHREAD_MUTEX_INITIALIZER;
 static GuideRequest *guideRead; /* read, not taken in yet */
+static void guide_keep(PL *L, const unsigned char *pack, size_t len, time_t at) {
+  char key[24];
+  guide_key(L->id, key, sizeof key);
+  if (len || L->guideAt)
+    cache_write(key, len ? pack : (const unsigned char *)"", len);
+  L->guideAt = len ? at : 0;
+  L->guideRead = 1;
+}
 static void guide_done(GuideRequest *r) {
   PL *L = find(r->id);
   if (L && r->serial == L->guidePending) {
     L->guidePending = 0;
     time_t now = time(NULL);
-    L->guideDue = now + (r->guide ? 6 * 3600 : RETRY_S);
-    L->guideError = !r->guide;
+    if (r->disk) /* (a copy that is gone, or whose programmes are over: fetched now) */
+      L->guideDue = r->guide && L->guideAt <= now ? L->guideAt + GUIDE_S : 0;
+    else if (r->guide) {
+      L->guideDue = now + GUIDE_S;
+      guide_keep(L, r->pack, r->packLen, now);
+      if (saveDue <= 0) /* (only when it was fetched: not in the middle of a picture) */
+        saveDue = app_now() + SAVE_AT_LATEST_S;
+    } else
+      L->guideDue = now + (L->guideFails < 5 ? 60 << L->guideFails : RETRY_S);
+    L->guideFails = r->guide || r->disk ? 0 : L->guideFails + 1;
+    L->guideError = !r->guide && !r->disk;
     if (r->guide) {
       iptv_guide_free(L->guide);
       L->guide = r->guide;
@@ -384,11 +441,18 @@ static void guide_done(GuideRequest *r) {
     clockGen++; /* (the channels are the same: only what is on is new) */
   }
   iptv_guide_free(r->guide); /* (its playlist left, or its address changed, meanwhile) */
+  free(r->pack);
   free(r);
 }
 static void *guide_main(void *ud) {
   GuideRequest *r = ud;
-  r->guide = iptv_guide_read(r->body, r->len, time(NULL));
+  if (r->disk) {
+    char key[24];
+    guide_key(r->id, key, sizeof key);
+    r->body = cache_read(key, 0, &r->len);
+  }
+  if (r->body && (r->guide = iptv_guide_read(r->body, r->len, time(NULL))) && !r->disk)
+    r->pack = iptv_guide_pack(r->body, r->len, GUIDE_KEPT, &r->packLen);
   free(r->body);
   r->body = NULL;
   pthread_mutex_lock(&guideMu);
@@ -424,23 +488,42 @@ static void guide_received(int status, const unsigned char *body, size_t len, vo
   }
   guide_done(r);
 }
-static void guide_fetch(PL *L) {
-  const char *url = js_str(L->prefs, "guide", "");
-  if (!*url || locked(L)) {
-    L->guideDue = time(NULL) + REFRESH_S;
-    return;
-  }
-  if (L->guidePending)
-    return;
-  GuideRequest *r = malloc(sizeof *r);
+static GuideRequest *guide_request(PL *L) {
+  GuideRequest *r = calloc(1, sizeof *r);
   if (!r)
-    return;
-  memset(r, 0, sizeof *r);
+    return NULL;
   memcpy(r->id, L->id, sizeof r->id);
   r->serial = L->guidePending = ++guideSerial;
+  return r;
+}
+static void guide_fetch(PL *L) {
+  const char *url = js_str(L->prefs, "guide", "");
+  GuideRequest *r = *url && !locked(L) && !L->guidePending ? guide_request(L) : NULL;
+  if (!r)
+    return;
   /* (a guide over the limit: its start, the channels listed first; iptv_guide_read reads up to a cut programme) */
   if (!net_get_bg_start(url, FETCH_MS, IPTV_MAX_BYTES, guide_received, r))
     guide_received(0, NULL, 0, r);
+}
+/* the guide on the disk first, so that a start has one at once; then the network, when it is due */
+static void guide_tick(PL *L, time_t now) {
+  if (!*js_str(L->prefs, "guide", "") || locked(L) || L->guidePending)
+    return;
+  if (!L->guideRead) {
+    L->guideRead = 1;
+    pthread_t t;
+    GuideRequest *r = L->guideAt ? guide_request(L) : NULL;
+    if (r) {
+      r->disk = 1;
+      if (sb_thread_start(&t, guide_main, r))
+        guide_done(r);
+      else
+        pthread_detach(t);
+      return;
+    }
+  }
+  if (now >= L->guideDue)
+    guide_fetch(L);
 }
 int iptv_guide_set(const char *id, const char *url) {
   PL *L = find(id);
@@ -448,12 +531,56 @@ int iptv_guide_set(const char *id, const char *url) {
     return 0;
   iptv_guide_free(L->guide);
   L->guide = NULL;
-  L->guidePending = L->guideError = 0;
+  L->guidePending = L->guideError = L->guideFails = 0;
   L->guideDue = 0;
+  if (L->guideAt) { /* (the copy of the one before) */
+    guide_keep(L, NULL, 0, 0);
+    save_lists();
+  }
   guide_fetch(L);
   return 1;
 }
 
+/* The ids the viewer's choices are kept by (favourites, hidden, numbers, categories, the order, My List) go on meaning
+   the same channels in l, which takes the place of was (NULL: the copy on the disk, read for the first time) */
+typedef struct {
+  uint64_t *id;
+  int n, cap;
+} Used;
+static void used_add(Used *u, const char *hex) {
+  if (u->n == u->cap) {
+    int cap = u->cap ? u->cap * 2 : 256;
+    uint64_t *p = realloc(u->id, (size_t)cap * sizeof *p);
+    if (!p)
+      return;
+    u->id = p;
+    u->cap = cap;
+  }
+  u->id[u->n++] = hex12(hex);
+}
+static void keep_ids(PL *L, const IptvList *was, IptvList *l) {
+  Used u = { 0 };
+  const cJSON *o;
+  cJSON_ArrayForEach(o, L->prefs)
+    if (cJSON_IsObject(o) && strlen(o->string) == 12)
+      used_add(&u, o->string);
+  char pre[IPTV_ID_MAX];
+  size_t pn = (size_t)snprintf(pre, sizeof pre, "iptv:%s:", L->id);
+  cJSON_ArrayForEach(o, lib_all())
+    if (o->string && !strncmp(o->string, pre, pn))
+      used_add(&u, o->string + pn);
+  cJSON_ArrayForEach(o, L->order) {
+    const char *s = cJSON_IsString(o) && strcmp(o->string, "groups") ? o->valuestring : "";
+    for (size_t i = 0, sn = strlen(s); i + 12 <= sn; i += 12)
+      used_add(&u, s + i);
+  }
+  iptv_keep_ids(was, l, u.id, u.n, &L->kept, &L->nkept);
+  free(u.id);
+}
+static int place(PL *L, const char *id) { /* a channel's place by its id, or by one it had: -1 when it is not there */
+  int i = iptv_find(&L->data, id);
+  return i >= 0 ? i : iptv_find_other(&L->data, id, L->kept, L->nkept);
+}
 static void rebuild_order(PL *L) {
   index_preferences(L);
   const IptvList *d = &L->data;
@@ -488,9 +615,13 @@ static int load(PL *L) {
   size_t len = 0;
   unsigned char *t = cache_read(key, 0, &len);
   if (t && iptv_parse((const char *)t, len, L->id, &L->data) > 0) {
+    int had = L->nkept;
+    keep_ids(L, NULL, &L->data);
     L->loaded = 1;
     L->shape = shape_of(&L->data);
     rebuild_order(L);
+    if (L->nkept != had)
+      save_lists();
   }
   free(t);
   if (!L->loaded && !L->busy)
@@ -684,14 +815,14 @@ int iptv_channel_shows(const char *channelId, time_t from, IptvShow *out, int ma
   PL *L = iptv_id_list(channelId, lid) ? find(lid) : NULL;
   if (!L || !L->guide || locked(L) || !L->loaded)
     return 0;
-  int i = iptv_find(&L->data, channelId);
+  int i = place(L, channelId);
   return i < 0 ? 0 : iptv_guide_shows(L->guide, iptv_tvg_id(&L->data, i), from, out, max);
 }
 /* a channel by its id: its playlist, open and read, and its place in it */
 static PL *channel_of(const char *channelId, int *i) {
   char lid[IPTV_LIST_ID_LEN + 1];
   PL *L = channelId && iptv_id_list(channelId, lid) ? find(lid) : NULL;
-  return L && !locked(L) && L->loaded && (*i = iptv_find(&L->data, channelId)) >= 0 ? L : NULL;
+  return L && !locked(L) && L->loaded && (*i = place(L, channelId)) >= 0 ? L : NULL;
 }
 int iptv_channel_desc(const char *channelId, time_t start, char *out, size_t cap) {
   int i;
@@ -832,6 +963,8 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
     IptvList nl;
     int n = iptv_parse((const char *)body, len, L->id, &nl);
     if (n > 0) {
+      load(L); /* (the copy it takes the place of says which channels the ids in use are) */
+      keep_ids(L, L->loaded ? &L->data : NULL, &nl);
       uint64_t shape = shape_of(&nl);
       int changed = !L->loaded || shape != L->shape;
       if (L->loaded)
@@ -898,6 +1031,22 @@ void iptv_refresh_now(void) {
     lists[i].nextTry = 0;
     lists[i].force = 1;
     lists[i].guideDue = 0;
+    lists[i].guideFails = 0;
+  }
+}
+void iptv_pulled(void) {
+  static double last = -PULL_S;
+  init();
+  if (app_now() - last < PULL_S)
+    return;
+  last = app_now();
+  for (int i = 0; i < nlists; i++) {
+    lists[i].nextTry = 0;
+    lists[i].force = 1;
+    if (!lists[i].guide) { /* (one that is there is big, and good for hours) */
+      lists[i].guideDue = 0;
+      lists[i].guideFails = 0;
+    }
   }
 }
 
@@ -984,6 +1133,7 @@ void iptv_remove(const char *id) {
     char key[24];
     cache_key(L, key, sizeof key);
     cache_write(key, (const unsigned char *)"", 0); /* (its kept copy holds the addresses of the channels: emptied) */
+    guide_keep(L, NULL, 0, 0);
     for (int k = 0; k < MAX_WAITS; k++)
       if (waits[k].used && !strcmp(waits[k].list, L->id)) {
         Wait c = waits[k];
@@ -996,6 +1146,7 @@ void iptv_remove(const char *id) {
     cJSON_Delete(L->order);
     cJSON_Delete(L->prefs);
     free(L->byChannel);
+    free(L->kept);
     iptv_guide_free(L->guide);
     memmove(L, L + 1, (size_t)(nlists - i - 1) * sizeof *L);
     nlists--;
@@ -1021,7 +1172,7 @@ int iptv_info(int i, IptvInfo *out) {
   snprintf(out->name, sizeof out->name, "%s", L->name);
   out->locked = locked(L);
   out->protectedList = !!*js_str(L->prefs, "pin", "");
-  out->guideState = !*js_str(L->prefs, "guide", "") ? 0 : L->guideError ? -1 : L->guide ? 2 : 1;
+  out->guideState = !*js_str(L->prefs, "guide", "") ? 0 : L->guide ? 2 : L->guideError ? -1 : 1;
   out->channels = L->loaded ? L->data.n : L->n;
   out->refreshing = L->busy;
   out->state = L->state;
@@ -1111,13 +1262,19 @@ unsigned iptv_tick(int busy) {
   guide_take();
   if (saveDue > 0 && (app_idle() > 1.5f || app_now() > saveDue))
     save_lists();
+  /* The guide of a playlist in use does not wait for the app's start to be over, nor for a channel to be closed: it is
+     what the player's bar and the channel page show */
+  if (nlists && (looked || !whenAsked) && busy != IPTV_BUSY && !fetching()) {
+    time_t now = time(NULL);
+    for (int i = 0; i < nlists; i++)
+      if (lists[i].loaded || app_now() > 15)
+        guide_tick(&lists[i], now);
+  }
   if (!busy && nlists && app_now() > 15 && !fetching()) {
     int wanted = looked || !whenAsked;
     time_t now = time(NULL);
     static time_t minute;
     for (int i = 0; i < nlists; i++) {
-      if (now >= lists[i].guideDue && lists[i].prefs && wanted)
-        guide_fetch(&lists[i]);
       if (lists[i].guide && minute != now / 60) {
         minute = now / 60;
         gen++;
@@ -1258,6 +1415,22 @@ void iptv_catalog(const char *url, int skip, int n, int first, void (*cb)(ItemLi
   }
   answer(L, gi, skip, n, first, cb, ud, 0);
 }
+/* what the channel's server wants to be asked with, said as an addon says it: every platform's player then goes through
+   core/hproxy.c, which asks for the stream (and for the parts of an HLS one) with them */
+static void headers_add(cJSON *stream, const char *h) {
+  if (!*h)
+    return;
+  cJSON *hints = cJSON_AddObjectToObject(stream, "behaviorHints"),
+        *req = cJSON_AddObjectToObject(cJSON_AddObjectToObject(hints, "proxyHeaders"), "request");
+  while (req && *h) {
+    size_t n = strcspn(h, ":"), end = strcspn(h, "\n");
+    char name[16], value[256];
+    snprintf(name, sizeof name, "%.*s", (int)n, h);
+    snprintf(value, sizeof value, "%.*s", (int)(end - n - 2), h + n + 2);
+    cJSON_AddStringToObject(req, name, value);
+    h += end + (h[end] == '\n');
+  }
+}
 cJSON *iptv_meta(const char *id) {
   looked = 1;
   char lid[IPTV_LIST_ID_LEN + 1];
@@ -1266,7 +1439,7 @@ cJSON *iptv_meta(const char *id) {
   PL *L = find(lid);
   if (!L || locked(L) || !load(L))
     return NULL;
-  int i = iptv_find(&L->data, id);
+  int i = place(L, id);
   if (i < 0)
     return NULL;
   cJSON *m = cJSON_CreateObject(), *vids = cJSON_CreateArray(), *v = cJSON_CreateObject(), *ss = cJSON_CreateArray(),
@@ -1292,6 +1465,7 @@ cJSON *iptv_meta(const char *id) {
   cJSON_AddStringToObject(s, "url", iptv_url(d, i));
   cJSON_AddStringToObject(s, "name", L->name);
   cJSON_AddStringToObject(s, "title", iptv_name(d, i));
+  headers_add(s, iptv_headers(d, i));
   cJSON_AddItemToArray(ss, s);
   cJSON_AddStringToObject(v, "id", id);
   cJSON_AddStringToObject(v, "title", iptv_name(d, i));
