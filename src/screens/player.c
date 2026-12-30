@@ -540,6 +540,8 @@ static struct {
   double volUntil;
   Mo volA;
   int extTry, embKnown, embMayGrow, embWaitOver;
+  char heardLang[32]; /* the sound's language at the last look (heard_tick) */
+  int subForLang; /* the subtitle on is the app's choice by language (sub_unheard_only) */
   double extRetryAt, embWaitAt;
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
@@ -2206,9 +2208,9 @@ static int tm_auto_sub(void) {
 }
 static void audio_lang_now(char *out, size_t cap);
 /* "Forced subtitles": when nothing else was found (or Subtitles is Off), the file's forced track in the language of the
-   sound playing. 1 when it decides: that track on, or the file's list still to come */
-static int auto_forced_sub(void) {
-  if (strcmp(store_get("subsForced", "true"), "true"))
+   sound playing. 1 when it decides: that track on, or the file's list still to come. asked: another setting wants it */
+static int auto_forced_sub(int asked) {
+  if (!asked && strcmp(store_get("subsForced", "true"), "true"))
     return 0;
   char audio[32];
   audio_lang_now(audio, sizeof audio);
@@ -2236,15 +2238,52 @@ static void forced_follow(void) {
   fprintf(stderr, "[subs] forced: the sound is %s now\n", audio);
   refresh_tray(4);
 }
+/* "Sound in your subtitle language" set to the forced ones: whoever hears the language needs no full subtitles in it */
+static int sub_unheard_only(void) {
+  return !strcmp(store_get("subsHeard", "all"), "forced");
+}
+static int sub_heard(const char *want) { /* the sound is in the language wanted for subtitles */
+  char audio[32];
+  audio_lang_now(audio, sizeof audio);
+  for (const char *w = *audio ? want : NULL; w; w = w == want ? subs_lang_fallback(want) : NULL)
+    if (lang_match(audio, w))
+      return 1;
+  return 0;
+}
+/* the sound is in that language now: the full subtitle the app put on goes (not one the viewer chose, now or for the
+   series) */
+static void heard_follow(void) {
+  const char *want = want_sub();
+  if (!P.subForLang || (P.subMode != SUB_AUTO_PICKED && P.subMode != SUB_INTERIM) || !*want || !sub_unheard_only() ||
+      !sub_heard(want))
+    return;
+  P.subForLang = 0;
+  subs_clear();
+  P.subMode = SUB_SEARCH;
+  fprintf(stderr, "[subs] the sound is in the subtitles' language now: only forced ones\n");
+  refresh_tray(4);
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   if (tm_auto_sub())
     return;
   const char *want = want_sub();
+  P.subForLang = 0;
   if (!*want) {
-    auto_forced_sub();
+    auto_forced_sub(0);
     return;
+  }
+  if (sub_unheard_only()) {
+    char audio[32];
+    audio_lang_now(audio, sizeof audio);
+    if (sub_heard(want)) {
+      auto_forced_sub(1);
+      return;
+    }
+    if (!*audio && wait_for_embedded_sub(0)) /* (the sound's language comes with the file's tracks) */
+      return;
+    P.subForLang = 1;
   }
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
@@ -2293,7 +2332,7 @@ static void auto_sub(void) {
       return;
   }
   if (P.subMode == SUB_SEARCH && !P.adxRetryAt && !P.extRetryAt) /* (a list asked again may still have the language) */
-    auto_forced_sub();
+    auto_forced_sub(0);
 }
 /* a trailer's captions (IMDb's or YouTube's): handed over with the trailer, read when the CC button turns them on */
 static TrailerSub trSubs[TRAILER_MAX_SUBS], trNext[TRAILER_MAX_SUBS];
@@ -2916,8 +2955,23 @@ typedef struct {
 
 static void sound_changed(void) {
   forced_follow();
+  heard_follow();
   if (P.subMode == SUB_SEARCH)
     auto_sub(); /* (Forced subtitles: the sound's language is known now) */
+}
+/* each second: the sound's language can come late (a slow file's head, a TV that lists its tracks after the start)
+   without any track being switched, after a full subtitle was put on for want of it */
+static void heard_tick(void) {
+  char audio[32];
+  if (!P.subForLang)
+    return;
+  audio_lang_now(audio, sizeof audio);
+  if (*audio && !strcmp(audio, P.heardLang)) { /* (twice the same: not one the TV starts with and leaves) */
+    heard_follow();
+    if (P.subMode == SUB_SEARCH)
+      auto_sub();
+  }
+  snprintf(P.heardLang, sizeof P.heardLang, "%s", audio);
 }
 static void set_audio(int i, int fileOrd) {
   P.curAud = i;
@@ -9614,6 +9668,7 @@ void player_tick(float dt) {
       mkv_set_pos(mkv, t, b > t ? b - t : -1);
     size_from_reader();
     dts_tick();
+    heard_tick();
     vs = video_state();
     if (!P.isTrailer && (!P.embKnown || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
       load_emb_tracks(); /* until the file's list settles (the TV's own list may come late) */
