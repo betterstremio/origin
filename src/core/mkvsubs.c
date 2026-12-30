@@ -2294,9 +2294,12 @@ static int pic_pick(MkvSession *s, int *urgent) {
     s->pb[miss].state = PIC_LOST;
   return -1;
 }
-static int pic_fetch(MkvSession *s, int i) {
+static int pic_fetch(MkvSession *s, int i, unsigned gen) {
   lock(s);
-  unsigned gen = s->picGen;
+  if (gen != s->picGen) { /* (another track, or none, was chosen since this one was picked: its list is gone) */
+    unlock(s);
+    return 0;
+  }
   Point p = s->pic[s->picAt + i];
   const PicBlock *was = i ? &s->pb[i - 1] : NULL;
   long first = was && was->state == PIC_HERE && was->objects ? PIC_CLEAR_BYTES : s->picRead;
@@ -3186,6 +3189,7 @@ static void *session_main(void *arg) {
     }
     lock(s);
     int urgent = 0, i = pic_pick(s, &urgent);
+    unsigned gen = s->picGen;
     unlock(s);
     if (i >= 0) { /* the pictures of the track being watched come before the lines of the others */
       double rw = rate_wait(s->sent, &s->nsent, urgent ? RATE_URGENT : RATE);
@@ -3195,7 +3199,7 @@ static void *session_main(void *arg) {
       }
       sent_push(s->sent, &s->nsent);
       s->urgentRead = urgent;
-      e = pic_fetch(s, i);
+      e = pic_fetch(s, i, gen);
       s->urgentRead = 0;
       if (s->dead)
         break;
