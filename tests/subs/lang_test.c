@@ -112,6 +112,18 @@ int main(void) {
          !track_says_frc(""));
   assert(track_is_comment("Director's Commentary") && track_is_comment("English - Audio Description") &&
          track_is_comment("DVS") && track_is_comment("Comentarios del director"));
+  static const char *const spoken[] = { "Castellano (AD)",         "AD",
+                                        "Español para invidentes", "Descripción de audio",
+                                        "Français malvoyants",     "Italiano non vedenti",
+                                        "Hörfilmfassung",          "French AD 2.0" };
+  static const char *const sounds[] = {
+    "Castellano",       "ADN", "CAD", "Adventure", "AD4 5.1", "Ad free (web)", "Español (descripción de sonidos)",
+    "Español de España"
+  };
+  for (size_t i = 0; i < sizeof spoken / sizeof *spoken; i++)
+    assert(track_is_comment(spoken[i]));
+  for (size_t i = 0; i < sizeof sounds / sizeof *sounds; i++)
+    assert(!track_is_comment(sounds[i]));
   assert(!track_is_comment("") && !track_is_comment("English 5.1") && !track_is_comment("Surround (Original)"));
   char buf[64];
   for (size_t i = 0; i < sizeof cases/sizeof cases[0]; i++) {

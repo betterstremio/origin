@@ -33,10 +33,29 @@ static inline int track_named(const char *name, const char *const *words) {
 /* people talking about the film, over it (a commentary, a description of the picture): never what one wants to hear or
    read unless it was asked for */
 static inline int track_is_comment(const char *name) {
-  static const char *const words[] = { "comment",     "coment",      "komment",     "audio descri",
-                                       "audiodescri", "audiodeskri", "descriptive", "described video",
-                                       "description", "dvs",         NULL };
-  return track_named(name, words);
+  static const char *const words[] = { "comment",
+                                       "coment",
+                                       "komment",
+                                       "audio descri",
+                                       "audiodescri",
+                                       "audiodeskri",
+                                       "descriptive",
+                                       "described video",
+                                       "description",
+                                       "dvs",
+                                       "descripci\xc3\xb3n de audio",
+                                       "descripcion de audio",
+                                       "invidente",
+                                       "h\xc3\xb6rfilm",
+                                       "malvoyant",
+                                       "non vedenti",
+                                       NULL };
+  if (track_named(name, words))
+    return 1;
+  for (const char *p = name; (p = strstr(p, "AD")) != NULL; p += 2) /* "Castellano (AD)", "AD" by itself */
+    if ((p == name || !isalnum((unsigned char)p[-1])) && !isalnum((unsigned char)p[2]))
+      return 1;
+  return 0;
 }
 /* "forced" in its name, but not "Non-Forced" ("NO Forced" is a Norwegian one) */
 static inline int track_named_forced(const char *name) {
