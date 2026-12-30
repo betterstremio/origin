@@ -36,49 +36,97 @@
 #include "stb_image_write.h"
 #include "src/webp/decode.h"
 
-/* area-average resample of the part (cx, cy, cw, ch) of the source to nw x nh (the pictures only ever
-   shrink: posters arrive at 500x750 for a 264x396 card; a smaller source repeats pixels) */
+/* the part (cx, cy, cw, ch) of the source at nw x nh. Each pixel of the result is a weighted sum of the source's,
+   across and then down, with weights for where it really falls: a cubic (-0.75, a little crisper than Catmull-Rom), and
+   from a third of the size down the plain average of what it covers (as good there, and a big picture costs no more
+   than reading it). With whole source pixels only, as it was, a 342 px poster on a 300 px card took one column here and
+   two there: text and faces came out jagged */
+#define RS_ONE 16384 /* the weights of a pixel add up to it */
+typedef struct {
+  int from, n;
+  short *w;
+} RsSpan;
+static float rs_cubic(float x) {
+  x = fabsf(x);
+  return x < 1 ? (1.25f * x - 2.25f) * x * x + 1 : x < 2 ? ((-0.75f * x + 3.75f) * x - 6) * x + 3 : 0;
+}
+static RsSpan *rs_spans(int size, float at, float len, int m) { /* for m pixels over `len` of a side of `size` */
+  float r = len / m;
+  int room = (int)(4 * (r > 1 ? r : 1)) + 3; /* the most any of them reads */
+  RsSpan *s = malloc((size_t)m * (sizeof *s + (size_t)room * sizeof(short)));
+  float *f = malloc((size_t)room * sizeof *f);
+  if (!s || !f) {
+    free(s);
+    free(f);
+    return NULL;
+  }
+  for (int i = 0; i < m; i++) {
+    float a = at + i * r, b = a + r, mid = (a + b) / 2 - 0.5f, k = r > 1 ? r : 1, sum = 0;
+    int area = r >= 3, lo = area ? (int)floorf(a) : (int)ceilf(mid - 2 * k),
+        hi = area ? (int)ceilf(b) - 1 : (int)floorf(mid + 2 * k);
+    lo = lo < 0 ? 0 : lo > size - 1 ? size - 1 : lo;
+    hi = hi < lo ? lo : hi > size - 1 ? size - 1 : hi;
+    int n = hi - lo + 1 < room ? hi - lo + 1 : room, left = RS_ONE, big = 0;
+    for (int j = 0; j < n; j++) {
+      f[j] = area ? fminf(b, (float)(lo + j + 1)) - fmaxf(a, (float)(lo + j)) : rs_cubic((lo + j - mid) / k);
+      sum += f[j];
+    }
+    s[i].from = lo;
+    s[i].n = n;
+    s[i].w = (short *)(s + m) + (size_t)i * room;
+    for (int j = 0; j < n; j++) {
+      int v = sum > 0.001f ? (int)lrintf(f[j] / sum * RS_ONE) : j ? 0 : RS_ONE;
+      s[i].w[j] = (short)v;
+      left -= v;
+      if (v > s[i].w[big])
+        big = j;
+    }
+    s[i].w[big] = (short)(s[i].w[big] + left); /* (the rounding: a plain colour stays that colour) */
+  }
+  free(f);
+  return s;
+}
 static unsigned char *resample(const unsigned char *src, int w, int h, float cx, float cy, float cw, float ch, int nw,
                                int nh) {
+  RsSpan *sx = rs_spans(w, cx, cw, nw), *sy = rs_spans(h, cy, ch, nh);
   unsigned char *out = malloc((size_t)nw * nh * 4);
-  if (!out)
+  int *row = malloc((size_t)w * 4 * sizeof *row); /* the source's rows of one row of the result, added up */
+  if (!sx || !sy || !out || !row) {
+    free(sx);
+    free(sy);
+    free(out);
+    free(row);
     return NULL;
+  }
+  int x0 = sx[0].from * 4, x1 = (sx[nw - 1].from + sx[nw - 1].n) * 4;
   for (int y = 0; y < nh; y++) {
-    int y0 = (int)(cy + y * ch / nh), y1 = (int)(cy + (y + 1) * ch / nh);
-    if (y1 <= y0)
-      y1 = y0 + 1;
-    if (y0 >= h)
-      y0 = h - 1;
-    if (y1 > h)
-      y1 = h;
-    for (int x = 0; x < nw; x++) {
-      int x0 = (int)(cx + x * cw / nw), x1 = (int)(cx + (x + 1) * cw / nw);
-      if (x1 <= x0)
-        x1 = x0 + 1;
-      if (x0 >= w)
-        x0 = w - 1;
-      if (x1 > w)
-        x1 = w;
-      unsigned r = 0, g = 0, b = 0, a = 0, n = 0;
-      for (int yy = y0; yy < y1; yy++) {
-        const unsigned char *p = src + ((size_t)yy * w + x0) * 4;
-        for (int xx = x0; xx < x1; xx++, p += 4) {
-          r += p[0];
-          g += p[1];
-          b += p[2];
-          a += p[3];
-          n++;
-        }
+    memset(row, 0, (size_t)w * 4 * sizeof *row);
+    for (int j = 0; j < sy[y].n; j++) {
+      const unsigned char *p = src + (size_t)(sy[y].from + j) * w * 4;
+      int k = sy[y].w[j];
+      for (int i = x0; k && i < x1; i++)
+        row[i] += p[i] * k;
+    }
+    for (int i = x0; i < x1; i++)
+      row[i] = (row[i] + 64) >> 7; /* (7 of the 14 bits stay for the way across) */
+    unsigned char *o = out + (size_t)y * nw * 4;
+    for (int x = 0; x < nw; x++, o += 4) {
+      const int *p = row + sx[x].from * 4;
+      const short *k = sx[x].w;
+      int v[4] = { 1 << 20, 1 << 20, 1 << 20, 1 << 20 };
+      for (int j = 0; j < sx[x].n; j++, p += 4) {
+        v[0] += p[0] * k[j];
+        v[1] += p[1] * k[j];
+        v[2] += p[2] * k[j];
+        v[3] += p[3] * k[j];
       }
-      unsigned char *o = out + ((size_t)y * nw + x) * 4;
-      if (!n)
-        n = 1;
-      o[0] = (unsigned char)(r / n);
-      o[1] = (unsigned char)(g / n);
-      o[2] = (unsigned char)(b / n);
-      o[3] = (unsigned char)(a / n);
+      for (int c = 0; c < 4; c++)
+        o[c] = (unsigned char)(v[c] < 0 ? 0 : v[c] >= 256 << 21 ? 255 : v[c] >> 21);
     }
   }
+  free(sx);
+  free(sy);
+  free(row);
   return out;
 }
 static unsigned char *downscale(const unsigned char *src, int w, int h, int nw, int nh) {
@@ -227,6 +275,8 @@ typedef struct Img {
   double askAt;
   int fails;
   double failAt; /* failed loads so far, and when the last one failed: asked again, it tries once more after a wait */
+  int old; /* img_set_high: another is made in its place, and it is not found any more (set by the main thread under mu)
+            */
   int held; /* img_gc: in a list a thread reads (under mu, during the sweep only) */
   struct Img *next;
 } Img;
@@ -342,6 +392,20 @@ static Img *done_pop(void) { /* the order of the loading: a backdrop, what is on
   return im;
 }
 static long usedBytes, budgetBytes = SB_IMG_BUDGET_MB * 1024L * 1024;
+/* Artwork quality at High: where there is the memory for it (HIGH_MB, a device of 2 GB) a card's picture is not
+   compressed, and on a computer or an Apple TV it is made at the pixels it covers on a screen finer than the layout. A
+   smaller device only gets the bigger pictures the addresses ask for, which are scaled down to the card and take no
+   more memory once there */
+#define HIGH_MB 256
+#ifndef SB_CARDS_FINE
+#define SB_CARDS_FINE                                                                                              \
+  (SB_UP_BUDGET_KB >= 1024) /* (four times the pixels: at a TV's 320 KB a frame a long way down Home had 900 MB of \
+                               them waiting to go up) */
+#endif
+static int highOn;
+static int high_cards(int fit) { /* (the workers and the encoder ask too) */
+  return fit >= 0 && __atomic_load_n(&highOn, __ATOMIC_RELAXED) && budgetBytes >= HIGH_MB * 1024L * 1024;
+}
 static char cacheDir[1024];
 #define WORKERS_MAX                                                                                                   \
   8 /* mostly waiting on the network; the decoding itself is limited (dec_enter). 6 under 1200 MB, each one in flight \
@@ -357,7 +421,7 @@ static unsigned fnv(const char *s) {
 }
 static Img *find(const char *url, unsigned h) {
   for (Img *i = table[h % BUCKETS]; i; i = i->next)
-    if (i->hash == h && !strcmp(i->url, url))
+    if (i->hash == h && !i->old && !strcmp(i->url, url))
       return i;
   return NULL;
 }
@@ -387,6 +451,13 @@ static void wbuf_put(void *ctx, void *data, int size) {
   memcpy(w->b + w->n, data, size);
   w->n += size;
 }
+/* what a picture's small copy on disk is called (etc: the compressed one). The names changed when the pictures began to
+   be made smaller without jagged edges: a copy made before is not taken for one of today's */
+static const char *small_name(int fit, int etc) {
+  if (fit == FIT_CONTAIN)
+    return etc ? "etp" : "smp";
+  return etc ? "et3" : "sm3";
+}
 static void small_save(const Img *im, const unsigned char *px, int w, int h) {
   if (!strncmp(im->src, "file://", 7) || w * h > 1280 * 720)
     return;
@@ -413,7 +484,7 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
     ok = stbi_write_png_to_func(wbuf_put, &b, w, h, 4, px, w * 4);
   if (ok && b.n && !b.failed) {
     char key[2400];
-    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
+    snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 0), im->w, im->h, im->url);
     cache_write(key, b.b, b.n);
   }
   free(b.b);
@@ -431,7 +502,7 @@ static void pal_make(Img *im, const unsigned char *px, int w, int h) {
 }
 static int small_load(Img *im) {
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 0), im->w, im->h, im->url);
   size_t len = 0;
   if (im->fit == 3 && (im->focal = focal_read(im->src)) < 0)
     return 0; /* (a crop without its subject's place: made again from the picture) */
@@ -524,16 +595,16 @@ static void etc_write(const Img *im, int fmt, int w, int h, const unsigned char 
   memcpy(b + 24, &corner, 4);
   memcpy(b + ETC_HDR, blocks, sz);
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "etp" : "etc", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 1), im->w, im->h, im->url);
   cache_write(key, b, ETC_HDR + sz);
   free(b);
 }
 static int etc_load(Img *im) {
   int caps = gfx_etc_caps();
-  if (!caps || (im->wantPal && !im->palReady))
+  if (!caps || high_cards(im->fit) || (im->wantPal && !im->palReady))
     return 0; /* (the colours are made from RGBA: the old way) */
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "etp" : "etc", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 1), im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *d = cache_read(key, 14 * 86400, &len);
   if (!d)
@@ -583,8 +654,9 @@ static Img *edone; /* encoded, waiting for the main thread to swap the texture *
 static Img *eCur; /* the one the encoder works on now (under mu) */
 static pthread_cond_t ecv = PTHREAD_COND_INITIALIZER;
 static int etc_eligible(const Img *im) { /* a raw picture up to 1280x720 that has a small copy */
-  return gfx_etc_caps() && !im->fmt && !im->encTried && (!im->urgent || im->fit == 1) && im->pw >= 4 && im->ph >= 4 &&
-         im->pw * im->ph >= 64 * 64 && im->pw * im->ph <= 1280 * 720 && strncmp(im->src, "file://", 7);
+  return gfx_etc_caps() && !high_cards(im->fit) && !im->fmt && !im->encTried && (!im->urgent || im->fit == 1) &&
+         im->pw >= 4 && im->ph >= 4 && im->pw * im->ph >= 64 * 64 && im->pw * im->ph <= 1280 * 720 &&
+         strncmp(im->src, "file://", 7);
 }
 static void enc_queue(Img *im) { /* main thread */
   pthread_mutex_lock(&mu);
@@ -615,7 +687,7 @@ static int loader_busy(void) { /* under mu: something on screen is loading or wa
 static void enc_run(Img *im) {
   int w = im->pw, h = im->ph, caps = gfx_etc_caps();
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 0), im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *data = cache_read(key, 14 * 86400, &len);
   if (!data)
@@ -919,7 +991,7 @@ static void *worker(void *a) {
       continue;
     } /* queued twice (urgent and in a queue): another worker has it already */
     /* asked for, then nobody asked again for 1.5 s (scrolled past): not loaded now; the next ask queues it again */
-    if (!im->pin && !im->wantPal && frameNo - im->lastUse > 90 && !near_focus(im)) {
+    if (im->old || (!im->pin && !im->wantPal && frameNo - im->lastUse > 90 && !near_focus(im))) {
       if (im->shown) {
         im->lost = 3;
         phEv[3]++;
@@ -975,13 +1047,33 @@ int img_init(const char *dir) {
     pthread_detach(et);
   return 1;
 }
-static float drawScale = 1.0f;
+static float drawScale = 1.0f, screenScale = 1.0f; /* (screenScale: not held to 1, for a TV or a computer) */
 void img_set_draw_scale(float sc) {
+  screenScale = sc;
   drawScale = sc > 0 && sc < 1 ? sc : 1.0f;
 }
 /* a phone (layout units are dp, about 2.6 pixels each): pictures decoded at the pixels they cover, up to 3 per unit */
 void img_set_draw_scale_up(float sc) {
   drawScale = sc > 1 ? (sc > 3 ? 3 : sc) : sc > 0 ? sc : 1.0f;
+  screenScale = 1;
+}
+/* the pixels a picture asked for at w x h layout units is made with. At High a card's may be up to twice as many each
+   way, but no more in all than a small copy on disk may have (small_save) */
+static void made_at(int *w, int *h, int fit, float *radius) {
+  float s = drawScale;
+  if (SB_CARDS_FINE && screenScale > 1 && high_cards(fit)) {
+    float most = sqrtf((1280.0f * 720 - 4000) / ((float)*w * *h));
+    s = fmaxf(fminf(fminf(screenScale, 2), most), 1);
+  }
+  if (s == 1)
+    return;
+  *w = (int)(*w * s + 0.999f);
+  *h = (int)(*h * s + 0.999f);
+  if (radius)
+    *radius *= s;
+}
+int img_high_fine(void) {
+  return SB_CARDS_FINE && screenScale > 1.25f && high_cards(0);
 }
 void img_set_budget_mb(int mb) {
   budgetBytes = (long)mb * 1024 * 1024;
@@ -1090,11 +1182,7 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
     } /* it was loaded for its colours only: now load it to draw */
     return im;
   }
-  if (drawScale != 1) {
-    w = (int)(w * drawScale + 0.999f);
-    h = (int)(h * drawScale + 0.999f);
-    radius *= drawScale;
-  }
+  made_at(&w, &h, fit, &radius);
   im = calloc(1, sizeof *im);
   if (im) {
     im->url = strdup(key);
@@ -1188,18 +1276,15 @@ int img_back_shaped(const char *url, int w, int h, float radius, int fit) {
   if (no[hs % 128].h == hs && frameNo < no[hs % 128].until)
     return 0;
   int sw = w, sh = h;
-  if (drawScale != 1) {
-    sw = (int)(w * drawScale + 0.999f);
-    sh = (int)(h * drawScale + 0.999f);
-  } /* (as request_as sizes it: the small copy's name has the size) */
+  made_at(&sw, &sh, fit, NULL); /* (as request_as sizes it: the small copy's name has the size) */
   char sk[2400];
   int ok = 0; /* (cache_known: the index in memory, never the disk: this runs while drawing, and a stat of a missing file waited seconds on the TV) */
-  if (gfx_etc_caps()) { /* (the compressed copy first: it is what is written when ETC is in use) */
-    snprintf(sk, sizeof sk, "etc:%dx%d:%s", sw, sh, k);
+  if (gfx_etc_caps() && !high_cards(fit)) { /* (the compressed copy first: it is what is written when ETC is in use) */
+    snprintf(sk, sizeof sk, "%s:%dx%d:%s", small_name(fit, 1), sw, sh, k);
     ok = cache_known(sk, 14 * 86400);
   }
   if (!ok) {
-    snprintf(sk, sizeof sk, "sm:%dx%d:%s", sw, sh, k);
+    snprintf(sk, sizeof sk, "%s:%dx%d:%s", small_name(fit, 0), sw, sh, k);
     ok = cache_known(sk, 14 * 86400);
     if (ok && fit == 3) {
       snprintf(sk, sizeof sk, "fx:%s", url);
@@ -1535,7 +1620,7 @@ static void pump_loads(void) {
       upCur->upTex = 0;
       free(upCur->px);
       upCur->px = NULL;
-      upCur->state = 0;
+      upCur->state = 2; /* (in no queue: asked for again, it loads; not, and img_gc frees it) */
       upCur = NULL;
     } else {
       sent += up_band(upCur, upCur->urgent ? UP_URGENT : UP_BUDGET);
@@ -1678,6 +1763,29 @@ void img_background(void) {
   gfx_pool_clear();
   fprintf(stderr, "[img] background: freed %ld MB\n", (before - usedBytes) / 1048576);
 }
+/* Artwork quality was chosen or changed: every card's picture is let go now, and made again as it is drawn (from the
+   disk or the network). Its record is no longer found, and img_gc frees it once no thread has it. Main thread */
+void img_set_high(int on) {
+  __atomic_store_n(&highOn, on, __ATOMIC_RELAXED);
+  pthread_mutex_lock(&mu);
+  for (int b = 0; b < BUCKETS; b++)
+    for (Img *i = table[b]; i; i = i->next)
+      if (i->fit >= 0) {
+        i->old = 1;
+        i->wantTex = 0;
+      }
+  pthread_mutex_unlock(&mu);
+  for (int b = 0; b < BUCKETS; b++)
+    for (Img *i = table[b]; i; i = i->next)
+      if (i->old && i->tex) {
+        gfx_tex_recycle(i->tex, i->pw, i->ph, i->pch, 1);
+        i->tex = 0;
+        usedBytes -= i->bytes;
+        i->bytes = 0;
+        tex_gone(i);
+      }
+  gfx_pool_clear(); /* (the spare textures are of the sizes before) */
+}
 void img_release_unused(int keepMb) {
   long keep = keepMb > 0 ? (long)keepMb * 1024 * 1024 : budgetBytes;
   if (usedBytes <= keep)
@@ -1747,7 +1855,7 @@ static void img_gc(void) {
   for (int b = 0; b < BUCKETS; b++)
     for (Img **pp = &table[b], *i; (i = *pp);) {
       if (i->held || i->state == 0 || i->state == 1 || i->tex || i->upTex || i->px || i->eb || i->inDone || i->pin ||
-          i->hpin == hgen || i->gone || i->wantPal || frameNo - i->lastUse < 18000) {
+          (!i->old && (i->hpin == hgen || i->gone || i->wantPal || frameNo - i->lastUse < 18000))) {
         i->held = 0;
         pp = &i->next;
         n++;

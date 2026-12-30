@@ -14,6 +14,7 @@ static int fake_clock(clockid_t c, struct timespec *t) {
 }
 #define clock_gettime fake_clock
 #define STB_IMAGE_WRITE_IMPLEMENTATION
+#define SB_CARDS_FINE 1
 #include "ui/img.c"
 #undef clock_gettime
 
@@ -189,7 +190,121 @@ static void twice(const char *url, int guard) {
   rest();
   CHECK(show(url, 3) != 0); /* (and it comes back) */
 }
+/* a picture made smaller or larger keeps its details where they are: soft vertical and horizontal waves, 8 source
+   pixels long at least, against what they are at each new pixel's centre. Pixels of whole source columns are up to 60
+   off */
+static double wave(double at, double len) {
+  return 128 + 100 * sin(at * 6.283185307 / len);
+}
+static double resample_error(int w, int h, int nw, int nh) {
+  unsigned char *src = malloc((size_t)w * h * 4);
+  double lx = 8.0 * (w > nw ? (double)w / nw : 1), ly = 8.0 * (h > nh ? (double)h / nh : 1), worst = 0;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      unsigned char *p = src + ((size_t)y * w + x) * 4;
+      p[0] = (unsigned char)(wave(x + 0.5, lx) + 0.5);
+      p[1] = (unsigned char)(wave(y + 0.5, ly) + 0.5);
+      p[2] = 77;
+      p[3] = 255;
+    }
+  unsigned char *o = downscale(src, w, h, nw, nh);
+  for (int y = 2; y < nh - 2; y++) /* (off the edges, where a wave has no other side) */
+    for (int x = 2; x < nw - 2; x++) {
+      const unsigned char *p = o + ((size_t)y * nw + x) * 4;
+      worst = fmax(worst, fabs(p[0] - wave((x + 0.5) * w / nw, lx)));
+      worst = fmax(worst, fabs(p[1] - wave((y + 0.5) * h / nh, ly)));
+      if (p[2] != 77 || p[3] != 255)
+        worst = 999; /* (a plain colour stays that colour) */
+    }
+  if (w == nw && h == nh && memcmp(o, src, (size_t)w * h * 4))
+    worst = 999;
+  free(src);
+  free(o);
+  return worst;
+}
+static void sizes(void) {
+  static const int S[][4] = { { 342, 513, 300, 450 }, { 500, 750, 300, 450 }, { 780, 1170, 300, 450 },
+                              { 300, 169, 500, 281 }, { 300, 450, 300, 450 }, { 1280, 720, 64, 36 } };
+  for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+    double e = resample_error(S[i][0], S[i][1], S[i][2], S[i][3]);
+    if (e > 14) {
+      printf("FAIL %dx%d at %dx%d: %.0f off\n", S[i][0], S[i][1], S[i][2], S[i][3], e);
+      bad = 1;
+    }
+  }
+  unsigned char one[4] = { 1, 2, 3, 4 }, *o = downscale(one, 1, 1, 5, 3);
+  CHECK(o && !memcmp(o, one, 4) && !memcmp(o + 14 * 4, one, 4));
+  free(o);
+}
+/* Artwork quality: another choice takes the cards' pictures away and makes them again, and only those; High makes them
+   with the screen's pixels where there is the memory for it, and never keeps more than the memory allowed */
+static GLuint card(const char *url, int s) {
+  GLuint t = 0;
+  for (int i = 0; i < s; i++) {
+    fakeMs += 1000;
+    img_frame();
+    t = img_get_shaped(url, 300, 450, 14, 0);
+    rest();
+    img_pump();
+  }
+  return t;
+}
+static const Img *card_of(const char *url) {
+  char k[2300];
+  shaped_key(k, sizeof k, url, 300, 450, 14, 0);
+  return find(k, fnv(k));
+}
+static void quality(void) {
+  img_background();
+  img_set_draw_scale(2); /* a 4K screen */
+  img_set_budget_mb(256);
+  CHECK(card("http://h/card", 3) != 0);
+  GLuint back = show("http://h/drop", 3);
+  CHECK(card_of("http://h/card")->pw == 300 && !img_high_fine());
+  long with = usedBytes;
+  img_get_shaped("http://h/late-card", 300, 450, 14, 0); /* one on its way as the choice is made */
+  img_set_high(1);
+  CHECK(usedBytes == with - 300 * 450 * 4);
+  CHECK(!card_of("http://h/card") && !card_of("http://h/late-card"));
+  CHECK(img_get("http://h/drop", 64, 64, NULL) == back); /* (the backdrop is the same at every choice) */
+  rest();
+  img_pump();
+  CHECK(usedBytes == with - 300 * 450 * 4);
+  CHECK(card("http://h/card", 10) != 0);
+  CHECK(card_of("http://h/card")->pw == 600 && card_of("http://h/card")->ph == 900 && img_high_fine());
+  img_set_high(0);
+  CHECK(card("http://h/card", 3) != 0 && card_of("http://h/card")->pw == 300);
+  /* the records of before go, with what they held */
+  for (int i = 0; i < 600; i++)
+    img_frame();
+  img_gc();
+  int old = 0;
+  for (int b = 0; b < BUCKETS; b++)
+    for (const Img *i = table[b]; i; i = i->next)
+      old += i->old;
+  CHECK(!old);
+  /* a TV of 1 GB: High changes nothing here, and a long way down keeps to its 40 MB */
+  img_set_budget_mb(40);
+  img_set_high(1);
+  CHECK(!img_high_fine());
+  long most = 0;
+  for (int i = 0; i < 300; i++) {
+    char u[40];
+    snprintf(u, sizeof u, "http://h/row%d", i);
+    CHECK(card(u, 4) != 0);
+    CHECK(card_of(u)->pw == 300);
+    for (int f = 0; f < 30; f++) {
+      img_frame();
+      img_release_unused(0);
+    }
+    most = usedBytes > most ? usedBytes : most;
+  }
+  CHECK(most <= 41L * 1024 * 1024);
+  img_set_high(0);
+  img_set_draw_scale(1);
+}
 int main(void) {
+  sizes();
   unsigned char px[64 * 64 * 4];
   for (int i = 0; i < 64 * 64; i++) {
     px[i * 4] = 200;
@@ -248,6 +363,8 @@ int main(void) {
   asked = 0;
   CHECK(show("http://h/gone", 400) == 0);
   CHECK(asked == 1);
+  netStatus = 200;
+  quality();
   puts(bad ? "imgload: FAILED" : "imgload: ok");
   return bad;
 }

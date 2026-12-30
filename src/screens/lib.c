@@ -125,7 +125,7 @@ static float pic_h(const Item *it) {
 /* ---- the data ---- */
 /* the library, or a playlist's lock (its saved channels are listed only while it is open) */
 static unsigned lib_ver(void) {
-  return lib_version() + iptv_meta_rev();
+  return lib_version() + iptv_meta_rev() + sb_art_rev();
 }
 static double iso_ms(const cJSON *v) {
   if (cJSON_IsNumber(v))

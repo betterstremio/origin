@@ -63,6 +63,11 @@ void img_set_budget_mb(int mb);
 void img_set_draw_scale(
     float s); /* surface pixels per layout unit when below 1: pictures are decoded at the size really drawn */
 void img_set_draw_scale_up(float s); /* the same above 1 too (a phone's dp canvas): pictures as sharp as its pixels */
+/* Settings > Appearance > Artwork quality: High (1) or not. Every card's picture is made again, also for the same
+   choice (call it after the draw scale is set, and when the addresses asked for are others). img_high_fine: 1 when
+   cards are made with clearly more pixels than their layout size, so the largest pictures are worth asking for */
+void img_set_high(int on);
+int img_high_fine(void);
 int img_used_mb(void);
 typedef struct {
   unsigned ev[5]; /* development, per fill-test phase: textures evicted by cause (1 budget, 2 guard, 3 queue drop, 4 upload skipped) */

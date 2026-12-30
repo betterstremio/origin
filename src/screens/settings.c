@@ -122,6 +122,7 @@ static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static int motion_reduced(void) { /* Appearance > Reduce motion (unset: the system's own setting) */
   return app_motion_reduced();
 }
+static const Opt ARTQO[] = { { "auto", "Automatic" }, { "low", "Performance" }, { "high", "High" } };
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
@@ -518,7 +519,7 @@ static Setting playBase[22], playS[23]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
-    lookS[13]; /* (7 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 13) */
+    lookS[14]; /* (8 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 14) */
 static Setting upcomingBase; /* Upcoming episodes' row */
 static Setting videosBase; /* the Videos tab's switch */
 static Setting tabS[8]; /* (after the six switches: what a channel opens, not on a phone, and the Live TV addon, with
@@ -2188,6 +2189,10 @@ static void build(void) {
     set_s(&lookS[nlook++], "posterCards", "Poster cards",
           "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
           "original");
+  set_s(&lookS[nlook++], "artQuality", "Artwork quality",
+        "High: larger posters and stills, sharper, with more to download. Performance: small ones, the quickest. "
+        "Automatic: what suits this device",
+        ARTQO, 3, "auto");
   set_s(&lookS[nlook++], "cwCards", "Continue Watching cards",
         "Wide pictures, or vertical posters as in the other rows. The episode that plays shows on both", CWC, 2,
         "wide");
@@ -2700,6 +2705,11 @@ static void screen_fit_set(const char *v) {
   gfx_set_screen_fit(atoi(v) / 100.0f);
   img_set_draw_scale(gfx_scale());
 }
+/* Artwork quality: the cards' pictures again, from the addresses it asks for now */
+void settings_art_apply(void) {
+  img_set_high(sb_art_quality() == SB_ART_HIGH);
+  sb_art_applied(img_high_fine());
+}
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
     return 0;
@@ -2721,6 +2731,8 @@ int settings_apply_pref(const char *k, const char *v) {
     settings_ui_size_apply(atoi(v));
   if (!strcmp(k, "screenFit"))
     screen_fit_set(v);
+  if (!strcmp(k, "artQuality"))
+    settings_art_apply();
   tabs_changed(k);
   if (!strcmp(k, "cwCards") || !strcmp(k, "cwUpcoming"))
     board_cw_stale(); /* the row's cards take the new shape */
@@ -2939,6 +2951,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     settings_ui_size_apply(atoi(v));
   if (!strcmp(o->k, "screenFit"))
     screen_fit_set(v);
+  if (!strcmp(o->k, "artQuality"))
+    settings_art_apply();
   if (!strcmp(o->k, "accent"))
     accent_apply();
   /* only the row changes: a value slides in from the side pressed */
@@ -2977,10 +2991,10 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "artQuality") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
-} /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
-     does not say what it does) */
+} /* (bgPreview: its warning about rate limits has to be read; artQuality: what each choice costs; the TMDB key: how to
+     add it; the combined Home: its name does not say what it does) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;

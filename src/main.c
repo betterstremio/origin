@@ -1080,6 +1080,7 @@ int main(int argc, char **argv) {
                                   This wins over target.h's SB_IMG_BUDGET_MB, the size when the RAM cannot be read */
   if (fill_dev_budget_pct() != 100 && img_budget_mb() > 0)
     img_set_budget_mb(img_budget_mb() * fill_dev_budget_pct() / 100); /* development: SB_DEV_BUDGET_PCT */
+  settings_art_apply(); /* (after the budget and the draw scale: High depends on both) */
   i18n_init(plat_asset_dir(),
             getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto")); /* SB_LANG=ar: development */
 #if SB_MAC_MENU

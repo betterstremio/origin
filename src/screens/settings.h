@@ -14,6 +14,7 @@ int settings_apply_pref(
     const char *value); /* a setting from outside (a phone): kept and applied as a change here is; 1 = it changed */
 void settings_open_usb(void);
 void settings_ui_size_apply(int pct); /* Interface size / Text size, in percent (100: as designed) */
+void settings_art_apply(void); /* Artwork quality as it is set now: the cards' pictures are made again */
 #if SB_WINDOWED
 void settings_ui_size_step(int dir); /* Command or Control with + (1), - (-1) or 0 (0) */
 #endif

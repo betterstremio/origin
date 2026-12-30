@@ -176,7 +176,13 @@ int sb_meta_choice(void); /* Cinemeta is among them and so is another: which goe
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
-int sb_img_hiq(void); /* the big picture sizes are asked for (a desktop, or a webOS TV with the memory for them) */
+enum { SB_ART_LOW = -1, SB_ART_AUTO, SB_ART_HIGH };
+int sb_art_quality(void); /* Settings > Appearance > Artwork quality */
+void sb_art_applied(
+    int fine); /* it was chosen; fine: a card covers so many pixels that the largest posters are worth it */
+unsigned
+sb_art_rev(void); /* another number after each choice: an address of sb_poster_of's kept from before is stale */
+int sb_img_hiq(void); /* the big picture sizes are asked for: the setting's, or what the device can afford */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
 /* Channels come in two types: Live TV's "tv", and Stremio's "channel", which is a live one too when its details list no
    videos (its own id is its stream, #486) but a YouTube-like channel when they do (each video plays and keeps its place

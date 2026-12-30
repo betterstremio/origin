@@ -91,7 +91,7 @@ typedef struct {
   unsigned char *cpSt;
   int ncp;
   unsigned cpGen, cpLg;
-  int cpCrop; /* poster_cards_crop() when the cards were made: they are made again when the setting moves */
+  int cpCrop; /* what Settings said when the cards were made (cards_look): they are made again when that moves */
   int pf[3][2];
   unsigned char pfWait[3];
   double pfAt[3]; /* when each range is asked again (an ask nobody repeats for 1.5 s is dropped by the loader) */
@@ -3876,8 +3876,11 @@ static const char *card_art(Row *r, const Item *it, int near, char *buf, size_t 
   return NULL;
 }
 /* the cards' resolved pictures and words start again when the items, the lookups or the language change */
+static int cards_look(void) { /* Poster cards, and Artwork quality (their pictures have other addresses) */
+  return poster_cards_crop() | (int)(sb_art_rev() << 1);
+}
 static void prep_check(Row *r) {
-  int pc = poster_cards_crop();
+  int pc = cards_look();
   if (r->cp && r->ncp == r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() && r->cpCrop == pc)
     return;
   if (r->cp && r->ncp < r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() &&
