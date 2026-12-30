@@ -24,6 +24,7 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "libass/ass.h"
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,7 +134,6 @@ static int is_font(const char *name, const char *mime) {
 /* The film's fonts are looked through and read by a thread of their own. A film can bring hundreds of megabytes of them
    for all its languages: only the ones this script names are read whole, and each goes to libass, which is the
    renderer's alone, as soon as it is in. The thread stays, for a font a later line names */
-#define FONT_MAX (24l << 20)
 #define FONT_SMALL (512l << 10)
 #define FONT_READ (1l << 20) /* small ones are read many at a time: an answer costs more than their bytes */
 #define FONT_NEAR (256l << 10)
@@ -274,7 +274,7 @@ static int font_next(FontWalk *w) {
         break;
       int d = o + cl + csl;
       if (cid == 0x465C) {
-        if (cs > 0 && cs <= FONT_MAX && cs <= next - from - d) {
+        if (cs > 0 && cs <= INT_MAX && cs <= next - from - d) { /* (how much is loaded: font_take) */
           f.at = from + d;
           f.len = (long)cs;
         }
