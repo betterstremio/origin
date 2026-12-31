@@ -7,6 +7,8 @@
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/store.h"
+#include "core/refill.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -61,6 +63,8 @@ static int pending;
 static double seekTarget = -1;
 static int seekSent, seekExact;
 static Uint32 loadAt;
+static Refill refill;
+static double refillSet; /* the "cache-pause-wait" mpv has */
 static struct {
   int on;
   double off, dur;
@@ -111,8 +115,12 @@ enum { R_LOAD = 1, R_OTHER };
    asked once at mpv's start and again on a thread at each video start (headset unplugged, speakers chosen). */
 int win_audio_channels(void); /* (audiodev_win.c) */
 static volatile LONG mixCh; /* the channels the default output device mixes in; 0 unknown */
-static int afOn = -1; /* the fold-down chain as last set: -1 never */
-#define FOLD_DOWN "lavfi=[aformat=channel_layouts=stereo,alimiter=limit=0.944:attack=5:release=50:level=0:latency=1]"
+static int afOn = -1; /* the fold-down chain as last set: -1 never, 2 with clearer voices */
+#define LIMITER "alimiter=limit=0.944:attack=5:release=50:level=0:latency=1"
+#define FOLD_DOWN "lavfi=[aformat=channel_layouts=stereo," LIMITER "]"
+/* Settings > Audio > Clearer voices: the centre, where the voices are, 4.5 dB up in the mix and the surrounds 3 dB
+   down */
+#define FOLD_VOICES "lavfi=[aresample=ochl=stereo:clev=1.189:slev=0.5," LIMITER "]"
 static void *ask_device(void *a) {
   (void)a;
   plat_thread_background(5);
@@ -123,13 +131,15 @@ static void *ask_device(void *a) {
 }
 static void set_str(const char *k, const char *v);
 static void apply_fold_down(void) { /* (drawing thread) */
-  int want = mixCh == 2 && !getenv("SB_NO_FOLD");
+  int want = mixCh == 2 && !getenv("SB_NO_FOLD") ? 1 + !strcmp(store_get("audioVoices", "false"), "true") : 0;
   if (want == afOn || !mixCh)
     return;
   afOn = want;
-  set_str("af", want ? FOLD_DOWN : "");
+  set_str("af", want == 2 ? FOLD_VOICES : want ? FOLD_DOWN : "");
   fprintf(stderr, "[video] sound device mixes %ld channels: %s\n", (long)mixCh,
-          want ? "surround folded to stereo here, peaks limited" : "mpv's own mapping");
+          want == 2 ? "surround folded to stereo here, voices up, peaks limited"
+          : want    ? "surround folded to stereo here, peaks limited"
+                    : "mpv's own mapping");
 }
 
 /* ---- starting mpv ---- */
@@ -230,6 +240,7 @@ install (not Windows). Ours, from fallback\, only then: a PC with its own keeps 
   opt(h, "vo", "gpu-next,gpu,");
   opt(h, "gpu-api", "d3d11");
   opt(h, "hwdec", "auto-safe");
+  opt(h, "deinterlace", "auto"); /* (TV channels and old discs that send every other line; on the card where it can) */
   opt(h, "gpu-shader-cache-dir", cache);
   opt(h, "tone-mapping", "bt.2390"); /* HDR shown on an SDR screen (the app reports no HDR yet) */
   /* subtitles inside the file only when the app picks one; the app draws its own */
@@ -394,6 +405,11 @@ static void reset_state(void) {
   seekExact = 0;
   lastCrop[0] = 0;
   show(0);
+  memset(&refill, 0, sizeof refill);
+}
+static char wantA[80]; /* video_audio_langs */
+void video_audio_langs(const char *csv) {
+  snprintf(wantA, sizeof wantA, "%s", csv);
 }
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 static void start_load(const char *u, double at) {
@@ -416,8 +432,12 @@ static void start_load(const char *u, double at) {
   pending = 0;
   set_dbl("speed", rateWanted);
   set_dbl("audio-delay", audioDelay);
-  char o[200];
-  snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
+  char o[300] = "start=none"; /* (0 is a jump too: one more request before the first picture) */
+  if (at > 0)
+    snprintf(o, sizeof o, "start=%.3f", at);
+  if (wantA[0]) /* (%n%: the commas in it are not the list's) */
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",alang=%%%d%%%s", (int)strlen(wantA), wantA);
+  wantA[0] = 0;
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%s",
              bufAhead, bufAhead, bufAhead > 300 ? "2GiB" : "1GiB");
@@ -648,6 +668,34 @@ void video_select_text(int idx) {
   snprintf(v, sizeof v, "%lld", (long long)tId[idx]);
   set_str("sid", v);
 }
+void video_text_look(const VidTextLook *l) {
+  static VidTextLook on;
+  static const void *in; /* (another mpv starts with its own style) */
+  if (!H || (in == H && !memcmp(&on, l, sizeof on)))
+    return;
+  int all = in != H;
+  char c[12];
+  if (all || on.delay != l->delay)
+    set_dbl("sub-delay", l->delay);
+  if (all || on.size != l->size)
+    set_dbl("sub-scale", l->size / 100.0);
+  if (all || on.lift != l->lift) {
+    snprintf(c, sizeof c, "%d", 100 - l->lift); /* (a whole number in older versions of mpv) */
+    set_str("sub-pos", c);
+  }
+  if (all || on.color != l->color) {
+    snprintf(c, sizeof c, "#%08X", l->color);
+    set_str("sub-color", c);
+  }
+  if (all || on.box != l->box) {
+    snprintf(c, sizeof c, "#%08X", l->box);
+    set_str("sub-back-color", c);
+    /* (older versions draw the box as soon as it has a colour, and do not know this one) */
+    set_str("sub-border-style", l->box >> 24 ? "background-box" : "outline-and-shadow");
+  }
+  on = *l;
+  in = H;
+}
 /* the stream's own volume, reached over easeMs in steps each frame */
 void video_set_volume(int pct, int easeMs) {
   if (pct < 0)
@@ -804,7 +852,7 @@ static void take_tracks(const mpv_node *n) {
     memset(t, 0, sizeof *t);
     const char *lang = node_str(m, "lang"), *title = node_str(m, "title");
     snprintf(t->lang, sizeof t->lang, "%s", lang ? lang : "");
-    snprintf(t->name, sizeof t->name, "%s", title ? title : lang ? lang : "");
+    snprintf(t->name, sizeof t->name, "%s", title ? title : "");
     snprintf(t->codec, sizeof t->codec, "%s", codec_name(node_str(m, "codec")));
     t->forced = (int)node_int(m, "forced", 0);
     t->channels = (int)node_int(m, "demux-channel-count", 0);
@@ -1043,6 +1091,11 @@ void video_pump(void) {
       V.cur = v;
       set_dbl("volume", v);
     }
+  }
+  double film = rf_wait(&refill, S.live && S.cache && !S.eof && !S.seeking && seekTarget < 0, SDL_GetTicks() / 1000.0);
+  if (film != refillSet && ready()) {
+    refillSet = film;
+    set_dbl("cache-pause-wait", film);
   }
   VidState st = state_now();
   if (st != S.st) {

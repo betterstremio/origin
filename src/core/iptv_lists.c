@@ -14,13 +14,14 @@
 #include <ctype.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #define REFRESH_S (12 * 3600) /* a playlist is fetched again after this long */
-#define RETRY_S (30 * 60) /* and after this long when the fetch failed */
+#define RETRY_S (30 * 60) /* and when the fetch failed: after 1 minute, then 2, 4 ... and this long at most */
 #define FETCH_MS 90000 /* big Xtream lists are slow to make */
 #define MAX_WAITS 48
 #define LIST_FILE_LIMIT (4u << 20) /* includes saved positions for up to three large playlists */
@@ -32,7 +33,7 @@ typedef struct {
   int n; /* the channels it had then */
   IptvList data;
   cJSON *order, *prefs, **byChannel;
-  int unlocked, misses, guideError;
+  int unlocked, misses, guideError, fails; /* fails: fetches in a row that gave no playlist */
   double retry;
   IptvGuide *guide;
   time_t guideDue;
@@ -46,6 +47,11 @@ static int nlists, inited;
 static unsigned gen, metaRev = 1, positionRev, clockGen;
 unsigned iptv_position_revision(void) {
   return positionRev;
+}
+
+static void fetch_failed(PL *L) { /* (no network yet, a panel that restarts: not half an hour without channels) */
+  L->nextTry = time(NULL) + (L->fails < 5 ? 60 << L->fails : RETRY_S);
+  L->fails++;
 }
 
 /* a row (or a page of it) waiting for a playlist that is being fetched */
@@ -78,6 +84,55 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) {
 static void file_path(char *out, size_t cap) {
   snprintf(out, cap, "%s/iptv-lists.json", store_data_dir());
 }
+/* The file that was there and could not be used is kept beside it, never written over: the playlists' addresses and
+   sign-ins are nowhere else. The last good copy (.bak, made at each start that read a good file) is used instead. */
+static const char *const SIDE[] = { ".bak", ".corrupt", ".unreadable" };
+static const char *stuck; /* the file is in its place still: where it has to go before anything is saved */
+static int side_file(int i, char *out, size_t cap) {
+  char p[1200];
+  file_path(p, sizeof p);
+  return snprintf(out, cap, "%s%s", p, SIDE[i]) < (int)cap;
+}
+static int set_aside(void) {
+  char p[1200], to[1220];
+  file_path(p, sizeof p);
+  snprintf(to, sizeof to, "%s%s", p, stuck);
+  if (rename(p, to) && errno != ENOENT)
+    return 0;
+  fprintf(stderr, "[iptv] the file of playlists could not be used: kept as iptv-lists.json%s\n", stuck);
+  stuck = NULL;
+  return 1;
+}
+static cJSON *read_lists(void) {
+  char p[1200], bak[1220];
+  size_t len, blen;
+  file_path(p, sizeof p);
+  side_file(0, bak, sizeof bak);
+  errno = 0;
+  char *t = file_read_all(p, LIST_FILE_LIMIT, &len);
+  int gone = !t && errno == ENOENT;
+  cJSON *a = t ? cJSON_Parse(t) : NULL;
+  if (cJSON_IsArray(a)) {
+    char *b = file_read_all(bak, LIST_FILE_LIMIT, &blen);
+    if (len > 2 && (!b || blen != len || memcmp(b, t, len))) /* (an empty list needs no copy) */
+      store_write_atomic(bak, t, len);
+    free(b);
+    free(t);
+    return a;
+  }
+  cJSON_Delete(a);
+  if (!gone) {
+    stuck = SIDE[t ? 1 : 2];
+    set_aside();
+  }
+  free(t);
+  char *b = file_read_all(bak, LIST_FILE_LIMIT, &blen);
+  a = b ? cJSON_Parse(b) : NULL;
+  if (a)
+    fprintf(stderr, "[iptv] using the last good copy of the playlists\n");
+  free(b);
+  return a;
+}
 static void cache_key(const PL *L, char *out, size_t cap) {
   snprintf(out, cap, "iptv:%s", L->id);
 }
@@ -87,6 +142,8 @@ static void cache_key(const PL *L, char *out, size_t cap) {
 static double saveDue;
 static int save_lists(void) {
   saveDue = 0;
+  if (stuck && !set_aside())
+    return 0;
   cJSON *a = cJSON_CreateArray();
   if (!a)
     return 0;
@@ -121,18 +178,16 @@ static int save_lists(void) {
   pthread_mutex_lock(&pmu);
   phoneRoom = IPTV_MAX_LISTS - nlists;
   pthread_mutex_unlock(&pmu);
+#if SB_STATE_MIRROR
+  store_touch_lazy(); /* (the copy kept beside the state has it too) */
+#endif
   return ok;
 }
 static void init(void) {
   if (inited)
     return;
   inited = 1;
-  char p[1200];
-  file_path(p, sizeof p);
-  size_t len;
-  char *t = file_read_all(p, LIST_FILE_LIMIT, &len);
-  cJSON *a = t ? cJSON_Parse(t) : NULL;
-  free(t);
+  cJSON *a = read_lists();
   const cJSON *o;
   cJSON_ArrayForEach(o, a) {
     const char *id = js_str(o, "id", ""), *url = js_str(o, "url", "");
@@ -846,6 +901,7 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
       L->at = now;
       L->n = n;
       L->nextTry = now + REFRESH_S;
+      L->fails = 0;
       L->state = IPTV_OK;
       metaRev++; /* (the addresses may have changed) */
       if (changed) {
@@ -859,11 +915,11 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
       flush_waits(L);
       return;
     }
+    st = n < 0 ? IPTV_NO_ANSWER : nl.skipped ? IPTV_NO_ADDRESS : IPTV_NOT_A_LIST;
     iptv_free(&nl);
-    st = n < 0 ? IPTV_NO_ANSWER : IPTV_NOT_A_LIST;
   }
   L->state = st;
-  L->nextTry = now + RETRY_S;
+  fetch_failed(L);
   fprintf(stderr, "[iptv] a playlist could not be read (%s%s)\n", status == 200 ? "not a playlist" : "no answer",
           L->loaded ? ", the kept copy stays" : "");
   flush_waits(L);
@@ -888,7 +944,7 @@ static void start_fetch(PL *L) {
     free(id);
     L->busy = 0;
     L->state = IPTV_NO_ANSWER;
-    L->nextTry = time(NULL) + RETRY_S;
+    fetch_failed(L);
     flush_waits(L);
   }
 }
@@ -1001,7 +1057,12 @@ void iptv_remove(const char *id) {
     nlists--;
     positionRev++;
     memset(&lists[nlists], 0, sizeof lists[nlists]);
-    save_lists();
+    if (save_lists())
+      for (int k = 0; k < 3; k++) { /* (they have its address and sign-in too) */
+        char p[1220];
+        if (side_file(k, p, sizeof p))
+          remove(p);
+      }
     gen++;
     metaRev++;
     return;
@@ -1026,6 +1087,7 @@ int iptv_info(int i, IptvInfo *out) {
   out->refreshing = L->busy;
   out->state = L->state;
   out->truncated = L->loaded && L->data.truncated;
+  out->skipped = L->loaded ? L->data.skipped : 0;
   return 1;
 }
 

@@ -4,10 +4,15 @@
    order), and a grid of large posters under them, the focused row on top. */
 #include "screens/board.h"
 #include "screens/lib.h"
+#include "core/form.h"
+#include "screens/faces.h"
 #include "core/videos.h"
+#include "core/pickone.h"
 #include "core/keys.h"
+#include "core/addons.h"
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
+#include "core/isodate.h"
 #include "core/json.h"
 #include "core/store.h"
 #include "ui/shared.h"
@@ -18,6 +23,7 @@
 #include "ui/widgets.h"
 #include "ui/sound.h"
 #include "core/hit.h"
+#include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +32,8 @@
 
 #define CHANNELS 6
 #define NF 7
-#define NB (NF + 1) /* the categories, then the sort */
+#define PICK NF /* Pick for me: its icon alone, its words while it has the focus */
+#define NB (NF + 2) /* the categories, Pick for me, then the sort */
 #define REM_MAX 200 /* the most titles the grid looks through to find the one just taken out (its fade) */
 #define LW 300.0f /* the posters */
 #define LSTEP 352.0f
@@ -84,6 +91,7 @@ static struct {
   int tab, ri, idx;
   /* the rail: each button glides to its place, its label fades in as it opens; three pills (current, sort, focus) */
   float lw[NB];
+  int cntOn, sortWords; /* the filters' counts and the order's words are shown: there is room */
   char lbl[NB][96], cnt[NF][12];
   Tween bx[NB], la[NB], bw[NB]; /* bw: each button's width, gliding as it opens into a pill with its name */
   Pill pc, ps, pf;
@@ -128,20 +136,7 @@ static unsigned lib_ver(void) {
   return lib_version() + iptv_meta_rev();
 }
 static double iso_ms(const cJSON *v) {
-  if (cJSON_IsNumber(v))
-    return v->valuedouble;
-  if (cJSON_IsString(v) && v->valuestring) {
-    struct tm tm;
-    memset(&tm, 0, sizeof tm);
-    int ms = 0;
-    if (sscanf(v->valuestring, "%d-%d-%dT%d:%d:%d.%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min,
-               &tm.tm_sec, &ms) >= 6) {
-      tm.tm_year -= 1900;
-      tm.tm_mon -= 1;
-      return (double)timegm(&tm) * 1000 + ms;
-    }
-  }
-  return 0;
+  return sb_iso_ms(v);
 }
 /* a resume point that is not at the very end (Continue Watching's rule; the length may be unknown) */
 static int playing(const cJSON *st) {
@@ -173,16 +168,16 @@ static void load(void) {
     LibIt *o = &L.all[L.nall++];
     memset(o, 0, sizeof *o);
     Item *it = &o->it;
-    snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
     const char *type = js_str(x, "type", "");
+    sb_item_id(it, type, js_str(x, "_id", ""));
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
-    snprintf(it->type, sizeof it->type, "%s",
-             it->video || sb_type_channel(type) || !strcmp(type, "series") ? type : "movie");
+    snprintf(it->type, sizeof it->type, "%s", *type ? type : "movie"); /* (its own: its addon answers to no other) */
+    it->crop = sb_shape_crop(it, js_str(x, "posterShape", NULL));
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
     snprintf(it->logo, sizeof it->logo, "%s", js_str(x, "logo", ""));
-    const char *vid = js_str(st, "video_id", "");
+    const char *vid = lib_vid(x);
     snprintf(it->videoId, sizeof it->videoId, "%s", *vid ? vid : it->id);
     o->year = atoi(js_str(x, "year", ""));
     if (!o->year)
@@ -207,6 +202,9 @@ static void load(void) {
     o->caught = !o->done && caught;
     /* a series between two episodes is in progress too (it was filed under Not watched) */
     o->going = !o->done && (o->cw || o->caught || begun || (movie && playing(st)));
+    if (!o->done && !o->going && !card_is_channel(it) && !(js_num(st, "timesWatched", 0) > 0) &&
+        !(js_num(st, "timeOffset", 0) > 0) && !(js_num(st, "overallTimeWatched", 0) > 0))
+      o->seen = 0; /* (adding a title sets its lastWatched as well: nothing of it was watched) */
     o->hist = hist;
     if (hist && !o->done && !o->going) {
       L.nall--; /* (a film played to its very end without being marked: as Continue Watching, not shown) */
@@ -225,7 +223,7 @@ static int pass(const LibIt *o, int f) {
   case 0:
     return 1;
   case 1:
-    return !strcmp(o->it.type, "movie");
+    return !o->it.video && strcmp(o->it.type, "series"); /* (and an addon's own types: "other", "anime") */
   case 2:
     return !strcmp(o->it.type, "series");
   case 3:
@@ -248,7 +246,7 @@ static int cmp(const void *a, const void *b) {
   const LibIt *x = &L.all[*(const int *)a], *y = &L.all[*(const int *)b];
   double d;
   if (g_sk == 2)
-    return strcasecmp(x->it.name, y->it.name);
+    return name_cmp(x->it.name, y->it.name);
   if (g_sk == 3 && y->year != x->year)
     return y->year - x->year;
   if (g_sk == 1 && (d = y->seen - x->seen) != 0)
@@ -287,28 +285,51 @@ static const LibIt *at(int i) {
   return i >= 0 && i < L.n ? &L.all[L.items[i]] : NULL;
 }
 
-/* ---- the rail ---- */
-static void rail_labels(void) {
-  for (int i = 0; i < NB; i++) {
-    if (i < NF) {
-      snprintf(L.lbl[i], sizeof L.lbl[i], "%s", T(F_LB[i]));
-      L.lw[i] = 28 + text_width(L.lbl[i], 26, 500, 0) + 10 + text_width(L.cnt[i], 26, 500, 0) + 28;
-    } else {
-      snprintf(L.lbl[i], sizeof L.lbl[i], "%s", T(S_LB[sort_key()]));
-      L.lw[i] = 24 + 30 + 10 + text_width(L.lbl[i], 26, 500, 0) + 28;
+/* the library read again: the focus stays on its title, wherever that is now (one taken out: on the place it had) */
+static void reload(int follow) {
+  char id[sizeof L.all->it.id] = "";
+  if (follow && at(L.idx))
+    snprintf(id, sizeof id, "%s", at(L.idx)->it.id);
+  load();
+  render();
+  for (int i = 0; *id && i < L.n; i++)
+    if (!strcmp(at(i)->it.id, id)) {
+      L.idx = i;
+      break;
     }
-  } /* (the sort: its icon, then the order in words) */
-  float room = SB_W - 2 * RAIL_X - L.lw[NF] - NF * 16, total = 0;
-  for (int i = 0; i < NF; i++)
-    total += L.lw[i];
-  if (total > room && room > 0)
-    for (int i = 0; i < NF; i++)
-      L.lw[i] *= room / total;
 }
+
+/* ---- the rail ---- */
 static int is_open(int i) {
-  (void)i;
-  return 1;
-} /* every pill shows its words (3.0.0: no icon-only filters) */
+  return i < NF || (i != PICK && L.sortWords);
+} /* every filter shows its words (3.0.0: no icon-only filters); "Pick for me" has them over it, with the focus */
+/* the words are never cut to fit: the room around them goes first, then the counts, then the words of the order */
+static void rail_labels(void) {
+  const float ICON = 24 + 30 + 24, PAD = 28, PAD_MIN = 11;
+  float words = 0, counts = 0, pad = 0;
+  for (int i = 0; i < NB; i++) {
+    snprintf(L.lbl[i], sizeof L.lbl[i], "%s", i < NF ? T(F_LB[i]) : i == PICK ? T("Pick for me") : T(S_LB[sort_key()]));
+    L.lw[i] = text_width(L.lbl[i], 26, 500, 0);
+    if (i < NF) {
+      words += L.lw[i];
+      counts += 10 + text_width(L.cnt[i], 26, 500, 0);
+    }
+  }
+  float order = 24 + 30 + 10 + L.lw[NB - 1] + 28; /* (the last two: an icon, then the words) */
+  for (int step = 0; step < 3; step++) {
+    L.cntOn = step == 0;
+    L.sortWords = step < 2;
+    float room = SB_W - 2 * RAIL_X - ICON - (L.sortWords ? order : ICON) - (NB - 1) * 16;
+    pad = (room - words - (L.cntOn ? counts : 0)) / (2 * NF);
+    if (pad >= PAD_MIN)
+      break;
+  }
+  pad = clampf(pad, 0, PAD);
+  for (int i = 0; i < NF; i++)
+    L.lw[i] += 2 * pad + (L.cntOn ? 10 + text_width(L.cnt[i], 26, 500, 0) : 0);
+  L.lw[PICK] = ICON;
+  L.lw[NB - 1] = L.sortWords ? order : ICON;
+}
 static float btn_w(int i) {
   return L.lw[i];
 }
@@ -319,8 +340,10 @@ static void rail_paint(int snap) {
   float px[NB], pw[NB];
   for (int i = 0; i < NB; i++) {
     float w = btn_w(i);
-    if (i == NB - 1)
-      x = SB_W - 2 * RAIL_X - w; /* the order sits apart at the far end: it sorts, it does not filter */
+    if (i == PICK)
+      x = SB_W - 2 * RAIL_X - w - 16 - btn_w(NB - 1); /* these two sit apart at the far end: they do not filter */
+    else if (i == NB - 1)
+      x = SB_W - 2 * RAIL_X - w;
     px[i] = x;
     pw[i] = w;
     if (snap || !L.laid) {
@@ -354,6 +377,36 @@ static void rail_paint(int snap) {
 static void head_want(void) {
   L.cur.on = L.prev.on = 0;
   L.wantStage = 0;
+}
+/* ---- Pick for me: the page of a title of the category shown, at random; one that is not begun or watched yet while
+   there are any. A category with none (or the channels, the last one passed on the way to the button) picks from all.
+   Back is here again, where OK picks another ---- */
+static int pickable(const LibIt *o, int f, int fresh) {
+  return pass(o, f) && !o->it.video && (!fresh || (!o->done && !o->going)); /* (a video would start playing) */
+}
+int lib_pick(void) {
+  static Picks picks;
+  int *who = malloc((size_t)(L.nall + 1) * sizeof *who), n = 0;
+  unsigned *key = malloc((size_t)(L.nall + 1) * sizeof *key);
+  for (int t = L.tab == CHANNELS ? 2 : 0; who && key && !n && t < 4; t++)
+    for (int i = 0; i < L.nall; i++)
+      if (pickable(&L.all[i], t < 2 ? L.tab : 0, !(t & 1))) {
+        unsigned h = 2166136261u;
+        for (const char *c = L.all[i].it.id; *c; c++)
+          h = (h ^ (unsigned char)*c) * 16777619u;
+        key[n] = h;
+        who[n++] = i;
+      }
+  unsigned r = (unsigned)(SDL_GetPerformanceCounter() * 2654435769u) >> 8;
+  int i = n ? pick_one(&picks, key, n, r) : -1;
+  if (i >= 0) {
+    Item it = L.all[who[i]].it;
+    it.cw = 0; /* (its page, never straight into the film) */
+    app_open_item(&it);
+  }
+  free(who);
+  free(key);
+  return i >= 0;
 }
 /* ---- the screen ---- */
 static void lift(int i) {
@@ -390,8 +443,7 @@ static void enter(const void *p) {
   L.built = 1;
   if (!keep) {
     L.ver = lib_ver();
-    load();
-    render();
+    reload(L.zone == 1 && L.idx > 0); /* (at the first title: a new one before it is what one comes to see) */
   }
   L.pc.dur = L.ps.dur = L.pf.dur = GLIDE_DUR;
   bg_set(NULL, 0, NULL); /* no backdrop behind My List */
@@ -399,7 +451,7 @@ static void enter(const void *p) {
   L.prev.on = 0;
   L.headIn.on = L.factsIn.on = 0;
   rail_paint(1);
-  if (!L.n) {
+  if (!L.n && L.zone) { /* (already on the buttons: it stays there) */
     L.zone = 0;
     L.ri = L.tab;
   }
@@ -494,7 +546,12 @@ static int key(int k) {
       paint();
       return 1;
     } /* OK on the sort: the next order */
-    else if (k == K_OK && L.ri < NF && L.ri != L.tab) {
+    else if (k == K_OK && L.ri == PICK) {
+      timer_start(&L.press, 0.25f);
+      if (!lib_pick())
+        nudge_start(&L.nudge, k);
+      return 1;
+    } else if (k == K_OK && L.ri < NF && L.ri != L.tab) {
       L.tab = L.ri;
       L.idx = 0;
       sound_play(SND_FILTER);
@@ -535,7 +592,7 @@ static int key(int k) {
       L.idx -= COLS;
     else {
       L.zone = 0;
-      L.ri = L.tab;
+      L.ri = L.idx == COLS - 1 ? PICK : L.tab; /* (above the last column: the way there that keeps the category) */
     }
   } else if (k == K_BACK)
     return 0;
@@ -560,8 +617,11 @@ static int lib_meta_moved(void) {
   const cJSON *lib = store_node("lib"), *x = cJSON_IsObject(lib) ? lib->child : NULL;
   for (int i = 0; i < L.nall; i++) {
     LibIt *o = &L.all[i];
-    while (x && strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1))
+    char *longId = addon_id_full(o->it.id);
+    while (x && (longId ? strcmp(js_str(x, "_id", ""), longId)
+                        : strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1)))
       x = x->next; /* (the entries load() left out) */
+    free(longId);
     if (!x)
       return 1; /* not where it was: the library moved under the list, which is read again */
     const cJSON *l = x->string && !strcmp(x->string, o->it.id) ? x : lib_get(o->it.id);
@@ -626,8 +686,7 @@ static void tick(float dt) {
     if (was)
       for (int i = 0; i < nw; i++)
         was[i] = *at(i); /* the grid as it was, to find one taken out */
-    load();
-    render();
+    reload(L.zone == 1);
     if (was && L.n == nw - 1)
       for (int i = 0; i < nw; i++) {
         int in = 0;
@@ -795,20 +854,25 @@ static void draw(void) {
     int f = L.zone == 0 && i == L.ri, open = is_open(i);
     float w = L.bw[i].v > 1 ? L.bw[i].v : btn_w(i), x = RX(L.bx[i].v, w), bxn = f ? nx : 0, byn = f ? ny : 0;
     hit_add(x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
-    (void)open;
     uint32_t fg = f ? RGB(0x14, 0x14, 0x14) : WHITE_A(235);
-    float pad = i < NF ? fmaxf(4, (w - text_width(L.lbl[i], 26, 500, 0) - 10 - text_width(L.cnt[i], 26, 500, 0)) / 2) : 28;
+    float cw = L.cntOn && i < NF ? 10 + text_width(L.cnt[i], 26, 500, 0) : 0;
+    float pad = i < NF ? fmaxf(0, (w - text_width(L.lbl[i], 26, 500, 0) - cw) / 2) : 28;
     float ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
-    if (i == NB - 1) { /* the sort: its icon, then the order in words (OK moves to the next order) */
-      icon_draw("lib_sort", (rtl ? x + w - 24 - 30 : x + 24) + bxn, RAIL_Y + 15 + byn, 30, fg);
+    if (i >= PICK) { /* an icon, then the words (OK on the sort moves to the next order) */
+      icon_draw(i == PICK ? "shuffle" : "lib_sort", (rtl ? x + w - 24 - 30 : x + 24) + bxn, RAIL_Y + 15 + byn, 30, fg);
       pad = 24 + 30 + 10;
     }
     gfx_clip_push(x, RAIL_Y, w, PILL_H);
     float tx = (rtl ? x + w - pad : x + pad) + bxn;
-    float tw = text_draw(L.lbl[i], tx, ty, 26, 500, fg, 0, 0, al);
-    if (i < NF)
+    float tw = L.la[i].v > 0.01f ? text_draw(L.lbl[i], tx, ty, 26, 500, col_alpha(fg, L.la[i].v), 0, 0, al) : 0;
+    if (cw > 0)
       text_draw(L.cnt[i], rtl ? tx - tw - 10 : tx + tw + 10, ty, 26, 500, col_alpha(fg, 0.6f), 0, 0, al);
     gfx_clip_pop();
+    if (f && !open) { /* an icon alone says its words over it, to the edge of the page */
+      float lx = rtl ? RAIL_X : SB_W - RAIL_X, half = text_width(L.lbl[i], 24, 500, 0) / 2, cx = x + w / 2;
+      cx = rtl ? fmaxf(cx, lx + half) : fminf(cx, lx - half);
+      text_draw(L.lbl[i], cx, RAIL_Y - 14 - text_line_height(24), 24, 500, WHITE_A(235), 0, 0, ALIGN_CENTER);
+    }
   }
 #undef RX
   /* the grid: the focused row on top, the rows around it */
@@ -818,8 +882,11 @@ static void draw(void) {
     int any = L.nall > 0;
     text_draw(any ? T("Nothing here yet") : T("Your library is empty."), hx, y, 30, 600, WHITE_A(217), 0, SB_W - 96,
               al);
-    text_draw(any ? T("Try another filter") : T("Hold OK on any title (or use + Library) to add it here."), hx,
-              y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
+    text_draw(any ? T("Try another filter")
+                  : FORM_SAYS(T("Hold OK on any title (or use + Library) to add it here."),
+                              T("Right-click any title (or use + Library) to add it here."),
+                              T("Hold OK on any title (or use + Library) to add it here.")),
+              hx, y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
   }
 
   float gy = L.gridY.v;
