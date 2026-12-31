@@ -48,12 +48,13 @@ void phone_register(void) {
   app_register(SCR_SEARCH, &phoneSearch);
   app_register(SCR_LIB, &phoneLib);
   app_register(SCR_COL, &phoneCol);
+  app_register(SCR_CAT, &phoneCat);
   app_register(SCR_VIDS, &phoneVideos);
   app_register(SCR_CHAN, &phoneChannel);
 }
 int phone_owns(int scr) {
   return scr == SCR_HOME || scr == SCR_DISC || scr == SCR_DETAIL || scr == SCR_SEARCH || scr == SCR_LIB ||
-         scr == SCR_SET || scr == SCR_LOGIN || scr == SCR_COL || scr == SCR_VIDS || scr == SCR_CHAN;
+         scr == SCR_SET || scr == SCR_LOGIN || scr == SCR_COL || scr == SCR_VIDS || scr == SCR_CHAN || scr == SCR_CAT;
 }
 
 int phone_is_tablet(void) {

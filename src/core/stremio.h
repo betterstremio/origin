@@ -156,6 +156,11 @@ struct ColSource; /* core/collections.h (not included: its Collection is a name 
 /* a stremio:///discover link's catalogue, when it is one of an installed addon's: 1 with its first page's request, and
    as a source of a phone's list page (NULL: not wanted) */
 int sb_link_catalogue(const char *url, CatalogDef *out, struct ColSource *src);
+/* What the viewer can choose in a catalogue (a genre, a year), "" first when it can be asked without: how many, 0 when
+   there is nothing to choose. *cur: the one def asks for (-1: none of them) */
+#define CHOICE_LEN 64
+int sb_catalog_choices(const CatalogDef *def, char (*out)[CHOICE_LEN], int max, int *cur);
+int sb_catalog_choose(CatalogDef *def, const char *value); /* def asks for that one from now on; 0: it cannot */
 /* the next page of a catalog that pages: everything from item `skip` on (never cached). list NULL: the request failed
    (it can be asked again); list->n 0: the end. more: the answer's hasMore (1 / 0), -1 when it did not say */
 void sb_catalog_page(const CatalogDef *def, int skip, void (*cb)(ItemList *list, int more, void *ud), void *ud);

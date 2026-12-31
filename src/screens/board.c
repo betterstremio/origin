@@ -386,6 +386,20 @@ static const Item *focused_of(Board *b) {
   Row *r = &b->rows[b->rowIdx];
   return r->col < r->items.n ? &r->items.items[r->col] : NULL;
 }
+static Row *all_row(void) {
+  Board *b = SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_COL ? cur() : NULL;
+  Row *r = b && !spotOn(b) && b->rowIdx >= 0 && b->rowIdx < b->n ? &b->rows[b->rowIdx] : NULL;
+  return r && r->hasDef && r->def.skip && !r->ntiles && r->col < r->items.n && !(b->kind == 1 && b->dtype == 5) ? r
+                                                                                                                : NULL;
+}
+int board_all(void) {
+  return all_row() != NULL;
+}
+void board_all_open(void) {
+  Row *r = all_row();
+  if (r)
+    see_all_open(r);
+}
 const Item *board_next_item(void) {
   Board *b = cur();
   if (!b || topNav.active)
@@ -5684,6 +5698,7 @@ int board_ph_row(int kind, int i, BoardRow *o) {
   o->tiles = r->tiles;
   o->ntiles = r->ntiles;
   o->seeAll = see_all(r);
+  o->all = r->hasDef && r->def.skip && r->items.n > 3 && !r->ntiles;
   o->label = r->label;
   o->loading = r->hasDef && !r->items.n && !r->hidden;
   return 1;
@@ -5736,6 +5751,11 @@ void board_ph_near_end(int kind, int row, int col) {
   if (col > r->col)
     r->col = col < r->items.n ? col : r->items.n - 1;
   row_more(b, row);
+}
+void board_ph_all(int kind, int row) {
+  BoardRow o;
+  if (board_ph_row(kind, row, &o) && o.all)
+    see_all_open(&phb(kind)->rows[row]);
 }
 void board_ph_open(int kind, int row, int col) {
   Board *b = phb(kind);

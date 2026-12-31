@@ -5,6 +5,7 @@
      phone_home.c   Home and Discover: a hero, then every row, each a strip the finger flings
      phone_live.c   Live TV: the channels, what is on, the guide
      phone_videos.c Videos and a channel's page: the data is the TV's (vidfeed.c)
+     phone_cat.c    a whole list as a grid (a row's title, or a collection of films): the data is the TV's (catgrid.c)
      phone_peek.c   the card a long press opens: bigger, its preview playing inside it
      phone_detail.c a title's page: Play, the story, seasons and episodes
      phone_streams.c the streams sheet */
@@ -141,5 +142,5 @@ void phone_downloads_enter(void);
 void phone_downloads_tick(float dt);
 void phone_downloads_draw(float x, float width, float top, float bottom);
 
-extern Screen phoneHome, phoneDisc, phoneCol, phoneDetail, phoneSearch, phoneLib;
+extern Screen phoneHome, phoneDisc, phoneCol, phoneDetail, phoneSearch, phoneLib, phoneCat;
 #endif

@@ -35,7 +35,17 @@ static struct {
   Timer1 fade;
   Nudge nudge;
   unsigned gen;
+  /* what can be chosen in the catalogue, as chips over the grid */
+  char (*opts)[CHOICE_LEN];
+  int nopts, opt, at, chips, named; /* chosen, focused, the focus is on them, the page's title is the choice's name */
+  Tween chipX;
 } G;
+#define OPTS 200
+#define CHIP_H 56.0f
+#define MX 62.0f
+static float grid_top(void) { /* where the cards' part of the page begins */
+  return 120 + 104 + (G.nopts ? CHIP_H + 20 : 0);
+}
 #define MAXITEMS 1000
 static void page_ask(void);
 static void on_page(ItemList *l, int more, void *ud) {
@@ -147,6 +157,18 @@ static void page_ask(void) {
   }
   sb_catalog_page(&G.p.def, G.skipAt, on_page, (void *)(uintptr_t)G.gen);
 }
+static void opts_read(void) {
+  G.nopts = G.chips = G.at = G.named = 0;
+  G.opt = -1;
+  tween_set(&G.chipX, 0);
+  if (G.p.tmdbCol || (!G.opts && !(G.opts = malloc(OPTS * sizeof *G.opts))))
+    return;
+  G.nopts = sb_catalog_choices(&G.p.def, G.opts, OPTS, &G.opt);
+  if (G.opt >= 0 && G.nopts) {
+    G.at = G.opt;
+    G.named = G.opts[G.opt][0] && !strcmp(G.p.title, T(G.opts[G.opt])); /* (a row that is one genre: "Drama") */
+  }
+}
 static void load(void) {
   G.gen++;
   itemlist_clear(&G.items);
@@ -173,14 +195,61 @@ static void again(int i, int b) {
 static void enter(const void *pp) {
   if (pp) {
     G.p = *(const CatParams *)pp;
+    opts_read();
     load();
     return;
   }
   if (!G.items.n && !G.loading && (G.p.def.path[0] || G.p.tmdbCol))
     load(); /* back from a title's page: everything stays, the focus too */
 }
+const ItemList *cat_items(void) {
+  return &G.items;
+}
+const char *cat_title(void) {
+  return G.p.title;
+}
+int cat_loading(void) {
+  return G.loading;
+}
+int cat_no_answer(void) {
+  return G.failed && !G.loading;
+}
+void cat_retry(void) {
+  if (!G.items.n && !G.loading)
+    load();
+}
+unsigned cat_gen(void) {
+  return G.gen;
+}
+void cat_need(int last) {
+  if (G.more && !G.paging && !G.loading && G.items.n - last <= COLS * 3 && app_now() >= G.pageAt)
+    page_ask();
+}
+int cat_opts(void) {
+  return G.nopts;
+}
+const char *cat_opt_name(int i) {
+  return T(G.opts[i][0] ? G.opts[i] : "All");
+}
+int cat_opt(void) {
+  return G.opt;
+}
+void cat_set_opt(int i) {
+  if (i >= 0 && i == G.opt)
+    cat_retry(); /* (chosen already: asked again when nothing came) */
+  if (i < 0 || i >= G.nopts || i == G.opt || !sb_catalog_choose(&G.p.def, G.opts[i]))
+    return;
+  G.opt = i;
+  if (G.named)
+    snprintf(G.p.title, sizeof G.p.title, "%s",
+             G.opts[i][0]                      ? T(G.opts[i])
+             : !strcmp(G.p.def.type, "movie")  ? T("Movies")
+             : !strcmp(G.p.def.type, "series") ? T("Series")
+                                               : G.p.def.title);
+  load();
+}
 static const Item *focused(void) {
-  return G.idx < G.items.n ? &G.items.items[G.idx] : NULL;
+  return !G.chips && G.idx < G.items.n ? &G.items.items[G.idx] : NULL;
 }
 static void open_it(const Item *it) {
   DetailParams p;
@@ -196,8 +265,27 @@ static int key(int k) {
     G.paging = 0;
     return 0;
   }
-  if (!G.items.n) {
+  if (G.nopts && (G.chips || (!G.items.n && !G.failed))) {
+    G.chips = 1;
     if (k == K_UP)
+      topnav_focus();
+    else if (k == K_DOWN && (G.items.n || G.failed))
+      G.chips = 0; /* (no answer: to "Try again") */
+    else if (k == K_RIGHT && G.at + 1 < G.nopts)
+      G.at++;
+    else if (k == K_LEFT && G.at > 0)
+      G.at--;
+    else if (k == K_OK)
+      cat_set_opt(G.at);
+    else
+      nudge_start(&G.nudge, k);
+    return 1;
+  }
+  if (!G.items.n) {
+    if (k == K_UP && G.nopts) {
+      G.chips = 1;
+      G.at = G.opt >= 0 ? G.opt : 0;
+    } else if (k == K_UP)
       topnav_focus();
     else if (k == K_OK)
       again(0, 0);
@@ -216,7 +304,11 @@ static int key(int k) {
   else if (k == K_UP) {
     if (G.idx - COLS >= 0)
       G.idx -= COLS;
-    else {
+    else if (G.nopts) {
+      G.chips = 1;
+      G.at = G.opt >= 0 ? G.opt : 0;
+      return 1;
+    } else {
       topnav_focus();
       return 1;
     }
@@ -247,14 +339,18 @@ static void logos_ahead(void) {
 }
 static void tick(float dt) {
   logos_ahead();
-  if (G.more && !G.paging && !G.loading && G.items.n - G.idx <= COLS * 3 && app_now() >= G.pageAt)
-    page_ask();
+  cat_need(G.idx);
+  tween_tick(&G.chipX, dt);
   timer_tick(&G.ring.pop, dt);
   tween_tick(&G.gridY, dt);
   timer_tick(&G.fade, dt);
   nudge_tick(&G.nudge, dt);
   int row = G.idx / COLS;
   float y = row > 1 ? (row - 1) * ROWH : 0;
+  float under =
+      16 + row * ROWH + CARD_H + 22 - (SB_H - grid_top()); /* (the chips leave less than two rows; the card grows) */
+  if (y < under)
+    y = under;
   if (!app_scroll_hold())
     tween_to(&G.gridY, -y, 0.3f, EASE_OUT); /* (a desktop's hover: the grid stays put) */
   /* the ring jumps to the card and lands with a small pop (never glides across the others) */
@@ -277,28 +373,70 @@ static void tick(float dt) {
   } /* held: it jumps, lit */
 }
 static int origin(float *x, float *y) {
-  if (topNav.active || G.idx >= G.items.n)
+  if (topNav.active || G.chips || G.idx >= G.items.n)
     return 0;
   int row = G.idx / COLS;
   float cx = 48 + 14 + (G.idx % COLS) * (CARD_W + CARD_GAP);
   if (app_rtl())
     cx = SB_W - cx - CARD_W;
   *x = cx + CARD_W / 2;
-  *y = 120 + 104 + G.gridY.v + 16 + row * ROWH + CARD_H / 2;
+  *y = grid_top() + G.gridY.v + 16 + row * ROWH + CARD_H / 2;
   return 1;
 }
 static void cat_focus(int i, int b) {
   (void)b;
   int was = topNav.active;
   topnav_leave();
+  G.chips = 0;
   if (was || G.idx != i)
     G.idx = i;
+}
+static void chip_focus(int i, int b) {
+  (void)b;
+  topnav_leave();
+  G.chips = 1;
+  G.at = i;
+}
+/* the choices: the chosen one lit, the focused one white; slid along so that the focused one shows whole */
+static void chips_draw(float y) {
+  int rtl = app_rtl(), f = G.chips && !topNav.active ? G.at : -1, to = f >= 0 ? f : G.opt;
+  float x = MX, want = G.chipX.to, at = -1, aw = 0;
+  gfx_clip_push(0, y - 10, SB_W, CHIP_H + 20);
+  for (int i = 0; i < G.nopts; i++) {
+    const char *t = cat_opt_name(i);
+    float w = text_width(t, 26, 600, 0) + 52, dx = x - G.chipX.v + (i == f ? nudge_x(&G.nudge) : 0);
+    if (w > 560)
+      w = 560;
+    if (i == to)
+      at = x, aw = w;
+    if (rtl)
+      dx = SB_W - dx - w;
+    if (dx < SB_W && dx + w > 0) {
+      gfx_rrect(dx, y, w, CHIP_H, CHIP_H / 2, i == f ? WHITE_A(235) : i == G.opt ? WHITE_A(64) : WHITE_A(20));
+      text_draw(t, dx + w / 2, y + CHIP_H / 2 - text_line_height(26) / 2.0f, 26, 600,
+                i == f ? RGB(20, 20, 20) : WHITE_A(i == G.opt ? 255 : 200), 0, w - 40, ALIGN_CENTER);
+      hit_add(dx, y, w, CHIP_H, chip_focus, NULL, i, 0);
+      if (dx < 0 || dx + w > SB_W)
+        hit_peek_last();
+    }
+    x += w + 12;
+  }
+  gfx_clip_pop();
+  if (at < 0 || app_scroll_hold())
+    return;
+  if (at - want < MX)
+    want = at - MX;
+  if (at + aw - want > SB_W - MX)
+    want = at + aw - SB_W + MX;
+  tween_to(&G.chipX, want, 0.25f, EASE_OUT);
 }
 static void draw(void) {
   int rtl = app_rtl();
   text_draw(G.p.title, rtl ? SB_W - 48 : 48, 120, 44, 800, WHITE_A(255), -0.8f, SB_W - 96,
             rtl ? ALIGN_RIGHT : ALIGN_LEFT);
-  float top = 120 + 104;
+  float top = grid_top();
+  if (G.nopts)
+    chips_draw(120 + 80);
   gfx_clip_push(34, top, SB_W - 34, SB_H - top);
   float fa = G.fade.on ? 1 - powf(1 - timer_x(&G.fade), 2) : 1;
   gfx_opacity_push(fa);
@@ -324,7 +462,7 @@ static void draw(void) {
   if (G.failed && !G.loading) {
     const char *b = T("Try again");
     float bw = text_width(b, 26, 600, 0) + 56, bh = 60, bx = rtl ? SB_W - 48 - 40 - bw : 48 + 40;
-    int on = !topNav.active;
+    int on = !topNav.active && !G.chips;
     text_draw(G.p.tmdbCol ? T("TMDB did not answer. Try again in a moment") : T("The addon did not answer"),
               rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
     gfx_rrect(bx, 96, bw, bh, bh / 2, on ? ACC : WHITE_A(26));
@@ -333,7 +471,7 @@ static void draw(void) {
     hit_add(bx, 96, bw, bh, cat_focus, again, 0, 0);
   }
   /* the cards; the focused one last, over its neighbours as it grows */
-  int fi = !topNav.active && G.idx < G.items.n ? G.idx : -1;
+  int fi = !topNav.active && !G.chips && G.idx < G.items.n ? G.idx : -1;
   float hp = app_hold_progress();
   int r0 = (int)((-G.gridY.v - 16) / ROWH) - 1;
   if (r0 < 0)

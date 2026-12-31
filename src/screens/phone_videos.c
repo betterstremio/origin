@@ -258,7 +258,7 @@ static void c_tick(float dt) {
   page_tick(&H, dt);
 }
 static void c_page(void) {
-  float bottom = phone_bottom(), top = phone_content_top(), bar = top + PH_TOPBAR;
+  float bottom = phone_bottom(), top = phone_top_inset(), bar = top + PH_TOPBAR; /* (no tabs over this page) */
   const Item *it = vc_channel();
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   touch_region(0, bar, SB_W, bottom - bar, NULL, &H.page);

@@ -578,11 +578,22 @@ static void rank_num(int n, float x, float y, float w, float h) {
   text_draw(t, x + w + 6, y + h - text_line_height(px) * 0.92f, px, 800, RGBA(0xf2, 0xf1, 0xf6, 70), -px * 0.04f, 0,
             ALIGN_RIGHT);
 }
+static void all_act(int row, int b) {
+  (void)b;
+  board_ph_all(cur()->kind, row);
+}
 static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
   float a = r->closing > 0 ? r->closing : 1;
   if (a < 1)
     gfx_opacity_push(a);
-  text_draw(r->title, PH_M, y + 4, PH_TX_ROW, 700, PH_TXT, -0.2f, SB_W - 2 * PH_M, ALIGN_LEFT);
+  int allPr = r->all && touch_pressed(NULL, all_act, ri, 0);
+  float tw = text_draw(r->title, PH_M, y + 4, PH_TX_ROW, 700, allPr ? PH_TXT2 : PH_TXT, -0.2f,
+                       SB_W - 2 * PH_M - (r->all ? 20 : 0), ALIGN_LEFT);
+  if (r->all) { /* the title opens the whole list */
+    icon_draw_rot("ph_back", PH_M + tw + 3, y + 4 + (text_line_height(PH_TX_ROW) - 18) / 2.0f, 18, PH_TXT2,
+                  gfx_mirrored() ? 0 : 180);
+    hit_act(PH_M, y - 6, tw + 24, ROW_TITLE + 6, all_act, ri, 0);
+  }
   float cy = y + ROW_TITLE, cw = card_w(r), ch = card_h(r), st = step_of(r), rk = rank_w(r);
   int n = n_cards(r);
   Scroller *s = &p->rows[ri < MAXR ? ri : MAXR - 1];

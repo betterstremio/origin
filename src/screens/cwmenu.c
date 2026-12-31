@@ -8,6 +8,7 @@
 #include "ui/sound.h"
 #include "ui/orbs.h"
 #include "screens/cwmenu.h"
+#include "screens/board.h"
 #include "screens/livelist.h"
 #include "screens/player.h"
 #include <SDL2/SDL.h>
@@ -57,6 +58,7 @@ enum {
   A_PUT_BACK,
   A_REFRESH,
   A_COLLECTIONS,
+  A_SEE_ALL,
   A_WATCH,
   A_FAV,
   A_COLLECTION_NEW,
@@ -692,6 +694,10 @@ static void act(int a) {
     menu_close();
     revpanel_show(&it, 0, M.from[0], M.from[1], M.from[2], M.from[3], M.from[4]);
     break;
+  case A_SEE_ALL:
+    menu_close();
+    board_all_open();
+    break;
   case A_WATCH:
     menu_close();
     player_choose_best(it.type, it.id, it.id);
@@ -999,10 +1005,14 @@ void cwmenu_show(const Item *it) {
     add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
   if (!it->ep && (titled || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
+  if (board_all())
+    add(A_SEE_ALL, "p_eps", T("See All")); /* (its row's card for it comes after 60 titles) */
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
   M.cp = CP_NONE;
   heading_set("");
+  if (items_y() + M.n * (IH + 4) + 30 > SB_H - 32)
+    drop(A_SEE_ALL);
   if (items_y() + M.n * (IH + 4) + 30 > SB_H - 32)
     drop(A_REFRESH); /* (every option and a zoomed interface: it is in the list of streams too) */
   M.h = items_y() + M.n * (IH + 4) + 30; /* as tall as its options */
