@@ -3034,6 +3034,9 @@ void app_sleeps(void) {
 void app_away_tick(void) {
   if (app_away_take_leave() || (app_away() && !awayHandled)) {
     player_key_cancel(); /* the player does not tick while away */
+    /* an OK held down: its release does not reach the app, so it is let go here and does nothing */
+    memset(&okHold, 0, sizeof okHold);
+    okDown = menuGuard = 0;
 #if SB_WINDOWED
     int stream = 0; /* a desktop window minimised or hidden: the film plays on and is heard, as in a desktop player */
     player_away_save(1); /* (its place is on the disk before the flush below, in case the app is ended while away) */
@@ -3073,6 +3076,7 @@ void app_away_tick(void) {
   }
   if (awayHandled) {
     awayHandled = 0;
+    lastIn = SDL_GetTicks() / 1000.0; /* (the time away is not time without a key: the screensaver counts from here) */
     sound_quiet(player_open());
 #if SB_BG_AUDIO
     if (awaySound) {

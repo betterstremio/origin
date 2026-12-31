@@ -722,6 +722,11 @@ static MkvSession *mkv; /* the subtitle reader of the stream playing (outside P:
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
 static void save_progress(int push);
+static void save_leaving(void);
+static int place_moved(void);
+static void mark_watched(int completed);
+static void commit_seek(void);
+static double dur(void);
 static int r81_place_sure(void);
 static void r81_retire(void);
 static void conv_watch(void);
@@ -765,13 +770,15 @@ int player_away(void) {
   if (!P.open || P.closing)
     return 0;
   VidState s = video_state();
-  if (s == VID_PLAYING || s == VID_BUFFERING || s == VID_LOADING) {
+  int runs = s == VID_PLAYING || s == VID_BUFFERING || s == VID_LOADING;
+  if (runs) {
     P.awayHeld = !P.live;
     video_pause();
-    save_progress(1);
-    return 1;
   }
-  return 0;
+  if (runs || (s == VID_PAUSED && place_moved())) /* (paused by the system just before this, or by the viewer, who has
+                                                     jumped since) */
+    save_leaving();
+  return runs;
 }
 /* the app in front again: a film that had not come up when it left goes on loading (the TV's player shows no picture
    while it is paused, and the loading screen has no Play). One that was up stays paused until Play. The waits for a
@@ -787,7 +794,6 @@ void player_back(void) {
 #if SB_BG_AUDIO
 #if SB_PIP
 static int live_channel(void);
-static double dur(void);
 #endif
 /* the app gone to the back (the screen locked, Home, another app) with Settings > Playback > Play in the background
    on: a film that plays goes on as sound alone, its place saved now and every 10 s (player_away_save); 0 when it is
@@ -796,6 +802,7 @@ int player_away_sound(void) {
 #if SB_PIP
   video_pip_closed(); /* (one closed with the app in front, long ago) */
   if (video_pip()) { /* the picture goes on too, in the system's window */
+    commit_seek();
     save_progress(1);
     return 1;
   }
@@ -809,6 +816,7 @@ int player_away_sound(void) {
   if (!live_channel() && dur() > 0 && !pip_seekable())
     return 0; /* (its picture could not be taken up again where the sound had got to: see video_pip_tick) */
 #endif
+  commit_seek();
   save_progress(1);
   video_sound_only(1);
   return 1;
@@ -832,9 +840,14 @@ void player_away_save(int leaving) {
       sleepMissed = 1;
     return;
   }
-  if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
-              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
+  if (leaving)
+    commit_seek(); /* (the film goes on: a jump that waits for more presses is made now) */
+  if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || (s == VID_PAUSED && place_moved()))
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10)) {
     save_progress(leaving);
+    if (!leaving && dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
+      mark_watched(1);
+  }
 }
 int player_sleep(void) {
   VidState s = video_state();
@@ -1360,6 +1373,8 @@ static double ended_early(void) {
   snprintf(earlyEnd.url, sizeof earlyEnd.url, "%s", P.st.url);
   return at;
 }
+static double placeAsked = -1; /* the place save_progress is to keep, -1: where the film is */
+static double placeKept; /* the one it kept last */
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || live_channel() || air_open() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
@@ -1375,6 +1390,8 @@ static void save_progress(int push) {
   double at = P.r81.on ? video_reported_time() : video_time();
   if (P.r81.on && !(at >= 0))
     return; /* (buffering: no clock this moment) */
+  if (placeAsked >= 0)
+    at = placeAsked;
   if (P.downloadKey) {
     downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
   } else {
@@ -1382,6 +1399,22 @@ static void save_progress(int push) {
     lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
   }
   P.lastSave = now_();
+  placeKept = at;
+}
+/* where the viewer put it: a jump that waits for more presses counts (it is sent on the return) */
+static double place_asked(void) {
+  return P.seekT >= 0 && !partyapp_active() ? P.seekT : -1;
+}
+/* a paused film's place is not the one kept already. (Kept again unchanged it would count as newer than where another
+   device has got to since) */
+static int place_moved(void) {
+  return P.lastSave <= 0 || fabs((place_asked() >= 0 ? place_asked() : video_time()) - placeKept) >= 1;
+}
+/* the app goes to the back and may be ended there */
+static void save_leaving(void) {
+  placeAsked = place_asked();
+  save_progress(1);
+  placeAsked = -1;
 }
 /* (also for a film another app played: Settings > Playback > Player) */
 static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps) {
