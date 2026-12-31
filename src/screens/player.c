@@ -4718,7 +4718,7 @@ static void cancel_seek(void) {
    episode to episode), else the default from Settings ---- */
 static void aspect_key(char *k, size_t cap) {
   /* (an IMDb id ends at its first colon; in "kitsu:1376" or "tmdb:603" the part before it is every title's) */
-  snprintf(k, cap, "aspect_%s%.*s", strcmp(P.type, "other") ? "" : "trailer_", /* (it has its title's id) */
+  snprintf(k, cap, "aspect_%s%.*s", strcmp(P.type, PLAYER_TRAILER) ? "" : "trailer_", /* (it has its title's id) */
            (int)(strncmp(P.id, "tt", 2) ? strlen(P.id) : strcspn(P.id, ":")), P.id);
 }
 static void aspect_load(void) {
