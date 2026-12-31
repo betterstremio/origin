@@ -182,6 +182,58 @@ FILE *img_open_local(const char *path, const char *const *roots, int n) {
   return NULL;
 }
 
+void img_url_mend(const char *url, char *out, size_t cap) {
+  size_t n = 0, len;
+  while (*url && (unsigned char)*url <= ' ')
+    url++;
+  len = strlen(url);
+  while (len && (unsigned char)url[len - 1] <= ' ')
+    len--;
+  out[0] = 0;
+  if (len > 2 && url[0] == '/' && url[1] == '/')
+    n = (size_t)snprintf(out, cap, "https:");
+  for (size_t i = 0; i < len && n + 4 < cap; i++)
+    if ((unsigned char)url[i] <= ' ')
+      n += (size_t)snprintf(out + n, cap - n, "%%%02X", (unsigned char)url[i]);
+    else {
+      out[n++] = url[i];
+      out[n] = 0;
+    }
+}
+
+int img_webp_first(const unsigned char *data, size_t len, size_t *at, size_t *n) {
+  if (len < 30 || memcmp(data, "RIFF", 4) || memcmp(data + 8, "WEBPVP8X", 8) || !(data[20] & 2))
+    return 0;
+  for (size_t p = 12; len - p > 8;) {
+    size_t size = data[p + 4] | (size_t)data[p + 5] << 8 | (size_t)data[p + 6] << 16 | (size_t)data[p + 7] << 24;
+    size_t left = len - p - 8;
+    if (!memcmp(data + p, "ANMF", 4)) { /* 16 bytes about the frame, then its chunks */
+      if (size > left)
+        size = left;
+      if (size <= 16)
+        return 0;
+      *at = p + 8 + 16;
+      *n = size - 16;
+      return 1;
+    }
+    if (size >= left)
+      return 0;
+    p += 8 + size + (size & 1);
+    if (p >= len)
+      return 0;
+  }
+  return 0;
+}
+
+int img_is_blank(const unsigned char *rgba, int w, int h) {
+  if (w < 4 && h < 4)
+    return 1;
+  for (size_t i = 0, n = (size_t)w * (size_t)h; i < n; i++)
+    if (rgba[i * 4 + 3] > 16)
+      return 0;
+  return 1;
+}
+
 static int jpeg_progressive(const unsigned char *d, size_t n) { /* its frame header: SOF2, before the first scan */
   if (n < 4 || d[0] != 0xff || d[1] != 0xd8)
     return 0;

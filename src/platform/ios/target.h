@@ -11,6 +11,7 @@
 #define SB_SEEK_PREVIEW 1 /* a picture of the film over the seek bar (core/seekpreview.h) */
 #define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
 #define SB_GAMEPAD 1 /* a game controller (MFi, Xbox, PlayStation) moves the focus: core/gamepad.c through SDL */
+#define SB_MPV 1 /* films play with mpv (core/video.h: video_has_end) */
 #define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
 #define SB_CUT_OFF 1 /* video_cut_off (core/video.h) */
 #define SB_TEXT_LOOK 1 /* video_text_look (core/video.h): the subtitles mpv draws take the viewer's style */
@@ -53,4 +54,5 @@
 #define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
 #define SB_SYSTEM_TEXT_SCALE 1 /* plat_text_scale: a phone's pages grow with the system's text size (core/form.c) */
 #define SB_SCREEN_READER 1 /* plat_screen_reader, plat_announce: the focused item is read out (core/a11y.c) */
+#define SB_HAS_VOICES 1 /* Settings > Audio > Clearer voices: this player folds surround down to stereo itself */
 #endif

@@ -47,6 +47,7 @@ typedef struct {
   Item it;
   int openStreams;
   int reopenStreams;
+  int fromStart; /* with openStreams: what is picked begins at 0, not at the saved place */
   int similar; /* a phone: the page opens at its Similar row (app_go) */
 } DetailParams;
 
@@ -80,6 +81,7 @@ int app_away_input_stale(unsigned stamp);
 int app_away_take_leave(void); /* 1 once for each transition to away */
 void app_sleeps(void); /* desktop: the computer is about to sleep (from the system, on the main thread) */
 void app_away_tick(void); /* stop private playback once, before the away loop waits */
+int app_away_ticks(void); /* 1 while away with a film or a Watch Together room in a desktop window: ticked, not drawn */
 int app_away_sound(void); /* 1 while away with the film going on as sound (Play in the background) */
 void app_register(Scr s, Screen *sc);
 void app_go(Scr s, const void *params, int noStack);
@@ -105,7 +107,7 @@ void app_play(const Stream *s, const char *type, const char *id, const char *vid
 /* the same for a stream nobody picked from a list (Resume's remembered one): a failure moves on to the next by itself */
 void app_play_auto(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 /* and for a list's own best row: the app's pick too, but made now, not remembered */
-void app_play_best(const Stream *s, const char *type, const char *id, const char *vid);
+void app_play_best(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 extern int app_play_auto_pick; /* set while these two hand the stream to the player: 1 remembered, 2 a best row */
 void app_play_from_start(const Item *it);
 int app_opens_here(const char *url); /* a stremio:///detail link: a page of this app */
@@ -263,6 +265,11 @@ void app_pointer_rest(void);
 void app_pointer_system(int show); /* the TV showed / hid its cursor */
 /* what the pointer is over, for a desktop window's cursor: 0 nothing to click, 1 something to click, 2 a text field */
 int app_pointer_shape(void);
+/* a mouse or a keyboard joined to a phone or a tablet: its pages have no focus to move, so the wheel and the arrows
+   scroll them, and a right button is a long press. 1: taken (0: a film, a panel, typing: as everywhere else) */
+int app_touch_wheel(float dx, float dy, float x, float y, int shift);
+int app_touch_key(int sym, int mod, int down);
+void app_touch_menu(float x, float y);
 int app_pointer_menu(float x, float y); /* a desktop's right button: the card menu there (1), or nothing to show (0) */
 void app_menu_key(void); /* the keyboard's menu key: the focused card's menu */
 int app_ptr_pressing(void); /* the OK being handled is the pointer's button, not a key */

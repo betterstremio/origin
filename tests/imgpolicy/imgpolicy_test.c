@@ -59,7 +59,53 @@ static void check_opened_files(const char *base) {
 }
 #endif
 
+static int mends(const char *in, const char *want) {
+  char out[80];
+  img_url_mend(in, out, sizeof out);
+  if (strcmp(out, want))
+    printf("  %s -> %s\n", in, out);
+  return !strcmp(out, want);
+}
+static void check_pictures(void) {
+  CHECK(mends("http://h/logos/Canal 5.png", "http://h/logos/Canal%205.png"));
+  CHECK(mends("  http://h/a.png\r\n", "http://h/a.png"));
+  CHECK(mends("//h/a.png", "https://h/a.png"));
+  CHECK(mends("https://h/a%20b.png?x=1&y=%C3%B1", "https://h/a%20b.png?x=1&y=%C3%B1"));
+  CHECK(mends("", "") && mends("  ", "") && mends("//", "//"));
+  char lng[200], out[80];
+  memset(lng, ' ', sizeof lng - 1);
+  lng[0] = lng[sizeof lng - 2] = 'a';
+  lng[sizeof lng - 1] = 0;
+  img_url_mend(lng, out, sizeof out);
+  CHECK(strlen(out) < sizeof out);
+
+  unsigned char w[] = "RIFF\x40\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0\0\0\0\0\0\0"
+                      "ANIM\x06\0\0\0\0\0\0\0\0\0"
+                      "ANMF\x18\0\0\0abcdefghijklmnopVP8 1234";
+  size_t at = 0, n = 0, len = sizeof w - 1;
+  CHECK(img_webp_first(w, len, &at, &n) && n == 8 && !memcmp(w + at, "VP8 1234", 8));
+  CHECK(img_webp_first(w, len - 3, &at, &n) && at + n == len - 3); /* (cut short) */
+  for (size_t k = 0; k < len; k++) { /* cut anywhere: never past the end */
+    unsigned char *c = malloc(k ? k : 1);
+    memcpy(c, w, k);
+    CHECK(!img_webp_first(c, k, &at, &n) || at + n <= k);
+    free(c);
+  }
+  w[37] = 0xff; /* a chunk that claims 4 GB */
+  CHECK(!img_webp_first(w, len, &at, &n));
+  w[37] = 0;
+  w[20] = 0;
+  CHECK(!img_webp_first(w, len, &at, &n)); /* a still one */
+
+  unsigned char px[8 * 8 * 4] = { 0 };
+  CHECK(img_is_blank(px, 8, 8));
+  px[8 * 4 * 5 + 3] = 200;
+  CHECK(!img_is_blank(px, 8, 8));
+  memset(px, 255, sizeof px);
+  CHECK(img_is_blank(px, 1, 1) && !img_is_blank(px, 8, 8) && !img_is_blank(px, 1, 8));
+}
 int main(int argc, char **argv) {
+  check_pictures();
   /* pixel cap */
   CHECK(img_pixels_ok(1, 1));
   CHECK(img_pixels_ok(500, 750));

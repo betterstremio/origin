@@ -116,6 +116,8 @@ static struct {
   int calm, gentle, playedOnce;
   double cap; /* the most taken in a second while the pace is gentle, bytes */
   int resting; /* paused for long: next to nothing is sent */
+  int mobile; /* on the phone's own data, asked every MOBILE_S: little is sent */
+  double mobileAt;
   double ranAt;
   double startT0, stallT0, lastWatch, lastReason, reasonLogT, lastReport;
   int reasonKind;
@@ -124,6 +126,10 @@ static struct {
 
 #define REST_S 300 /* a pause this long, and the film is left alone */
 #define REST_UP_BPS (16 * 1024) /* (requests and answers go in it too: none at all would drop the peers) */
+/* a phone on its own data: enough for the requests and for the others to go on giving, 230 MB in an hour at most (the
+   usual share could be 3.6 GB) */
+#define MOBILE_UP_BPS (64 * 1024)
+#define MOBILE_S 10
 static double now_s(void) {
   return SDL_GetTicks() / 1000.0;
 }
@@ -969,7 +975,22 @@ static void watch_room(double t) {
 }
 
 static void limits_set(void) {
-  E->limits(A.gentle ? (uint64_t)A.cap : 0, A.resting ? REST_UP_BPS : upload_bps());
+  uint64_t give = upload_bps();
+  if (A.mobile && give > MOBILE_UP_BPS)
+    give = MOBILE_UP_BPS;
+  E->limits(A.gentle ? (uint64_t)A.cap : 0, A.resting ? REST_UP_BPS : give);
+}
+/* the phone left the Wi-Fi, or came back to it */
+static void mobile_watch(double t, int (*on)(void)) {
+  if (A.mobileAt > 0 && t - A.mobileAt < MOBILE_S)
+    return;
+  A.mobileAt = t;
+  int m = on();
+  if (m == A.mobile)
+    return;
+  A.mobile = m;
+  fprintf(stderr, "[p2p] %s\n", m ? "on mobile data: little is sent" : "off mobile data: sends as before");
+  limits_set();
 }
 /* A film left paused (the app in the back too, where a pause is what leaving does) went on sending to the others with
    the whole share a playing one gives them, for as long as it stood there. After REST_S only so much is sent as keeps
@@ -1155,6 +1176,7 @@ void p2p_pump(void) {
       watch_room(t);
       rest_watch(t, video_state());
     }
+    mobile_watch(t, plat_mobile_data); /* (also while the film is still loading: it sends then too) */
   }
   watch_usb(t);
   if (!R.on) {

@@ -57,6 +57,8 @@ static struct {
   const cJSON *const *vids;
   int nvids;
   Scroller page, seasons;
+  float placeW, placePart; /* the window's width when last drawn, and how much of the episode under the bar is gone */
+  int placeEp; /* that episode, -1: the page is not down to them */
   int descOpen, locDone, failed;
   char epOpen[128]; /* the episode whose whole story is shown */
   int epTurn; /* the episode whose story is to open or close, counted from 1 */
@@ -600,6 +602,7 @@ static void enter(const void *pp) {
   memset(&D.tw, 0, sizeof D.tw);
   D.seasonDownload = D.unwatchedOnly = D.downloadQuality = 0;
   scroller_set(&D.page, 0);
+  D.placeW = 0;
   scroller_set(&D.seasons, 0);
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   if (D.p.openStreams) {
@@ -718,13 +721,7 @@ static void action_tile(const char *icon, const char *label, float x, float y, f
   int pr = touch_pressed(NULL, act, 0, 0);
   gfx_rrect(x, y, w, 56, 12, on ? WHITE_A(46) : pr ? WHITE_A(60) : WHITE_A(26));
   icon_draw(icon, x + w / 2 - 11, y + 8, 22, pr ? WHITE_A(150) : PH_TXT);
-  /* the name keeps its size when it fits; when it does not (four tiles on a narrow phone, "Up to date" in a long
-     language) it shrinks, down to 9 dp, before it is cut with an ellipsis */
-  int px = PH_TX_SMALL - 1;
-  while (px > 9 && text_width(label, px, 600, 0) > w - 8)
-    px--;
-  text_draw(label, x + w / 2, y + 36 + (PH_TX_SMALL - 1 - px) / 2, px, 600, pr ? WHITE_A(150) : PH_TXT2, 0, w - 8,
-            ALIGN_CENTER);
+  phone_icon_name(label, x + w / 2, y + 36, w - 4, PH_TX_SMALL - 1, 600, pr ? WHITE_A(150) : PH_TXT2);
   hit_act(x, y, w, 56, act, 0, 0);
 }
 static float episodes_draw(float y, float bottom) {
@@ -790,6 +787,15 @@ static float episodes_draw(float y, float bottom) {
   }
   float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  /* the window has another width (a tablet turned): the episodes have another height, and the one under the bar stays
+     there. Not on the player's canvas, as in scroller_limits */
+  float line = phone_top_inset() + PH_TOPBAR, turnTo = -1;
+  int real = gfx_touch_dp() > 0, turned = real && D.placeW > 0 && fabsf(D.placeW - SB_W) > 0.5f, was = D.placeEp;
+  if (real) {
+    D.placeW = SB_W;
+    if (!turned)
+      D.placeEp = -1;
+  }
   if (D.epTurn)
     y = ep_turn(s, y, th, phone_top_inset() + PH_TOPBAR + 8);
   for (int e = 0; e < s->neps; e++) {
@@ -797,6 +803,12 @@ static float episodes_draw(float y, float bottom) {
     const char *ov = ep_words(v);
     int open = *ov && !strcmp(D.epOpen, js_str(v, "id", ""));
     float rowH = ep_row_h(v, th), ovH = rowH - th - 24;
+    if (turned && e == was)
+      turnTo = y + D.page.off + D.placePart * rowH - line;
+    else if (real && !turned && D.placeEp < 0 && y <= line && y + rowH > line) {
+      D.placeEp = e;
+      D.placePart = (line - y) / rowH;
+    }
     if (y + rowH > 0 && y < bottom) {
       int pr = touch_pressed(NULL, ep_tap, D.si, e);
       if (pr)
@@ -851,6 +863,8 @@ static float episodes_draw(float y, float bottom) {
     }
     y += rowH;
   }
+  if (turnTo >= 0)
+    scroller_set(&D.page, turnTo);
   return y;
 }
 /* a channel has no backdrop: its tile, as the rows draw it (logo on the plate, the name in the band) */

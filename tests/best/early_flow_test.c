@@ -368,7 +368,32 @@ static void addon_priority_flow(void) {
   storedRank = storedOrder = NULL;
 }
 
+/* a series' running time as the details tell it (best_series_min's cases are in rank_test.c) */
+int sb_runtime_min(const char *s) {
+  return atoi(s);
+}
+static int told(const char *type, const char *id, const char *runtime, int episodes) {
+  cJSON *m = cJSON_CreateObject(), *v = cJSON_AddArrayToObject(m, "videos");
+  cJSON_AddStringToObject(m, "type", type);
+  cJSON_AddStringToObject(m, "id", id);
+  cJSON_AddStringToObject(m, "runtime", runtime);
+  for (int i = 0; i < episodes; i++) {
+    cJSON *e = cJSON_CreateObject();
+    cJSON_AddNumberToObject(e, "season", 1);
+    cJSON_AddItemToArray(v, e);
+  }
+  int min = best_runtime(m);
+  cJSON_Delete(m);
+  return min;
+}
+static void runtimes(void) {
+  assert(told("series", "tt1", "45 min", 10) == 45 && told("series", "tt1", "1014 min", 18) == 56);
+  assert(told("series", "tt1", "2 min", 12) == 0);
+  assert(told("series", "kitsu:12", "2 min", 12) == 2); /* (a short is told as a short there) */
+  assert(told("movie", "tt2", "3 min", 2) == 3 && told("movie", "tt2", "240 min", 4) == 240);
+}
 int main(void) {
+  runtimes();
   addon_priority_flow();
   next_episode_flow();
   next_source_flow();

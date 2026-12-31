@@ -412,8 +412,8 @@ int nv_logout(void) {
   if (store_get("nvAccess", NULL) && !lost)
     post(NV_LOGOUT, NULL, BEAR_USER, NULL, NULL); /* (sent with the token as it is now, or after its renewal) */
   sessGen++;
-  static const char *const k[] = { "nvAccess",  "nvRefresh", "nvExp",    "nvUser",  "nvProfiles",
-                                   "nvProfile", "nvOwner",   "acctKind", "nvAvCat", "nvAvAt" };
+  static const char *const k[] = { "nvAccess", "nvRefresh", "nvExp",   "nvUser", "nvProfiles", "nvProfile",
+                                   "nvOwner",  "acctKind",  "nvAvCat", "nvAvAt", "nvTaken" };
   for (unsigned i = 0; i < sizeof k / sizeof *k; i++)
     store_remove(k[i]);
   for (int i = 0; i < NSCOPED; i++)
@@ -764,6 +764,26 @@ static void avatars_pull(void) {
   avAskedAt = mono;
   rpc("get_avatar_catalog", NULL, on_avatars, NULL);
 }
+static int listed(const cJSON *ps, int index) {
+  const cJSON *p;
+  cJSON_ArrayForEach(p, ps)
+    if ((int)js_num(p, "i", 0) == index)
+      return 1;
+  return 0;
+}
+int nv_profile_gone(void) {
+  const cJSON *ps = store_node("nvProfiles");
+  int cur = nv_profile_current();
+  return cur > 0 && acct_is_nuvio() && nv_signed_in() && cJSON_GetArraySize(ps) > 0 &&
+         (!listed(ps, cur) || atoi(store_get("nvTaken", "0")) == cur);
+}
+/* what this device kept for a profile: gone with it, or the next one made in its place would find it */
+static void forget_kept(int index) {
+  char s[160], f[170];
+  nv_scope(index, s, sizeof s);
+  snprintf(f, sizeof f, "%s.", s); /* (p1. is not p10.) */
+  store_scope_forget(f);
+}
 static void on_profiles(int st, const cJSON *j, void *ud) {
   Box *x = ud;
   if (st != 200 || !cJSON_IsArray(j)) {
@@ -796,7 +816,11 @@ static void on_profiles(int st, const cJSON *j, void *ud) {
       cJSON_AddStringToObject(p, "au", au);
     cJSON_AddItemToArray(out, p);
   }
-  if (!cJSON_GetArraySize(out)) {
+  const cJSON *was = store_node("nvProfiles");
+  if (!cJSON_GetArraySize(out) && cJSON_GetArraySize(was) > 1) {
+    cJSON_Delete(out); /* (an account that has profiles always has its first one: an empty list says nothing) */
+    out = cJSON_Duplicate(was, 1);
+  } else if (!cJSON_GetArraySize(out)) {
     cJSON *p = cJSON_CreateObject();
     cJSON_AddNumberToObject(p, "i", 1);
     cJSON_AddStringToObject(p, "name", "Profile 1");
@@ -805,9 +829,25 @@ static void on_profiles(int st, const cJSON *j, void *ud) {
     cJSON_AddBoolToObject(p, "pa", 0);
     cJSON_AddItemToArray(out, p);
   }
-  int whose = addon_profile();
+  int whose = addon_profile(), cur = nv_profile_current();
+  const cJSON *p;
+  cJSON_ArrayForEach(p, was) { /* deleted in Nuvio's app (the one in use: when another is chosen) */
+    int idx = (int)js_num(p, "i", 0);
+    if (idx > 0 && idx != cur && !listed(out, idx))
+      forget_kept(idx);
+  }
+  int gone = nv_profile_gone();
   store_set_node("nvProfiles", out);
-  if (nv_profile_current() && addon_profile() != whose)
+  if (gone && listed(out, cur)) { /* a new one in the deleted one's place: what is in use here is not its own */
+    char v[16];
+    snprintf(v, sizeof v, "%d", cur);
+    store_set("nvTaken", v);
+  }
+  if (nv_profile_gone()) {
+    fprintf(stderr, "[nuvio] the profile in use is not in the account any more\n");
+    syncGen++; /* (nothing more is sent for it) */
+  }
+  if (cur && !nv_profile_gone() && addon_profile() != whose)
     sync_addons_again(); /* "uses the main profile's addons" was changed in Nuvio's app: this profile's list is another
                           */
   avatars_pull();
@@ -893,7 +933,7 @@ void nv_profile_verify_pin(int index, const char *pin, NvDoneCb cb, void *ud) {
 }
 int nv_profile_kept(int index) { /* this device already holds that profile's addons and library */
   if (index == nv_profile_current())
-    return sb_addons_account() != NULL;
+    return sb_addons_account() != NULL && !nv_profile_gone();
   char s[160], p[1400];
   struct stat st;
   nv_scope(index, s, sizeof s);
@@ -939,10 +979,7 @@ static void on_add_pushed(int st, const cJSON *j, void *ud) {
     add_fail(x);
     return;
   }
-  char s[160], p[1400];
-  nv_scope(x->index, s, sizeof s);
-  snprintf(p, sizeof p, "%s/acct/%s.json", store_data_dir(), s);
-  remove(p); /* (a slot freed on the phone: never the old profile's copy) */
+  forget_kept(x->index); /* (a slot freed on the phone: never the old profile's copy) */
   nv_pull_profiles(x->cb, x->ud);
   free(x);
 }
@@ -1014,16 +1051,21 @@ void nv_profile_add(const char *name, NvDoneCb cb, void *ud) {
 void nv_profile_select(int index) {
   if (device_kids_active())
     return;
-  int cur = nv_profile_current();
-  if (cur == index)
+  int cur = nv_profile_current(), left = nv_profile_gone();
+  if (cur == index && !left)
     return;
   char from[160], to[160];
   if (cur)
     nv_scope(cur, from, sizeof from);
   nv_scope(index, to, sizeof to);
   syncGen++;
-  store_scope_swap(cur ? from : NULL, to, SCOPED,
+  if (left && cur == index)
+    forget_kept(cur); /* (its place is taken: the new one starts with nothing) */
+  store_scope_swap(cur && cur != index ? from : NULL, to, SCOPED,
                    NSCOPED); /* the old profile's data set aside, this one's back: instant, nothing downloaded */
+  if (left && cur != index)
+    forget_kept(cur);
+  store_remove("nvTaken");
   char v[16];
   snprintf(v, sizeof v, "%d", index);
   store_set("nvProfile", v);
@@ -1263,8 +1305,11 @@ static void on_addons_rpc(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
   if (st == 200 && cJSON_IsArray(j))
     addons_from_rows(r, j);
-  else
+  else {
+    if (r->gen == syncGen && !cJSON_GetArraySize(sb_addons_account()))
+      addonsRetryAt = (double)time(NULL) + 15; /* (a profile's first time here: without them nothing plays) */
     add_end(r, r->heard ? 0 : -1);
+  }
 }
 static void on_addons_tv(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
@@ -1377,7 +1422,7 @@ static void on_home_cats(int st, const cJSON *j, void *ud) {
   sync_home_changed(); /* Home is asked again with the new order, in a pause of the remote */
 }
 void nv_sync_addons(void (*cb)(int, void *), void *ud) {
-  if (!nv_signed_in() || !nv_profile_current() || !store_get("nvOwner", NULL)) {
+  if (!nv_signed_in() || !nv_profile_current() || nv_profile_gone() || !store_get("nvOwner", NULL)) {
     if (cb)
       cb(-1, ud);
     return;
@@ -1609,7 +1654,7 @@ static void *merge_thread(void *a) {
   return NULL;
 }
 void nv_sync_library(void (*cb)(int, void *), void *ud) {
-  if (!nv_signed_in() || !nv_profile_current()) {
+  if (!nv_signed_in() || !nv_profile_current() || nv_profile_gone()) {
     if (cb)
       cb(0, ud);
     return;

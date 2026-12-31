@@ -169,6 +169,8 @@ static void draw_page(void) {
   int channels = lib_ph_channels();
   float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = channels ? cw : cw * 1.5f, rowH = ch + 34;
   int n = lib_ph_count();
+  static GridPlace place;
+  grid_place(&B.page, &place, SB_W, cols, rowH);
   float gy = grid_top + 2 - B.page.off;
   for (int i = 0; i < n; i++) {
     int r = i / cols, c = i % cols;

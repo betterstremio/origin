@@ -5,6 +5,7 @@
 #define SB_STREMIO_H
 #include "cJSON.h"
 #include "core/addons.h"
+#include "core/hproxy.h"
 
 #define CINEMETA "https://v3-cinemeta.strem.io"
 #define STREMIO_API "https://api.strem.io"
@@ -26,7 +27,8 @@ typedef struct {
 typedef struct {
   Item *items;
   int n;
-  int total; /* total: the metas in the answer (a page may hold more than kept); -1: the source did not answer */
+  int total; /* total: the metas in the answer (it may hold more than kept: total > n, also from the copy on disk); -1:
+                the source did not answer */
 } ItemList;
 
 /* url: the first page as asked (also the cache's name); path: the address before the extra part, extra: what the
@@ -153,6 +155,11 @@ unsigned sb_search_catalog(const char *url, const char *type, int n, int bg,
 /* the next page of a catalog that pages: everything from item `skip` on (never cached). list NULL: the request failed
    (it can be asked again); list->n 0: the end. more: the answer's hasMore (1 / 0), -1 when it did not say */
 void sb_catalog_page(const CatalogDef *def, int skip, void (*cb)(ItemList *list, int more, void *ud), void *ud);
+/* a page an addon sends in one piece can hold thousands (a provider's live channels): SB_PAGE_ITEMS of it from its
+   from-th on; list->total is how many the page has. A catalogue without "skip" is that one page (skip 0) */
+#define SB_PAGE_ITEMS 1000
+void sb_catalog_part(const CatalogDef *def, int skip, int from, void (*cb)(ItemList *list, int more, void *ud),
+                     void *ud);
 /* every installed catalog that searches (its other properties optional), asked for q; 0 when none (Cinemeta's then) */
 int sb_source_def(const char *addonId, const char *base, const char *type, const char *catalog, const char *genre,
                   const char *title, CatalogDef *d);
@@ -249,12 +256,15 @@ int lib_item_caught_up(const Item *it); /* a series still going (or not known to
 /* the same three for a title whose library entry is at hand (l: lib_get(it->id)), not looked up again */
 int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out);
 int lib_node_watched(const cJSON *l, const Item *it, int *caught); /* lib_item_watched; *caught: lib_item_caught_up */
+int lib_series_known(const cJSON *l); /* that answer needs no episode list: none seen, or read in the last six hours */
 /* seen: a film watched (lib_movie_watched, as its badge), a series begun (an episode watched or part of one played).
    Saved to My List alone is not seen. For You and Similar leave these titles out */
 int lib_seen(const cJSON *lit);
 void sb_meta_renew(const char *type, const char *id); /* the same from its addon, whatever is in memory */
 void sb_meta_warm(const char *type, const char *id); /* the title's metadata into memory, nothing called back */
 unsigned sb_meta_version(void); /* bumps when a title's metadata comes into (or leaves) memory */
+int sb_meta_newer(unsigned since, const char *type, const char **ids,
+                  int max); /* the titles whose metadata came after that version and is still in memory */
 int sb_series_ended(const cJSON *meta); /* 1 ended, 0 still going, -1 can't tell */
 void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on); /* every aired episode watched / not */
 int lib_is_marked_watched(const Item *it);
@@ -289,7 +299,7 @@ typedef enum { STREAM_CACHE_UNKNOWN, STREAM_CACHE_READY, STREAM_CACHE_PENDING } 
 typedef struct {
   char addon[96], name[256], title[512], url[SB_URL_MAX], filename[256];
   int p2p;
-  char ext[512], hdrs[512], rhdrs[256], binge[96], hash[24];
+  char ext[512], hdrs[SB_HDRS_MAX], rhdrs[256], binge[96], hash[24];
   double size;
   int notWeb, nsubs;
   unsigned long long addonKey;

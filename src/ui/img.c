@@ -29,7 +29,6 @@
 #define STBI_NO_HDR
 #define STBI_NO_PIC
 #define STBI_NO_PNM
-#define STBI_NO_GIF
 #include "stb_image.h"
 #include "ui/palette.h"
 #include "ui/img_contain.h"
@@ -226,6 +225,7 @@ typedef struct Img {
   int smOk;   /* its small copy is known to be on disk */
   int fromSm; /* its pixels came from the small copy */
   double askAt;
+  int again; /* asked for once more after it failed, and not here yet (main thread) */
   int fails;
   double failAt; /* failed loads so far, and when the last one failed: asked again, it tries once more after a wait */
   int held; /* img_gc: in a list a thread reads (under mu, during the sweep only) */
@@ -467,6 +467,15 @@ static void wbuf_put(void *ctx, void *data, int size) {
   memcpy(w->b + w->n, data, size);
   w->n += size;
 }
+/* what a picture's small copy on disk is called (etc: the compressed one). The kinds that are drawn another way now
+   have new names, so that no copy made before is taken for one of today's */
+static const char *small_name(int fit, int etc) {
+  if (fit == FIT_CONTAIN)
+    return etc ? "etq" : "smq";
+  if (fit <= 0)
+    return etc ? "et2" : "sm2";
+  return etc ? "etc" : "sm";
+}
 static void small_save(const Img *im, const unsigned char *px, int w, int h) {
   if (!strncmp(im->src, "file://", 7) || w * h > 1280 * 720)
     return;
@@ -493,7 +502,7 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
     ok = stbi_write_png_to_func(wbuf_put, &b, w, h, 4, px, w * 4);
   if (ok && b.n && !b.failed) {
     char key[2400];
-    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
+    snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 0), im->w, im->h, im->url);
     cache_write(key, b.b, b.n);
   }
   free(b.b);
@@ -511,7 +520,7 @@ static void pal_make(Img *im, const unsigned char *px, int w, int h) {
 }
 static int small_load(Img *im) {
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 0), im->w, im->h, im->url);
   size_t len = 0;
   if (im->fit == 3 && (im->focal = focal_read(im->src)) < 0)
     return 0; /* (a crop without its subject's place: made again from the picture) */
@@ -558,20 +567,34 @@ static void dec_leave(long long bytes) {
   pthread_mutex_unlock(&decMu);
 }
 static void load_(Img *im);
-static int header_size(const unsigned char *data, size_t len, int *w, int *h) {
-  int isWebp = len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4), c;
+/* what this address gives will not do tomorrow either: not asked for again for a day, as one that does not exist */
+static void not_again(Img *im) {
+  char nk[2100];
+  im->gone = 1;
+  if (img_url_is_file(im->src))
+    return;
+  snprintf(nk, sizeof nk, "neg:%s", im->src);
+  cache_write(nk, (const unsigned char *)"1", 1);
+}
+static int is_webp(const unsigned char *d, size_t len) {
+  return len > 12 && !memcmp(d, "RIFF", 4) && !memcmp(d + 8, "WEBP", 4);
+}
+static int header_size(const unsigned char *data, size_t len, int isWebp, int *w, int *h) {
+  int c;
   *w = *h = 0;
   return isWebp ? WebPGetInfo(data, len, w, h) : stbi_info_from_memory(data, (int)len, w, h, &c);
 }
 /* the picture's size, from its header, is read before a pixel is made: a few bytes can claim 60000 x 60000 */
-static int decode_size_ok(const Img *im, const unsigned char *data, size_t len) {
-  int w0, h0, got = header_size(data, len, &w0, &h0);
+static int decode_size_ok(Img *im, const unsigned char *data, size_t len, int isWebp) {
+  int w0, h0, got = header_size(data, len, isWebp, &w0, &h0);
   if (got && img_pixels_ok(w0, h0))
     return 1;
-  char at[280];
-  if (got)
+  if (got) {
+    char at[280];
+    not_again(im);
     fprintf(stderr, "[img] refused a %dx%d picture (over %lld megapixels) %s\n", w0, h0, IMG_MAX_PIXELS / 1000000,
             log_url(im->src, at, sizeof at));
+  }
   return 0; /* (a header nothing can read is no picture either: the decoders would only fail on it) */
 }
 static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, const char *key);
@@ -611,7 +634,7 @@ static void etc_write(const Img *im, int fmt, int w, int h, const unsigned char 
   memcpy(b + 24, &corner, 4);
   memcpy(b + ETC_HDR, blocks, sz);
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "etp" : "etc", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 1), im->w, im->h, im->url);
   cache_write(key, b, ETC_HDR + sz);
   free(b);
 }
@@ -620,7 +643,7 @@ static int etc_load(Img *im) {
   if (!caps || (im->wantPal && !im->palReady))
     return 0; /* (the colours are made from RGBA: the old way) */
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "etp" : "etc", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 1), im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *d = cache_read(key, 14 * 86400, &len);
   if (!d)
@@ -702,7 +725,7 @@ static int loader_busy(void) { /* under mu: something on screen is loading or wa
 static void enc_run(Img *im) {
   int w = im->pw, h = im->ph, caps = gfx_etc_caps();
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", small_name(im->fit, 0), im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *data = cache_read(key, 14 * 86400, &len);
   if (!data)
@@ -813,7 +836,9 @@ static void load_(Img *im) {
       return;
     }
     int st = 0;
-    data = net_fetch_sync(im->src, &len, &st, 20000);
+    char url[2100];
+    img_url_mend(im->src, url, sizeof url);
+    data = net_fetch_sync(url, &len, &st, 20000);
     fromNet = 1;
     im->unreached = !data && (st <= 0 || st >= 500);
     if (!data && (st == 404 || st == 410)) {
@@ -834,7 +859,7 @@ static void load_(Img *im) {
     return;
   }
   int hw, hh;
-  long long bytes = header_size(data, len, &hw, &hh) ? img_decode_bytes(data, len, hw, hh) : 0;
+  long long bytes = header_size(data, len, is_webp(data, len), &hw, &hh) ? img_decode_bytes(data, len, hw, hh) : 0;
   dec_enter(bytes);
   decode_part(im, data, len, fromNet, key);
   dec_leave(bytes);
@@ -862,17 +887,22 @@ static float cover_scale(const Img *im, int w0, int h0) {
 static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, const char *key) {
   int w, h, ch = 4;
   unsigned char *px = NULL;
+  const unsigned char *pic = data; /* the picture in it: an animated WebP's first one */
+  size_t plen = len, at = 0;
+  int webp = is_webp(data, len);
   fill_dev_decode_delay();
-  if (!decode_size_ok(im, data, len)) {
+  if (img_webp_first(data, len, &at, &plen))
+    pic = data + at;
+  if (!decode_size_ok(im, pic, plen, webp)) {
     free(data);
     im->fails++;
     im->failAt = mono_s();
     im->state = 3;
     return;
   }
-  if (len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4)) { /* metahub serves WebP: decoded straight at the size it is shown */
+  if (webp) { /* metahub serves WebP: decoded straight at the size it is shown */
     int w0 = 0, h0 = 0;
-    if (WebPGetInfo(data, len, &w0, &h0) && w0 > 0 && h0 > 0) {
+    if (WebPGetInfo(pic, plen, &w0, &h0) && w0 > 0 && h0 > 0) {
       float sc = cover_scale(im, w0, h0);
       if (sc < 0.9f) {
         WebPDecoderConfig cf;
@@ -881,7 +911,7 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
           cf.options.scaled_width = (int)(w0 * sc + 0.999f);
           cf.options.scaled_height = (int)(h0 * sc + 0.999f);
           cf.output.colorspace = MODE_RGBA;
-          if (WebPDecode(data, len, &cf) == VP8_STATUS_OK) {
+          if (WebPDecode(pic, plen, &cf) == VP8_STATUS_OK) {
             px = cf.output.u.RGBA.rgba;
             w = cf.output.width;
             h = cf.output.height;
@@ -892,13 +922,24 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
       }
     }
     if (!px)
-      px = WebPDecodeRGBA(data, len, &w, &h);
+      px = WebPDecodeRGBA(pic, plen, &w, &h);
   } else {
     int w0 = 0, h0 = 0, c0;
     if (stbi_info_from_memory(data, (int)len, &w0, &h0, &c0))
       px = jpeg_scaled_rgba(data, len, cover_scale(im, w0, h0), &w, &h); /* (the system's libjpeg at 1/2, 1/4, 1/8 when that covers it) */
     if (!px)
       px = stbi_load_from_memory(data, (int)len, &w, &h, &ch, 4);
+  }
+  if (px && img_is_blank(px, w, h)) { /* the name says more */
+    char u[280];
+    fprintf(stderr, "[img] nothing to see in %s\n", log_url(im->src, u, sizeof u));
+    not_again(im);
+    free(px);
+    free(data);
+    im->fails++;
+    im->failAt = mono_s();
+    im->state = 3;
+    return;
   }
   if (px && fromNet && im->fit != 3 && !(im->fit == -1 && im->w * im->h <= 260 * 88))
     cache_write(key, data, len); /* (not the big original behind a card's crop or a card's logo: only what they keep,
@@ -915,6 +956,8 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
   if (im->wantPal && !im->palReady) {
     pal_make(im, px, w, h);
   }
+  if (im->fit == -1 && !img_url_is_file(im->src))
+    logo_ink(px, w, h);
   if (im->fit >= 0) { /* the exact box: crop (or stretch), scale, round the corners */
     float cx = 0, cy = 0, cw = (float)w, ch = (float)h, ba = (float)im->w / im->h, ta = (float)w / h;
     if (im->fit == 3) { /* the card's window of the picture's 16:9 middle, where its subject is */
@@ -932,7 +975,8 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
       ch = rh;
       cy = ry;
       cx = rx + img_crop_left(im->focal, rw, cw);
-    } else if (im->fit > 0) {
+    } else if (im->fit > 0 || ta > ba * 1.15f || ta < ba / 1.15f) { /* (0 fills the box: a poster's own shape is near
+                                                                       enough, a wide or a square picture is cut) */
       if (ta > ba) {
         cw = h * ba;
         cx = (w - cw) / 2;
@@ -1164,6 +1208,7 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
     if (im->state == 5)
       enqueue(im);
     if (im->state == 3 && !im->gone && im->fails > 0 && mono_s() - im->failAt > again_after(im)) {
+      im->again = 1;
       char at[280];
       fprintf(stderr, "[img] again (%d) %s\n", im->fails, log_url(im->src, at, sizeof at));
       enqueue(im);
@@ -1283,11 +1328,11 @@ int img_back_shaped(const char *url, int w, int h, float radius, int fit) {
   char sk[2400];
   int ok = 0; /* (cache_known: the index in memory, never the disk: this runs while drawing, and a stat of a missing file waited seconds on the TV) */
   if (gfx_etc_caps()) { /* (the compressed copy first: it is what is written when ETC is in use) */
-    snprintf(sk, sizeof sk, "etc:%dx%d:%s", sw, sh, k);
+    snprintf(sk, sizeof sk, "%s:%dx%d:%s", small_name(fit, 1), sw, sh, k);
     ok = cache_known(sk, 14 * 86400);
   }
   if (!ok) {
-    snprintf(sk, sizeof sk, "sm:%dx%d:%s", sw, sh, k);
+    snprintf(sk, sizeof sk, "%s:%dx%d:%s", small_name(fit, 0), sw, sh, k);
     ok = cache_known(sk, 14 * 86400);
     if (ok && fit == 3) {
       snprintf(sk, sizeof sk, "fx:%s", url);
@@ -1328,7 +1373,7 @@ int img_shaped_failed(const char *url, int w, int h, float radius, int fit) {
   char k[2300];
   shaped_key(k, sizeof k, url, w, h, radius, fit);
   Img *im = find(k, fnv(k));
-  return im && im->state == 3;
+  return im && (im->state == 3 || (im->again && !im->tex)); /* (tried once more: still what is drawn without it) */
 }
 /* why a picture is not on screen now, for the fill test: low 4 bits the stage (0 never asked, 1 queued or decoding, 2 decoded and
    waiting to upload, 3 not asked now, 4 failed, 5 texture there), the rest the cause of a lost texture */
@@ -1525,6 +1570,7 @@ static void up_log(const char *what, long bytes, Uint64 t0) {
 }
 static void up_done(Img *im) {
   im->tex = im->upTex;
+  im->again = 0;
   im->upTex = 0;
   int compress = etc_eligible(im); /* a focused landscape card can be urgent and still compress after upload */
   im->urgent = 0; /* urgency belongs to this upload, not the next visit to the title */
@@ -1598,6 +1644,7 @@ static void enc_apply(void) {
   long nb = (long)etc_size(im->pw, im->ph, im->ef == 2);
   gfx_tex_recycle(im->tex, im->pw, im->ph, im->pch, 1);
   im->tex = t;
+  im->again = 0;
   if (im->ec > 0)
     gfx_tex_set_corner(t, im->ec);
   usedBytes += nb - im->bytes;

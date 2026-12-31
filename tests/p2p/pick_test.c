@@ -1,6 +1,12 @@
 /* Which file of a P2P stream plays (core/p2p.c): the engine is a table here, whose files the test sets. */
 #undef SB_P2P_DISK_ONLY
 #define SB_P2P_DISK_ONLY 1 /* (nothing of a running app in /tmp is swept) */
+#include "platform/plat.h"
+static int phoneData; /* the phone is on its own data */
+static int phone_data(void) {
+  return phoneData;
+}
+#define plat_mobile_data phone_data
 #include "core/p2p.c"
 
 static sbe_file list[2000];
@@ -145,6 +151,12 @@ static void pack(int n, const char *ext) {
   }
 }
 
+static int yes(void) {
+  return 1;
+}
+static int no(void) {
+  return 0;
+}
 int main(void) {
   E = &FAKE;
   ENG_SET(ENG_ON);
@@ -191,6 +203,33 @@ int main(void) {
   for (int i = 0; i < 2000; i++)
     rest_watch(++t, VID_IDLE);
   check("a film in another player app is no pause", (int)up, full);
+  /* a phone that leaves the Wi-Fi sends little, and as before when it is back */
+  mobile_watch(++t, no);
+  check("on Wi-Fi: sends as before", (int)up, full);
+  mobile_watch(t + 5, yes);
+  check("... asked every ten seconds only", (int)up, full);
+  mobile_watch(t += 10, yes);
+  check("on mobile data: little", (int)up, 64 * 1024);
+  for (int i = 0; i < 302; i++)
+    rest_watch(++t, VID_PAUSED);
+  check("... and paused for five minutes: less", (int)up, 16 * 1024);
+  rest_watch(++t, VID_PLAYING);
+  check("... and plays again: little", (int)up, 64 * 1024);
+  mobile_watch(t += 10, no);
+  check("back on Wi-Fi: sends as before", (int)up, full);
+  /* it counts from the start: no list of files yet, and the engine sends already */
+  phoneData = 1;
+  nlist = -1;
+  up = (uint64_t)full;
+  p2p_resolve_local("p2p://0123456789abcdef0123456789abcdef01234567/3?", on_stream, NULL);
+  for (int i = 0; i < 4; i++)
+    p2p_pump();
+  check("on mobile data while the film loads: little", R.on && !A.ih[0] ? (int)up : -1, 64 * 1024);
+  pack(12, ".mkv");
+  for (int i = 0; i < 4 && R.on; i++)
+    p2p_pump();
+  check("... and once it is ready", (int)up, 64 * 1024);
+  p2p_player_closed();
   /* the addon names no file: the episode by its name, not the largest file */
   static const struct {
     const char *path[4]; /* (the last is the largest) */

@@ -338,7 +338,7 @@ static void bars_draw_page(void) {
     if (pr)
       c = WHITE_A(200);
     icon_draw(TABS[i].icon, x + w / 2 - 12, y + 9, 24, c);
-    text_draw(T(TABS[i].label), x + w / 2, y + 37, 11, on ? 700 : 500, c, 0, w - 4, ALIGN_CENTER);
+    phone_icon_name(T(TABS[i].label), x + w / 2, y + 37, w - 4, 11, on ? 700 : 500, c);
     hit_act(x, y, w, PH_TABBAR, tab_act, TABS[i].scr, 0);
   }
 }
@@ -379,6 +379,27 @@ void phone_pull_draw(float cy, float t, int busy) {
   if (busy)
     touch_note_moving(); /* (frames for the dots to turn) */
 }
+void phone_icon_name(const char *name, float cx, float y, float w, int px, int weight, uint32_t color) {
+  enum { LEAST = 9 };
+  int one = px;
+  while (one > LEAST && text_width(name, one, weight, 0) > w)
+    one--;
+  if (text_width(name, one, weight, 0) > w && strchr(name, ' ')) { /* whole words, in two lines */
+    char word[64];
+    float most = 0;
+    for (const char *p = name; *p; p += strspn(p, " ")) {
+      size_t n = strcspn(p, " ");
+      snprintf(word, sizeof word, "%.*s", (int)n, p);
+      most = fmaxf(most, text_width(word, LEAST, weight, 0));
+      p += n;
+    }
+    if (most <= w && text_wrap_count(name, w, 3, LEAST, weight, 0) == 2) {
+      text_draw_wrapped(name, cx, y - 3, w, 2, LEAST, weight, color, 0, ALIGN_CENTER, 10);
+      return;
+    }
+  }
+  text_draw(name, cx, y + (px - one) / 2, one, weight, color, 0, w, ALIGN_CENTER);
+}
 void phone_pending(void) {
   pic_note(0, 1);
 }
@@ -394,6 +415,10 @@ static int phone_art_fit(const char *url, float x, float y, float w, float h, fl
   if (fit == FIT_CONTAIN && t)
     gfx_rrect(x, y, w, h, r, PH_SURF); /* a contained logo leaves the card's edges clear */
   return ph_picture(t, x, y, w, h, r, WHITE_A(255));
+}
+/* no picture, or one that does not come */
+int phone_art_missing(const char *url, float w, float h, float r, int fit) {
+  return !url || !*url || img_shaped_failed(url, (int)(w + 0.5f), (int)(h + 0.5f), r, fit);
 }
 int phone_art(const char *url, float x, float y, float w, float h, float r) {
   return phone_art_fit(url, x, y, w, h, r, 1);
@@ -463,8 +488,8 @@ const char *phone_poster_url(const Item *it, float w, float h, float r, char *bu
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
   const char *u = phone_poster_url(it, w, h, PH_R, pb, sizeof pb);
-  if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) && !it->video ? FIT_CONTAIN : 1) &&
-      !(u && *u)) { /* no poster at all: its name on the card */
+  int fit = card_is_channel(it) && !it->video ? FIT_CONTAIN : 1;
+  if (!phone_art_fit(u, x, y, w, h, PH_R, fit) && phone_art_missing(u, w, h, PH_R, fit)) { /* its name on the card */
     gfx_rrect(x, y, w, h, PH_R, PH_SURF);
     text_draw_wrapped(phone_name(it), x + w / 2, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER,
                       0);
@@ -486,6 +511,9 @@ void phone_wide(const Item *it, float x, float y, float w, float h) {
   const char *u = sb_bg_card(it, bb, sizeof bb);
   if (!u || !*u)
     u = sb_bg_mid(it, bb, sizeof bb);
+  if (it->poster[0] && phone_art_missing(u, w, h, PH_R, 1) &&
+      !(*u && img_get_shaped(u, (int)(w + 0.5f), (int)(h + 0.5f), PH_R, 1))) /* (still asked for: it may come yet) */
+    u = phone_poster_url(it, w, h, PH_R, bb, sizeof bb);
   phone_art(u, x, y, w, h, PH_R);
   gfx_rrect_v(x, y + h * 0.45f, w, h * 0.55f, PH_R, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 200));
   char nm[300];
@@ -532,6 +560,16 @@ const char *phone_meta(const char *line) {
       line++;
   }
   return out;
+}
+/* a page's word in the middle of it ("The addon did not answer"): on more lines when it is wider than w; what the
+   lines after the first take comes back */
+float phone_say(const char *t, float cx, float y, float w, int px, int weight) {
+  if (text_width(t, px, weight, 0) <= w) {
+    text_draw(t, cx, y, px, weight, PH_TXT, 0, w, ALIGN_CENTER);
+    return 0;
+  }
+  float lh = px * 1.25f;
+  return (text_draw_wrapped(t, cx, y, w, 3, px, weight, PH_TXT, 0, ALIGN_CENTER, lh) - 1) * lh;
 }
 float phone_button_w(const char *label) {
   return text_width(label, PH_TX_BODY, 700, 0) + 20 + 6 + 2 * 12 + 1;

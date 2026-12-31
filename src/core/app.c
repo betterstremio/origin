@@ -24,6 +24,7 @@
 #include "ui/icon.h"
 #include "ui/palette.h"
 #include "screens/player.h"
+#include "screens/streams.h"
 #include "screens/saver.h"
 #include "core/hit.h"
 #include "core/nuvio.h"
@@ -40,6 +41,7 @@
 #include "core/update.h"
 #include "screens/btrailer.h"
 #include "screens/board.h"
+#include "screens/detail.h"
 #include "screens/search.h"
 #include "core/videos.h"
 #include "screens/vidfeed.h"
@@ -95,9 +97,9 @@ void app_play_auto(const Stream *s, const char *type, const char *id, const char
   app_play(s, type, id, vid, fromStart);
   app_play_auto_pick = 0;
 }
-void app_play_best(const Stream *s, const char *type, const char *id, const char *vid) {
+void app_play_best(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   app_play_auto_pick = 2;
-  app_play(s, type, id, vid, 0);
+  app_play(s, type, id, vid, fromStart);
   app_play_auto_pick = 0;
 }
 static char fromStartOnce[160];
@@ -114,6 +116,7 @@ void app_play_from_start(const Item *it) {
   if (it->ep) {
     extern void detail_open_streams(const char *vid);
     detail_open_streams(vid);
+    streams_from_start();
     return;
   }
   DetailParams p;
@@ -121,7 +124,7 @@ void app_play_from_start(const Item *it) {
   p.it = *it;
   if (strcmp(vid, it->id))
     snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid);
-  p.openStreams = 1;
+  p.openStreams = p.reopenStreams = p.fromStart = 1;
   app_go(SCR_DETAIL, &p, 0);
 }
 static Scr backStack[8];
@@ -1955,6 +1958,9 @@ void app_open_external(const char *url, const char *name) {
       toast(T("Could not open the link"), 2000, NULL);
     return;
   } /* a phone: its own browser */
+  char yt[20];
+  if (vid_link(url, yt, sizeof yt) && plat_open_url(url))
+    return; /* a YouTube video: a TV's own YouTube app, or a computer's browser; with neither, the code */
 #if SB_WINDOWED
   if (!strncmp(url, "https://", 8) && plat_open_url(url))
     return; /* a computer's too; the code when there is none */
@@ -2494,7 +2500,9 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
     PTR.wacc = 0;
     PTR.wheelPage = wheelPage;
     PTR.wheelOverlay = app_overlay;
-    PTR.wheelRow = PTR.wheelAxis == WHEEL_HORIZONTAL && !app_overlay ? board_wheel_row(x, y) : -1;
+    PTR.wheelRow = PTR.wheelAxis == WHEEL_HORIZONTAL && !app_overlay
+                       ? (SCR == SCR_DETAIL ? detail_wheel_row(x, y) : board_wheel_row(x, y))
+                       : -1;
   }
   PTR.wheelAt = NOW;
   float delta = PTR.wheelAxis == WHEEL_HORIZONTAL ? dx : dy;
@@ -2514,7 +2522,11 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
     int dir = PTR.wacc > 0 ? 1 : -1;
     PTR.wacc -= dir;
     if (PTR.wheelAxis == WHEEL_HORIZONTAL) {
-      board_wheel_step(PTR.wheelRow, dir);
+      int along = app_rtl() ? -dir : dir;
+      if (SCR == SCR_DETAIL)
+        detail_wheel_step(PTR.wheelRow, along);
+      else
+        board_wheel_step(PTR.wheelRow, along);
     } else {
       if (!app_overlay && topNav.active) {
         topnav_flush(1);
@@ -2754,6 +2766,65 @@ void app_key(int k, int down, int repeat) {
     app_pointer_rest();
   } /* every arrow re-arms it, hidden or not; ptr_hide alone is the app's hover: the arrow on screen is the TV's */
   key_core(k, down, repeat);
+}
+/* a page made for fingers is on show, and takes a mouse's wheel and a keyboard's keys as scrolling */
+static int touch_page(void) {
+  return form_touch() && !kids_active() && !player_open() && !saver_on() && (!app_overlay || phone_streams_on()) &&
+         !(SCR == SCR_SET && settings_typing());
+}
+int app_touch_wheel(float dx, float dy, float x, float y, int shift) {
+  if (!touch_page())
+    return 0;
+  if (shift && !dx) {
+    dx = -dy;
+    dy = 0;
+  } /* Shift+wheel: sideways (down = right) */
+  if ((!dx && !dy) || !touch_wheel(x, y, dx, dy))
+    return SCR == SCR_SET; /* (there the arrows it would be move a focus that is not drawn) */
+  idle_touch();
+  return 1;
+}
+int app_touch_key(int sym, int mod, int down) {
+  if (!touch_page())
+    return 0;
+  int up = sym == SDLK_UP || sym == SDLK_PAGEUP || sym == SDLK_HOME || (sym == SDLK_SPACE && (mod & KMOD_SHIFT));
+  int took = 0;
+  switch (sym) {
+  case SDLK_UP:
+  case SDLK_DOWN:
+    if (mod & (KMOD_GUI | KMOD_CTRL)) /* (an iPad's Command and an arrow: the ends) */
+      took = !down || touch_scroll_end(!up);
+    else
+      took = !down || touch_scroll(up ? -120 : 120, 0);
+    break;
+  case SDLK_SPACE:
+    if (SCR == SCR_SEARCH) /* it types one there */
+      return 0;
+    /* fall through */
+  case SDLK_PAGEUP:
+  case SDLK_PAGEDOWN:
+    took = !down || touch_scroll(0, up ? -0.85f : 0.85f);
+    break;
+  case SDLK_HOME:
+  case SDLK_END:
+    took = !down || touch_scroll_end(!up);
+    break;
+  case SDLK_LEFT:
+  case SDLK_RIGHT:
+  case SDLK_RETURN:
+  case SDLK_KP_ENTER:
+    break;
+  default:
+    return 0;
+  }
+  if (took && down)
+    idle_touch();
+  /* Settings keeps a remote's focus that a phone does not draw: moved and pressed unseen, it changed a setting */
+  return took || SCR == SCR_SET;
+}
+void app_touch_menu(float x, float y) {
+  if (!saver_on() && !player_open())
+    touch_menu_at(x, y);
 }
 /* where the focus is, as far as can be told from outside: the screen, the open sheet, the top bar, the centre of
    the focused element (the same point the page transitions grow from) */
@@ -3121,6 +3192,16 @@ int app_away_take_input_leave(void) {
   return SDL_AtomicCAS(&awayInputLeave, 1, 0);
 }
 
+/* A desktop window minimised or hidden plays on, so the film still needs its ticks: the next episode, a live channel
+   connected again, a Watch Together room followed. On a phone or a TV the app stays quiet in the back. */
+int app_away_ticks(void) {
+#if SB_WINDOWED
+  return app_away() && (player_open() || partyapp_active());
+#else
+  return 0;
+#endif
+}
+
 int app_away_sound(void) {
   return awaySound && app_away();
 }
@@ -3173,7 +3254,7 @@ void app_away_tick(void) {
                             : "not playing");
   }
   if (app_away()) {
-    if (awaySound) {
+    if (awaySound && !app_away_ticks()) {
       NOW = SDL_GetTicks() / 1000.0; /* (app_tick does not run while away: the saves every 10 s are timed by this) */
       player_away_save(0);
 #if SB_PIP
@@ -3251,7 +3332,8 @@ static void tick_regular_input_and_page(float dt) {
   timer_tick(&xin, dt);
   timer_tick(&xmvT, dt);
   timer_tick(&xoutT, dt);
-  saver_tick(dt);
+  if (!app_away())
+    saver_tick(dt);
   accent_tick(dt);
   tint_tick();
   static int saveTold; /* a full disk: said once for each time it starts, and not over a film */
@@ -3289,6 +3371,8 @@ void app_tick(float dt) {
   if (!restricted)
     tick_regular_input_and_page(dt);
   sync_tick();
+  if (app_splash_done && !restricted && !app_overlay && !player_open() && SCR != SCR_LOGIN && nv_profile_gone())
+    profiles_open(PF_START); /* (its library is nobody's now: who is watching?) */
   partyapp_tick();
   recs_tick();
   anilist_tick();
