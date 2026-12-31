@@ -6,6 +6,7 @@
 #include "ui/gfx.h"
 #include "ui/etc.h"
 #include "core/net.h"
+#include "core/logurl.h"
 #include "core/store.h"
 #include "core/sbthread.h"
 #include <stdio.h>
@@ -268,20 +269,46 @@ static void q_push(Img *im, int pri) {
     im->inPri = 1;
   pend[qn++] = im;
 } /* under mu; room checked by the caller */
-static int q_class(const Img *im) {
-  return im->urgent ? 4 : (!im->pfOnly && frameNo - im->lastUse <= 2) ? 3 : (im->pin || im->inPri) ? 2 : 1;
+static int on_screen(const Img *im) {
+  return !im->pfOnly && frameNo - im->lastUse <= 2;
 }
+static int q_class(const Img *im) {
+  return im->urgent ? 4 : on_screen(im) ? 3 : (im->pin || im->inPri) ? 2 : 1;
+}
+static long usedBytes, budgetBytes = SB_IMG_BUDGET_MB * 1024L * 1024;
+static long dnBytes, dnPeak; /* pixels decoded and waiting for upload */
+int img_near_rows(void) {
+  return img_rows_kept(budgetBytes);
+}
+static int near_focus(const Img *im);
+static int passed_by(const Img *im) { /* asked for, then nobody asked again for 1.5 s (scrolled past) */
+  return !im->pin && !im->wantPal && frameNo - im->lastUse > 90 && !near_focus(im);
+}
+/* enough waits to go up: a look-ahead stays in the queue until there is room (loaded now, it would be let go again).
+   Not one that is only asked for its colours: its pixels do not wait */
+static int q_room(const Img *im) {
+  return dnBytes < img_wait_cap(budgetBytes) / 2 || on_screen(im) || im->pin || !im->wantTex || passed_by(im);
+}
+static int qHeld; /* a worker found only pictures that have to stay in the queue (q_wake) */
 static int q_before(const Img *a, int ca, const Img *b) {
   return ca == 3 ? a->seq < b->seq : a->seq > b->seq;
 } /* (same class: on screen, the first asked; else the newest) */
-static Img *q_pop(void) { /* under mu, qn > 0 */
-  int best = -1, bc = -1;
+static Img *q_pop(void) { /* under mu; NULL: nothing that may be loaded now */
+  int best = -1, bc = -1, held = 0;
   for (int i = 0; i < qn; i++) {
+    if (!q_room(pend[i])) {
+      held = 1;
+      continue;
+    }
     int c = q_class(pend[i]);
     if (c > bc || (c == bc && q_before(pend[i], c, pend[best]))) {
       best = i;
       bc = c;
     }
+  }
+  if (best < 0) {
+    qHeld |= held;
+    return NULL;
   }
   Img *im = pend[best];
   pend[best] = pend[--qn];
@@ -290,11 +317,13 @@ static Img *q_pop(void) { /* under mu, qn > 0 */
 }
 static Img *busy[8]; /* what each worker is loading now (under mu) */
 static double mono_s(void);
-/* decoded pictures waiting for upload: a list without a limit (a full array dropped them, and a dropped picture held
-   its pixels and never showed: a backdrop waiting for one never changed again) */
+/* decoded pictures waiting for upload. What is on screen always has its place; the rest only up to img_wait_cap
+   (done_trim): going down Home decodes faster than it uploads, and they were 400 MB. A worker pause alone does not do
+   it: what was on screen when it was decoded and is scrolled past stays in the list. (A picture let go here must give
+   its pixels back and be loaded again when it is asked for: one dropped by a full array never showed, and a backdrop
+   waiting for it never changed again) */
 static Img *doneHead;
 static int dn;
-static long dnBytes, dnPeak; /* pixels decoded and waiting for upload (a worker pause above a cap was tried: no effect on the memory peaks, dropped) */
 static void done_push(Img *im) {
   if (im->inDone)
     return;
@@ -303,11 +332,19 @@ static void done_push(Img *im) {
   im->dnext = doneHead;
   doneHead = im;
   dn++;
-  im->pbytes = pic_bytes(im);
+  im->pbytes = im->px ? pic_bytes(im) : 0; /* (a failed one waits here too, with nothing) */
   dnBytes += im->pbytes;
   if (dnBytes > dnPeak)
     dnPeak = dnBytes;
 } /* under mu; never twice (it would point to itself and the list never end) */
+static void done_take(Img **pp) {
+  Img *im = *pp;
+  *pp = im->dnext;
+  im->dnext = NULL;
+  im->inDone = 0;
+  dn--;
+  dnBytes -= im->pbytes;
+}
 static Img *done_pop(void) { /* the order of the loading: a backdrop, what is on screen (in its order), title art, the rest */
   Img **pp = &doneHead;
   int bc = -1;
@@ -332,16 +369,59 @@ static Img *done_pop(void) { /* the order of the loading: a backdrop, what is on
       return NULL; /* (never longer: a slow one does not hold the rest) */
   }
   Img *im = *pp;
-  if (im) {
-    *pp = im->dnext;
-    im->dnext = NULL;
-    im->inDone = 0;
-    dn--;
-    dnBytes -= im->pbytes;
-  }
+  if (im)
+    done_take(pp);
   return im;
 }
-static long usedBytes, budgetBytes = SB_IMG_BUDGET_MB * 1024L * 1024;
+/* waiting pictures nobody looks at are let go: those only wanted for their colours, those scrolled past once the
+   picture memory is full (they would push out the ones on screen), then the farthest from the focus while more than
+   `cap` bytes wait. Asked for again, they come back from their small copy. Main thread */
+static void done_trim(long cap) {
+  pthread_mutex_lock(&mu);
+  int focus = focusRow >= 0 && frameNo - focusAt < 4 ? focusRow : -1, room = img_has_room();
+  for (;;) {
+    Img **far = NULL;
+    unsigned fs = 0;
+    int gone = 0;
+    for (Img **q = &doneHead; *q; q = &(*q)->dnext) {
+      const Img *im = *q;
+      if (!im->px || im->pin || on_screen(im))
+        continue;
+      unsigned sc = img_far_score(im->row, focus, frameNo - im->lastUse);
+      int past = !im->wantTex || (!room && passed_by(im));
+      if (!far || past > gone || (past == gone && sc > fs)) {
+        far = q;
+        fs = sc;
+        gone = past;
+      }
+    }
+    if (!far || (!gone && dnBytes <= cap))
+      break;
+    Img *im = *far;
+    done_take(far);
+    free(im->px);
+    im->px = NULL;
+    im->urgent = 0;
+    if (!im->tex) {
+      if (im->shown) {
+        im->lost = 3;
+        phEv[3]++;
+      }
+      im->state = 2;
+      im->wantTex = 0;
+    }
+  }
+  pthread_mutex_unlock(&mu);
+}
+static void q_wake(void) { /* each frame: there is room again, or what was held came on screen */
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < qn && qHeld; i++)
+    if (q_room(pend[i])) {
+      qHeld = 0;
+      pthread_cond_broadcast(&cv);
+    }
+  pthread_mutex_unlock(&mu);
+}
 static char cacheDir[1024];
 #define WORKERS_MAX                                                                                                   \
   8 /* mostly waiting on the network; the decoding itself is limited (dec_enter). 6 under 1200 MB, each one in flight \
@@ -461,30 +541,37 @@ static int small_load(Img *im) {
 static pthread_mutex_t decMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t decCv = PTHREAD_COND_INITIALIZER;
 static int decBusy, decMax = 2; /* two; set once in img_init */
-static void dec_enter(void) {
+static long long decBytes; /* what the decodes at work take: four posters of 16 megapixels at once took 700 MB */
+static void dec_enter(long long bytes) {
   pthread_mutex_lock(&decMu);
-  while (decBusy >= decMax)
+  while (decBusy >= decMax || (decBusy && decBytes + bytes > IMG_DECODE_ROOM))
     pthread_cond_wait(&decCv, &decMu);
   decBusy++;
+  decBytes += bytes;
   pthread_mutex_unlock(&decMu);
 }
-static void dec_leave(void) {
+static void dec_leave(long long bytes) {
   pthread_mutex_lock(&decMu);
   decBusy--;
-  pthread_cond_signal(&decCv);
+  decBytes -= bytes;
+  pthread_cond_broadcast(&decCv); /* (all: the first in line may be the one that does not fit yet) */
   pthread_mutex_unlock(&decMu);
 }
 static void load_(Img *im);
+static int header_size(const unsigned char *data, size_t len, int *w, int *h) {
+  int isWebp = len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4), c;
+  *w = *h = 0;
+  return isWebp ? WebPGetInfo(data, len, w, h) : stbi_info_from_memory(data, (int)len, w, h, &c);
+}
 /* the picture's size, from its header, is read before a pixel is made: a few bytes can claim 60000 x 60000 */
 static int decode_size_ok(const Img *im, const unsigned char *data, size_t len) {
-  int w0 = 0, h0 = 0, c0;
-  int isWebp = len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
-  int got = isWebp ? WebPGetInfo(data, len, &w0, &h0) : stbi_info_from_memory(data, (int)len, &w0, &h0, &c0);
+  int w0, h0, got = header_size(data, len, &w0, &h0);
   if (got && img_pixels_ok(w0, h0))
     return 1;
+  char at[280];
   if (got)
     fprintf(stderr, "[img] refused a %dx%d picture (over %lld megapixels) %s\n", w0, h0, IMG_MAX_PIXELS / 1000000,
-            im->src);
+            log_url(im->src, at, sizeof at));
   return 0; /* (a header nothing can read is no picture either: the decoders would only fail on it) */
 }
 static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, const char *key);
@@ -569,9 +656,9 @@ static void load(Img *im) {
   im->fromSm = 0;
   im->fmt = 0;
   im->cornerPx = 0;
-  dec_enter();
+  dec_enter(0);
   int ok = etc_load(im) || small_load(im);
-  dec_leave();
+  dec_leave(0);
   if (!ok)
     load_(im);
 }
@@ -735,19 +822,22 @@ static void load_(Img *im) {
     }
   }
   if (!data || len < 64) {
+    char at[280];
     if (img_url_is_file(im->src))
       fprintf(stderr, "[img] could not read local picture\n");
     else
-      fprintf(stderr, "[img] failed %s\n", im->src);
+      fprintf(stderr, "[img] failed %s\n", log_url(im->src, at, sizeof at));
     free(data);
     im->fails++;
     im->failAt = mono_s();
     im->state = 3;
     return;
   }
-  dec_enter();
+  int hw, hh;
+  long long bytes = header_size(data, len, &hw, &hh) ? img_decode_bytes(data, len, hw, hh) : 0;
+  dec_enter(bytes);
   decode_part(im, data, len, fromNet, key);
-  dec_leave();
+  dec_leave(bytes);
   if (im->saveLater) { /* the small copy's encoding (tens of ms on the TV) no longer holds a decode slot */
     im->saveLater = 0;
     if (im->px) {
@@ -815,7 +905,8 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
                                     saved small below; a full original each would push the cards out of a TV's cache) */
   free(data);
   if (!px) {
-    fprintf(stderr, "[img] undecodable %s\n", im->src);
+    char at[280];
+    fprintf(stderr, "[img] undecodable %s\n", log_url(im->src, at, sizeof at));
     im->fails++;
     im->failAt = mono_s();
     im->state = 3;
@@ -897,7 +988,7 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
 static int near_focus(const Img *im) {
   int fr = __atomic_load_n(&focusRow, __ATOMIC_RELAXED);
   unsigned fa = __atomic_load_n(&focusAt, __ATOMIC_RELAXED);
-  return fr >= 0 && frameNo - fa < 4 && im->row >= 0 && abs(im->row - fr) <= 3;
+  return fr >= 0 && frameNo - fa < 4 && im->row >= 0 && abs(im->row - fr) <= img_near_rows();
 }
 static void *worker(void *a) {
   plat_thread_background(10);
@@ -906,20 +997,16 @@ static void *worker(void *a) {
   net_keep_this_thread();
   for (;;) {
     pthread_mutex_lock(&mu);
-    while (!qn && !urg)
-      pthread_cond_wait(&cv, &mu);
     Img *im;
-    if (urg) {
-      im = urg;
+    while (!(im = urg) && !(im = q_pop()))
+      pthread_cond_wait(&cv, &mu);
+    if (im == urg)
       urg = NULL;
-    } else
-      im = q_pop();
     if (im->state == 1 || im->inDone) {
       pthread_mutex_unlock(&mu);
       continue;
     } /* queued twice (urgent and in a queue): another worker has it already */
-    /* asked for, then nobody asked again for 1.5 s (scrolled past): not loaded now; the next ask queues it again */
-    if (!im->pin && !im->wantPal && frameNo - im->lastUse > 90 && !near_focus(im)) {
+    if (passed_by(im)) { /* not loaded now; the next ask queues it again */
       if (im->shown) {
         im->lost = 3;
         phEv[3]++;
@@ -1077,7 +1164,8 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
     if (im->state == 5)
       enqueue(im);
     if (im->state == 3 && !im->gone && im->fails > 0 && mono_s() - im->failAt > again_after(im)) {
-      fprintf(stderr, "[img] again (%d) %s\n", im->fails, im->src);
+      char at[280];
+      fprintf(stderr, "[img] again (%d) %s\n", im->fails, log_url(im->src, at, sizeof at));
       enqueue(im);
     } /* failed (a network blip): asked for again, it tries again */
     if (!im->wantTex) {
@@ -1519,7 +1607,9 @@ static void enc_apply(void) {
 }
 static void pump_loads(void);
 void img_pump(void) {
+  done_trim(img_wait_cap(budgetBytes));
   pump_loads();
+  q_wake();
   enc_apply();
 }
 static void pump_loads(void) {
@@ -1607,6 +1697,16 @@ static void pump_loads(void) {
     return;
   }
 }
+/* the texture is gone. A picture can have one and be loading at the same time (its colours are asked for later, and it
+   is read again for them): then its state is the worker's, and with another one here a second worker took the same
+   picture and freed what the first was reading */
+static void tex_gone(Img *i) {
+  pthread_mutex_lock(&mu);
+  if (i->state != 0 && i->state != 1)
+    i->state = 2;
+  i->wantTex = 0; /* (asked again, it comes back from its small copy) */
+  pthread_mutex_unlock(&mu);
+}
 void img_drop_shaped(const char *url, int w, int h, float radius, int fit) {
   if (!url || !*url)
     return;
@@ -1619,8 +1719,7 @@ void img_drop_shaped(const char *url, int w, int h, float radius, int fit) {
   i->tex = 0;
   usedBytes -= i->bytes;
   i->bytes = 0;
-  i->state = 2;
-  i->wantTex = 0; /* (asked again, it comes back from its small copy) */
+  tex_gone(i);
 }
 /* the board tells which Home row is being drawn and which has the focus; pictures asked meanwhile belong to that row */
 void img_ctx_row(int row) {
@@ -1654,6 +1753,7 @@ void img_pin_shaped(const char *url, int w, int h, float radius, int fit) {
    pool of spare ones go, so the system finds the memory free (they come back as they are drawn, from the disk copies).
    Main thread, once per leaving */
 void img_background(void) {
+  done_trim(0);
   long before = usedBytes;
   for (int b = 0; b < BUCKETS; b++)
     for (Img *i = table[b]; i; i = i->next) {
@@ -1664,13 +1764,14 @@ void img_background(void) {
       usedBytes -= i->bytes;
       i->bytes = 0;
       i->lost = 2;
-      i->state = 2;
-      i->wantTex = 0;
+      tex_gone(i);
     }
   gfx_pool_clear();
   fprintf(stderr, "[img] background: freed %ld MB\n", (before - usedBytes) / 1048576);
 }
 void img_release_unused(int keepMb) {
+  if (keepMb > 0)
+    done_trim(0);
   long keep = keepMb > 0 ? (long)keepMb * 1024 * 1024 : budgetBytes;
   if (usedBytes <= keep)
     return;
@@ -1686,13 +1787,10 @@ void img_release_unused(int keepMb) {
     for (Img *i = table[b]; i; i = i->next) {
       if (!i->tex || i->pin || (!keepMb && i->hpin == hgen) || frameNo - i->lastUse < minAge)
         continue;
-      if (!keepMb && useFocus && i->row >= 0 && abs(i->row - focusRow) <= 3)
+      if (!keepMb && useFocus && i->row >= 0 && abs(i->row - focusRow) <= img_near_rows())
         continue; /* the rows the focus reaches in under a second stay (the guard still takes what it must) */
-      unsigned d = 0;
-      if (useFocus)
-        d = i->row < 0 ? 2u : i->row <= 1 ? 0u : (unsigned)abs(i->row - focusRow);
-      unsigned age = frameNo - i->lastUse; /* (32 bits: the distance above 20 bits of age; 64 broke the ARM compiler) */
-      unsigned sc = (d << 20) | (age < 0xfffffu ? age : 0xfffffu);
+      int first = i->row == 0 || i->row == 1; /* (the first screen is as good as in focus) */
+      unsigned sc = img_far_score(first ? focusRow : i->row, useFocus ? focusRow : -1, frameNo - i->lastUse);
       if (nv == max && sc <= scs[nv - 1])
         continue;
       int k = nv < max ? nv++ : nv - 1; /* (a tie stays behind the one found first, as the walk per victim had it) */
@@ -1714,8 +1812,7 @@ void img_release_unused(int keepMb) {
     phEv[vic->lost]++;
     /* loaded again (from its small copy) only when it is asked for again: queueing it at once made a loop under memory
        pressure (decode, upload, evict, decode...) that filled the queue, and a new backdrop could not get in */
-    vic->state = 2;
-    vic->wantTex = 0;
+    tex_gone(vic);
   }
 }
 /* a record is kept for every address, size and shape ever asked for, and the eviction walks them all: every 600 frames
