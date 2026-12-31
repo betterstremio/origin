@@ -455,6 +455,27 @@ static void hero_wash(uint32_t c, float y0, float span, float y1, float y2, floa
     return;
   gfx_rrect_v(x0, y1, x1 - x0, y2 - y1, 0, c | ((uint32_t)(0x8c * f1) << 24), c | ((uint32_t)(0x8c * f2) << 24));
 }
+/* the title over the facts, its foot at `foot`: its logo, else its name (the wide card, or a tall one with no poster to
+   name it) */
+static void hero_title(const Item *it, const char *logo, float x, float foot, float room, float w, int land, int tall) {
+  int px = land ? 26 : 22;
+  float asp = 0, lh = text_line_height(px);
+  GLuint t = logo && *logo && room >= 24 ? img_get(logo, 300, 100, &asp) : 0;
+  if (t && asp > 0) {
+    float mh = fminf(land ? 64 : 48, room), mw = mh * asp,
+          most = tall ? w * 0.8f : w * 0.5f + 16; /* (half of the card) */
+    if (mw > most) {
+      mw = most;
+      mh = mw / asp;
+    }
+    gfx_image(t, tall ? x + (w - mw) / 2 : x, foot - mh, mw, mh, 0, WHITE_A(255), 0, 0, 1, 1);
+  } else if (tall) {
+    const char *nm = phone_name(it);
+    int nl = text_wrap_count(nm, w, 3, px, 800, -0.5f);
+    text_draw_wrapped(nm, x + w / 2, foot - nl * lh, w, 3, px, 800, PH_TXT, -0.5f, ALIGN_CENTER, lh);
+  } else if (room >= lh)
+    text_draw(phone_name(it), x, foot - lh, px, 800, PH_TXT, -0.5f, w, ALIGN_LEFT);
+}
 static float hero_draw(Ph *p, float y) {
   if (phone_is_tablet())
     return hero_draw_tablet(p, y);
@@ -496,7 +517,14 @@ static float hero_draw(Ph *p, float y) {
   const char *art = wideArt ? sb_bg_large(it, bb, sizeof bb) : NULL;
   if (!wideArt || !art || !*art)
     art = phone_poster_url(it, w, h, 14, pb, sizeof pb);
-  phone_art(art, x, top, w, h, 14);
+  /* lost: a poster that did not come. It is asked for again now and then; the name stays meanwhile */
+  static char lost[512];
+  int drawn = phone_art(art, x, top, w, h, 14), none = !art || !*art;
+  if (drawn && !strcmp(lost, art))
+    lost[0] = 0;
+  else if (!drawn && !none && img_shaped_failed(art, (int)(w + 0.5f), (int)(h + 0.5f), 14, 1))
+    snprintf(lost, sizeof lost, "%s", art);
+  int bare = !wideArt && !drawn && (none || !strcmp(lost, art)); /* no poster to say what it is (one on its way does) */
   gfx_rrect_v(x, top + h * 0.38f, w, h * 0.62f, 14, BLACK_A(0), BLACK_A(236)); /* (dark under the facts) */
   hit_add_hold(x, top, w, h, NULL, hero_tap, hero_hold, 0, 0);
   /* the buttons: Play takes the width that My List (as wide as its label, no more) leaves */
@@ -511,24 +539,11 @@ static float hero_draw(Ph *p, float y) {
     pw = row - 10 - lw;
   float bx = x + pad;
   float my = by - 14 - text_line_height(PH_TX_SMALL + 1); /* the line of facts sits over the buttons */
+  if (wideArt || bare) {
+    float ty = it->metaLine[0] ? my - 6 : by - 14;
+    hero_title(it, lu, bx, ty, ty - (top + 12), row, land, bare);
+  }
   if (wideArt) {
-    float ty = it->metaLine[0] ? my - 6 : by - 14, room = ty - (top + 12);
-    GLuint lt = lu && *lu && room >= 24 ? img_get(lu, 300, 100, NULL) : 0;
-    if (lt) {
-      float asp;
-      img_get(lu, 300, 100, &asp);
-      float mh = land ? 64 : 48, mw;
-      if (mh > room)
-        mh = room;
-      mw = mh * asp;
-      if (mw > w * 0.5f) {
-        mw = w * 0.5f;
-        mh = mw / asp;
-      }
-      gfx_image(lt, bx, ty - mh, mw, mh, 0, WHITE_A(255), 0, 0, 1, 1);
-    } else if (room >= text_line_height(land ? 26 : 22))
-      text_draw(phone_name(it), bx, ty - text_line_height(land ? 26 : 22), land ? 26 : 22, 800, PH_TXT, -0.5f, row,
-                ALIGN_LEFT);
     if (it->metaLine[0])
       text_draw(phone_meta(it->metaLine), bx, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_LEFT);
   } else if (it->metaLine[0])

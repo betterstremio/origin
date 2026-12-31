@@ -61,6 +61,13 @@ void scroller_to(Scroller *s, float off) {
 int scroller_moving(const Scroller *s) {
   return s->drag || s->settling || fabsf(s->vel) > 1 || s->off < s->min - 0.5f || s->off > s->max + 0.5f;
 }
+int scroller_catch(Scroller *s) {
+  if (fabsf(s->vel) <= 60 && !s->settling)
+    return 0;
+  s->vel = 0;
+  s->settling = 0;
+  return 1;
+}
 void scroller_tick(Scroller *s, float dt) {
   if (dt <= 0)
     return;
@@ -179,7 +186,7 @@ static struct {
   float trackX, trackW; /* the rectangle's left edge and width, kept: the regions are made again each frame */
   int flip; /* the track, or the scroller being dragged sideways, is in a mirrored page */
   float pullY0;
-  float dragOff0, dragExtent;
+  float dragP0, dragOff0, dragExtent;
   float sp[NS], st[NS];
   int ns; /* recent positions along the dragged axis, and when */
 } F;
@@ -217,6 +224,40 @@ static float rubber(float d, float extent) {
   if (extent < 1)
     extent = 1;
   return (1 - 1 / (d * 0.55f / extent + 1)) * extent;
+}
+
+void touch_drag_begin(Scroller *s, float p, float extent) {
+  F.drag = s;
+  F.dragP0 = p;
+  F.dragOff0 = s->off;
+  F.dragExtent = extent;
+  s->drag = 1;
+  s->vel = 0;
+  s->settling = 0;
+  F.ns = 0;
+  sample(p);
+}
+void touch_drag_move(float p) {
+  Scroller *s = F.drag;
+  if (!s)
+    return;
+  sample(p);
+  float raw = F.dragOff0 - (F.flip ? -1 : 1) * (p - F.dragP0);
+  if (raw < s->min)
+    raw = s->min - rubber(s->min - raw, F.dragExtent);
+  else if (raw > s->max)
+    raw = s->max + rubber(raw - s->max, F.dragExtent);
+  s->off = raw;
+}
+void touch_drag_end(int fling) {
+  Scroller *s = F.drag;
+  if (!s)
+    return;
+  F.drag = NULL;
+  s->drag = 0;
+  s->vel = fling ? (F.flip ? 1 : -1) * velocity() : 0;
+  if (fling && getenv("SB_TOUCHLOG"))
+    fprintf(stderr, "[touch] fling %.0f dp/s\n", s->vel);
 }
 
 #include "screens/player.h"
@@ -260,11 +301,8 @@ void touch_down(float x, float y) {
     if (reg_has(&reg[i], x, y)) { /* a finger on a moving page stops it, and is no tap */
       Scroller *s[2] = { reg[i].sx, reg[i].sy };
       for (int k = 0; k < 2; k++)
-        if (s[k] && (fabsf(s[k]->vel) > 60 || s[k]->settling)) {
-          s[k]->vel = 0;
-          s[k]->settling = 0;
+        if (s[k] && scroller_catch(s[k]))
           F.caught = 1;
-        }
     }
   app_touch();
 }
@@ -289,7 +327,9 @@ static void begin_drag(void) {
         break;
     }
   }
-  for (int pass = 0; pass < 2 && !F.drag; pass++) {
+  Scroller *take = NULL;
+  float extent = 0;
+  for (int pass = 0; pass < 2 && !take; pass++) {
     int ax = pass ? !F.axis : F.axis; /* the way it moved most; else the other way, when only that one scrolls here */
     for (int i = nreg - 1; i >= 0; i--) {
       Region *r = &reg[i];
@@ -300,24 +340,15 @@ static void begin_drag(void) {
         continue;
       if (pass && s->max <= s->min)
         continue;
-      F.drag = s;
+      take = s;
       F.axis = ax;
       F.flip = !ax && r->flip;
-      F.dragExtent = ax ? r->h : r->w;
+      extent = ax ? r->h : r->w;
       break;
     }
   }
-  if (!F.drag)
-    return;
-  F.drag->drag = 1;
-  F.drag->vel = 0;
-  F.drag->settling = 0;
-  F.dragOff0 = F.drag->off;
-  F.ns = 0;
-  /* from where the finger is now, so it does not jump by the slop */
-  F.x0 = F.x;
-  F.y0 = F.y;
-  sample(F.axis ? F.y : F.x);
+  if (take)
+    touch_drag_begin(take, F.axis ? F.y : F.x, extent); /* (from where it is now: no jump by the slop) */
 }
 void touch_move(float x, float y) {
   if (player_open() && F.caught && !F.down) {
@@ -339,6 +370,8 @@ void touch_move(float x, float y) {
     if (dx * dx + dy * dy < SLOP * SLOP)
       return;
     F.moved = 1;
+    if (F.edge && fabsf(dy) > fabsf(dx))
+      F.edge = 0; /* up or down from the screen's side: a scroll like any other, never Back */
     if (!F.held && !F.edge)
       begin_drag();
     app_touch();
@@ -348,17 +381,7 @@ void touch_move(float x, float y) {
     F.pull->dy = y > F.pullY0 ? y - F.pullY0 : 0;
     return;
   }
-  if (!F.drag)
-    return;
-  float p = F.axis ? y : x, p0 = F.axis ? F.y0 : F.x0;
-  sample(p);
-  Scroller *s = F.drag;
-  float raw = F.dragOff0 - (F.flip ? -1 : 1) * (p - p0);
-  if (raw < s->min)
-    raw = s->min - rubber(s->min - raw, F.dragExtent);
-  else if (raw > s->max)
-    raw = s->max + rubber(raw - s->max, F.dragExtent);
-  s->off = raw;
+  touch_drag_move(F.axis ? y : x);
 }
 static void tap(float x, float y) {
   if (getenv("SB_TOUCHLOG"))
@@ -389,15 +412,7 @@ void touch_up(float x, float y) {
     if (p->end)
       p->end(p->dy, v);
   } else if (F.drag) {
-    Scroller *s = F.drag;
-    s->drag = 0;
-    float v = velocity();
-    if (F.flip)
-      v = -v;
-    s->vel = -v;
-    if (getenv("SB_TOUCHLOG"))
-      fprintf(stderr, "[touch] fling %.0f dp/s\n", -v);
-    F.drag = NULL;
+    touch_drag_end(1);
   } else if (F.edge && F.moved) {
     float dx = (app_rtl() ? -1 : 1) * (x - F.x0), dy = fabsf(y - F.y0);
     if (dx >= EDGE_GO && dx > dy * 1.5f)
@@ -414,10 +429,7 @@ void touch_cancel(void) {
       F.pull->end(F.pull->dy, 0);
     F.pull->cancelled = 0;
   }
-  if (F.drag) {
-    F.drag->drag = 0;
-    F.drag->vel = 0;
-  }
+  touch_drag_end(0);
   memset(&F, 0, sizeof F);
   if (player_open())
     player_touch_cancel();

@@ -21,6 +21,7 @@ void scroller_tick(Scroller *s, float dt); /* the fling and the spring back: eac
 int scroller_moving(const Scroller *s);
 void scroller_to(Scroller *s, float off); /* glides there (0.3 s) */
 void scroller_set(Scroller *s, float off); /* there at once */
+int scroller_catch(Scroller *s); /* a finger landed on it: 1 when it was moving (it stops, and that is no tap) */
 
 /* A sheet that follows the finger down (a bottom sheet's body): while a finger drags down from inside the region,
    dy is how far, and the screen draws the sheet that much lower; when it lifts, end(dy, v) is told how far it is and how
@@ -57,6 +58,11 @@ int touch_cutoff_stale(unsigned stamp);
 void touch_cutoff_retire(unsigned seen);
 void touch_tick(void); /* the long press's clock (from app_tick) */
 int touch_busy(void); /* a finger is down, or a scroller moves: frames must be drawn */
+/* for a screen that reads the finger itself (the player's trays): the finger takes a scroller, at p along its axis and
+   with a view of that extent, moves it, and lets it go with a fling or without one */
+void touch_drag_begin(Scroller *s, float p, float extent);
+void touch_drag_move(float p);
+void touch_drag_end(int fling);
 void touch_note_moving(void); /* a scroller drawn this frame moves */
 /* the target a resting finger is on (for its pressed look), 0 when none or once the finger has moved off */
 int touch_pressed(HitFn focus, HitFn act, int a, int b);

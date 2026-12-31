@@ -147,6 +147,20 @@ static float draw_recent(float y) {
   }
   return y;
 }
+/* a query longer than its field, while it is typed: its end, behind an ellipsis */
+static const char *typed_end(const char *q, float room) {
+  static char out[200];
+  if (text_width(q, PH_TX_BODY + 2, 500, 0) <= room)
+    return q;
+  for (const char *s = q; *s; s++) {
+    if (((unsigned char)*s & 0xc0) == 0x80)
+      continue; /* (inside a character) */
+    snprintf(out, sizeof out, "…%s", s);
+    if (text_width(out, PH_TX_BODY + 2, 500, 0) <= room)
+      break;
+  }
+  return out;
+}
 static void draw_page(void) {
   float bottom = phone_bottom();
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
@@ -160,7 +174,8 @@ static void draw_page(void) {
   icon_draw("ph_search", fx + 12, fy + fh / 2 - 11, 22, PH_TXT2);
   float tx = fx + 44, ty = fy + fh / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f;
   if (*q) {
-    float w = text_draw(q, tx, ty, PH_TX_BODY + 2, 500, PH_TXT, 0, fw - 44 - 44, ALIGN_LEFT);
+    float room = fw - 44 - 44;
+    float w = text_draw(Q.typing ? typed_end(q, room) : q, tx, ty, PH_TX_BODY + 2, 500, PH_TXT, 0, room, ALIGN_LEFT);
     if (Q.typing && fmod(app_now(), 1.0) < 0.6)
       gfx_rect(tx + w + 2, fy + 12, 2, fh - 24, ACC | 0xff000000u);
     int pr = touch_pressed(NULL, clear_act, 0, 0);

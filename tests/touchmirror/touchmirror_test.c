@@ -1,7 +1,7 @@
 /* tests/touchmirror: a phone page drawn mirrored (right to left) is touched where it is seen: its rectangles are the
    mirrored ones (core/hit.c), a row follows the finger the other way and a control reads from its right edge
-   (core/touch.c). core/touch.c and core/hit.c are built as they are; what they ask of the drawing and the app is
-   stubbed. */
+   (core/touch.c); a swipe from the screen's side is Back only when it goes across. core/touch.c and core/hit.c are
+   built as they are; what they ask of the drawing and the app is stubbed. */
 #include "core/hit.h"
 #include "core/touch.h"
 #include <SDL2/SDL.h>
@@ -51,14 +51,17 @@ int gfx_clip_get(float *x, float *y, float *w, float *h) {
   (void)h;
   return 0;
 }
+static int rtl, backOk, backs;
 int app_rtl(void) {
-  return 0;
+  return rtl;
 }
 int app_swipe_back_ok(void) {
-  return 0;
+  return backOk;
 }
 void app_touch(void) {}
-void app_back(void) {}
+void app_back(void) {
+  backs++;
+}
 void app_pointer_button(int down, float x, float y) {
   (void)down;
   (void)x;
@@ -150,6 +153,72 @@ int main(void) {
     CHECK(frac_seen > 0.2f && frac_seen < 0.3f);
     touch_up(x, 100);
   }
+  /* a finger that lands on the screen's leading side (the right one, right to left): up or down scrolls the page as
+     anywhere else, across goes Back and moves nothing, and a scroll that turns across afterwards is not Back */
+  mirrored = 0;
+  for (rtl = 0; rtl < 2; rtl++) {
+    Scroller s;
+    float x = rtl ? 395 : 5, in = rtl ? -1 : 1;
+    backOk = 1;
+    for (int way = 0; way < 3; way++) {
+      memset(&s, 0, sizeof s);
+      s.off = 100;
+      s.max = 500;
+      backs = 0;
+      touch_begin_frame();
+      hit_begin();
+      touch_region(0, 0, 400, 800, NULL, &s);
+      clock_ms += 1000;
+      touch_down(x, 400);
+      for (int i = 1; i <= 10; i++) {
+        clock_ms += 10;
+        if (way == 0)
+          touch_move(x + in * i, 400 - i * 12);
+        else if (way == 1)
+          touch_move(x + in * i * 12, 400 - i);
+        else
+          touch_move(x + in * (i > 2 ? i * 20 : 0), 400 - (i > 2 ? 2 : i) * 12);
+      }
+      clock_ms += 10;
+      touch_up(way == 0 ? x + in * 10 : x + in * (way == 1 ? 120 : 200), way == 0 ? 280 : way == 1 ? 390 : 376);
+      if (way == 1)
+        CHECK(s.off == 100 && s.vel == 0 && backs == 1);
+      else
+        CHECK(s.off > 105 && backs == 0);
+      CHECK(!s.drag);
+    }
+  }
+  rtl = backOk = 0;
+
+  /* a scroller lent to a screen that reads the finger itself (the player's trays): it follows the finger, past an end
+     less and less, flies on when let go so, stands when not; a finger that lands on it as it flies stops it */
+  {
+    Scroller s;
+    memset(&s, 0, sizeof s);
+    s.max = 1000;
+    s.off = 300;
+    touch_cancel();
+    clock_ms += 1000;
+    touch_drag_begin(&s, 500, 400);
+    for (int i = 1; i <= 5; i++) {
+      clock_ms += 10;
+      touch_drag_move(500 - i * 20);
+    }
+    CHECK(s.off == 400 && s.drag);
+    touch_drag_end(1);
+    CHECK(!s.drag && s.vel > 1000);
+    CHECK(scroller_catch(&s) && s.vel == 0 && !scroller_catch(&s));
+    touch_drag_move(0); /* (let go: it moves nothing any more) */
+    CHECK(s.off == 400);
+    s.off = 0;
+    touch_drag_begin(&s, 100, 400);
+    clock_ms += 10;
+    touch_drag_move(300);
+    CHECK(s.off < -20 && s.off > -200);
+    touch_drag_end(0);
+    CHECK(s.vel == 0);
+  }
+
   /* a long press tells the page where its rectangle is as the page drew it (before the mirror) */
   for (mirrored = 0; mirrored < 2; mirrored++) {
     hit_begin();
