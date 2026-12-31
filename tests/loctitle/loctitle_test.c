@@ -47,6 +47,20 @@ int main(void) {
         "tv", "pt-BR", "Lost", "b", 1, "a series");
   check("{\"original_language\":\"pt\",\"original_title\":\"Cidade de Deus\",\"origin_country\":[\"BR\"]}", "movie",
         "pt-BR", "Cidade de Deus", "", 1, "a Brazilian film");
+  /* a film in the viewer's own language: its own title, not Mexico's, and not none (the add-on's English one) */
+#define SAINTS(tr)                                                                                                    \
+  "{\"original_language\":\"es\",\"original_title\":\"Los santos inocentes\",\"translations\":{\"translations\":[" tr \
+  "]}}"
+  check(SAINTS(TR("es", "MX", "Los inocentes", "m") "," TR("es", "ES", "", "Una familia")), "movie", "es",
+        "Los santos inocentes", "Una familia", 1, "a Spanish film in Spain, not Mexico's title");
+  check(SAINTS(TR("en", "US", "The Holy Innocents", "A family")), "movie", "es", "Los santos inocentes", "", 1,
+        "a Spanish film with no Spanish translation");
+  check(SAINTS(TR("es", "ES", "Los santos", "Una familia")), "movie", "es", "Los santos", "Una familia", 1,
+        "Spain's own title comes first");
+  check(SAINTS(TR("fr", "FR", "Les saints innocents", "f")), "movie", "fr", "Les saints innocents", "f", 1,
+        "the same film in French");
+  check(SAINTS(TR("en", "US", "The Holy Innocents", "A family")), "movie", "it", "", "", 0,
+        "and in Italian, which has none: the add-on's");
   if (!fails)
     printf("loctitle: ok\n");
   return fails != 0;

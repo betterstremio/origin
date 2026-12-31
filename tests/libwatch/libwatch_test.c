@@ -97,6 +97,15 @@ unsigned iptv_meta_rev(void) {
 const char *T(const char *en) {
   return en;
 }
+/* the app's clock (run.sh: -Dtime=t_time), moved forward by a test */
+static time_t shift;
+time_t t_time(time_t *out) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  if (out)
+    *out = ts.tv_sec + shift;
+  return ts.tv_sec + shift;
+}
 double app_now(void) {
   return 0;
 }
@@ -318,9 +327,49 @@ static void upcoming(void) {
   cw_series("tta", 100, now + 9 * 86400);
   assert(lib_cw_remove("tta"));
   assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  /* ... until it is put back */
+  assert(!lib_cw_put_back("ttb", 0) && lib_cw_put_back("tta", 1));
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  assert(lib_cw_put_back("tta", 0) && !lib_cw_put_back("tta", 1) && !lib_cw_put_back("none", 0));
+  assert(strstr(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "[tta]"));
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
+}
+/* the network comes after the app: a series whose list nobody answered is asked for again soon, and the row is built
+   again for it; one that an addon has no list of is not */
+static void late_network(void) {
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cw_series("ttn", 100, time(NULL) - 86400);
+  for (int i = 200; i < 242; i++) { /* (its list out of memory) */
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    load_meta(id, "");
+  }
+  lib_invalidate();
+  static const int wait[] = { 30, 60, 120, 240, 480, 600, 600 };
+  for (int i = 0; i < 7; i++) {
+    pendCb = NULL;
+    assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+    pendCb(i == 1 ? 503 : 0, NULL, 0, pendUd);
+    pendCb = NULL;
+    cwStale = 0;
+    shift += wait[i] - 2;
+    lib_cw_tick();
+    assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
+    shift += 3;
+    lib_cw_tick();
+    assert(cwStale == 1);
+  }
+  assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+  static const char none[] = "{\"meta\":{}}";
+  pendCb(200, (const unsigned char *)none, sizeof none - 1, pendUd);
+  pendCb = NULL;
+  cwStale = 0;
+  shift += 590;
+  lib_cw_tick();
+  assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
 }
 /* a channel whose id is a whole address, with a place another app of the account kept (its video is the channel
    itself): it plays from Continue Watching as from its row, stays out when taken out, and what is kept has the real id
@@ -425,6 +474,7 @@ int main(void) {
   lib = NULL;
   long_series();
   one_episode();
+  late_network();
   upcoming();
   puts("library watched badge passed");
   return 0;
