@@ -18,6 +18,7 @@ import android.util.Log;
 import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -87,6 +88,7 @@ public class MainActivity extends SDLActivity {
         super.onCreate(saved);
         if (mBrokenLibraries || mLayout == null) return;
         if (touch) {
+            SbDownloads.opened(this);
             applyBrowse();
             setRequestedOrientation(browseOrientation());
         } else {
@@ -359,6 +361,11 @@ public class MainActivity extends SDLActivity {
         MainActivity a = self; if (a == null) return 100;
         return Math.round(a.getResources().getConfiguration().fontScale * 100);
     }
+    /* pixels per dp now, in thousandths, for plat_density: Settings > Display > Display size changes it under the app */
+    public static int uiDensity() {
+        MainActivity a = self; if (a == null) return 0;
+        return Math.round(a.getResources().getDisplayMetrics().density * 1000);
+    }
     /* a screen reader (TalkBack: a service that speaks) is on, and the words it is to read out (core/a11y.c) */
     public static int uiScreenReader() {
         MainActivity a = self; if (a == null) return 0;
@@ -439,6 +446,9 @@ public class MainActivity extends SDLActivity {
         return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 && (!wifiOnly || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI));
     }
+    public static void uiDownloadWords(byte[] lines) {
+        SbDownloads.words(new String(lines, java.nio.charset.StandardCharsets.UTF_8));
+    }
     public static boolean uiDownloadStatus(int progress, boolean visible) {
         MainActivity a = self;
         return a != null && touch && SbDownloads.update(a, progress, visible);
@@ -449,7 +459,9 @@ public class MainActivity extends SDLActivity {
     @Override protected void onDestroy() {
         SbSession.release();
         SbPlayer.release();
+        boolean left = SbDownloads.left();
         super.onDestroy();
+        if (left) SbDownloads.stopped(this);
         Log.i(TAG, "activity gone: ending the process");
         android.os.Process.killProcess(android.os.Process.myPid());
     }
@@ -497,7 +509,28 @@ public class MainActivity extends SDLActivity {
         boolean pad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
         if (m != k || pad)
             e = new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), m, e.getRepeatCount(), e.getMetaState(), e.getDeviceId(), e.getScanCode(), e.getFlags(), InputDevice.SOURCE_KEYBOARD);
+        if (!touch && !pad && e.getAction() == KeyEvent.ACTION_DOWN && isTextInputEvent(e))
+            typed(e);
         return super.dispatchKeyEvent(e);
+    }
+
+    /* A letter of a real keyboard on a TV. SDL drops text while no field has the system's keyboard, so Search never got
+       it: the native side takes it then (and leaves it to SDL while a field has that keyboard). An accent key waits for
+       its letter. */
+    static native void nativeTyped(String text, boolean letters);
+    private int accent;
+    private void typed(KeyEvent e) {
+        int c = e.getUnicodeChar();
+        if ((c & KeyCharacterMap.COMBINING_ACCENT) != 0) { accent = c & KeyCharacterMap.COMBINING_ACCENT_MASK; return; }
+        if (accent != 0 && c != 0) {
+            int both = KeyCharacterMap.getDeadChar(accent, c);
+            if (both != 0) c = both;
+            accent = 0;
+        }
+        if (c < ' ' || c == 127) return;
+        InputDevice d = e.getDevice(); // (a remote may have digits; one with letters too is a keyboard)
+        boolean letters = d != null && d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+        try { nativeTyped(new String(Character.toChars(c)), letters); } catch (UnsatisfiedLinkError x) { /* the native library is not loaded */ }
     }
 
     static String exitReason(int r) {
@@ -513,7 +546,7 @@ public class MainActivity extends SDLActivity {
        a native crash, an ANR, the system ending the app for memory, or a signal) and, from every Java crash, the exception and the
        memory it happened in (written by crashNote below), which tells a Java out-of-memory from a native crash */
     void noteLastExit() {
-        env.remove("SB_ANDROID_LAST_EXIT"); env.remove("SB_ANDROID_LAST_CRASH");
+        env.remove("SB_ANDROID_LAST_EXIT"); env.remove("SB_ANDROID_LAST_CRASH"); env.remove("SB_ANDROID_LAST_TRACE");
         try {
             File f = new File(getFilesDir(), "last-crash.txt");
             if (f.exists()) {
@@ -537,9 +570,27 @@ public class MainActivity extends SDLActivity {
             setenv("SB_ANDROID_LAST_EXIT", ("reason=" + info.getReason() + "(" + exitReason(info.getReason()) + ") status=" + info.getStatus()
                 + " importance=" + info.getImportance() + " rssKb=" + info.getRss() + " at=" + info.getTimestamp()
                 + " desc=" + info.getDescription()).replace('\n', ' '));
+            keepTrace(info);
         } catch (Exception e) {
             Log.d("StremioOrigin", "Previous process exit information unavailable");
         }
+    }
+    /* the system's own record of that end, for src/platform/android/crashrec.c: a native crash with its abort message and the
+       functions it was in (Android 12+), or the threads of an app that did not respond. Kept few and not for long, so it can be missing */
+    private void keepTrace(android.app.ApplicationExitInfo info) {
+        int why = info.getReason();
+        boolean anr = why == android.app.ApplicationExitInfo.REASON_ANR;
+        if (!anr && (why != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE || Build.VERSION.SDK_INT < 31)) return;
+        File f = new File(getFilesDir(), "last-trace.bin");
+        try (InputStream in = info.getTraceInputStream()) {
+            if (in == null) return;
+            try (OutputStream o = new FileOutputStream(f)) {
+                byte[] b = new byte[65536];
+                int n, left = anr ? 1 << 20 : 8 << 20;   // (a cut record still gives its first part)
+                while (left > 0 && (n = in.read(b, 0, Math.min(b.length, left))) > 0) { o.write(b, 0, n); left -= n; }
+            }
+            setenv("SB_ANDROID_LAST_TRACE", (anr ? "anr:" : "native:") + f.getAbsolutePath());
+        } catch (Exception e) { Log.d(TAG, "The system's record of the previous end is unavailable"); }
     }
     /* a Java crash leaves one line behind (the exception type and the memory) for the next start; then the system's own handler
        goes on as before (the app ends). Written by the crashing thread, so it does no more than it must */
