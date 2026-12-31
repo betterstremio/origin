@@ -506,6 +506,8 @@ int main(int argc, char **argv) {
   CHECK(iptv_info(0, &in) && in.state == IPTV_NO_ADDRESS && in.channels == 12 && !in.skipped);
   iptv_tick(0);
   answer_fetch(0, NULL);
+  if (strstr(lastFetchUrl, "/player_api.php"))
+    answer_fetch(0, NULL);
   iptv_catalog(defs[3].url, 0, 20, 1, on_items, NULL);
   pump();
   CHECK(got && got->n > 0);

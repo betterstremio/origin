@@ -927,6 +927,9 @@ char *iptv_xtream_m3u(const char *url, const char *cats, size_t nc, const char *
     line_text(cf[1].v);
     snprintf(cat[ncat].id, sizeof cat[ncat].id, "%.23s", cf[0].v);
     clean(cf[1].v, cf[1].v + strlen(cf[1].v), cat[ncat].name, sizeof cat[ncat].name);
+    for (char *c = cat[ncat].name; *c; c++)
+      if (*c == ';') /* (one category here: in a list it would end the first of several) */
+        *c = ',';
   }
   if (whole && cats && ncat < IPTV_MAX_GROUPS && !js_ended(at, cats + nc))
     goto none;

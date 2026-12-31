@@ -377,7 +377,7 @@ static void panel(void) {
   CHECK(t && iptv_parse(t, n, LID, &l) == 3);
   if (t) {
     CHECK(!strcmp(iptv_name(&l, 0), "\u2503FR\u2503 One") && !strcmp(iptv_tvg_id(&l, 0), "one.fr") &&
-          !strcmp(iptv_logo(&l, 0), "http://i/1.png") && !strcmp(iptv_group(&l, 0), "News; 'all'"));
+          !strcmp(iptv_logo(&l, 0), "http://i/1.png") && !strcmp(iptv_group(&l, 0), "News, 'all'"));
     CHECK(!strcmp(iptv_url(&l, 0), "http://panel.example:8080/live/us%20er/p%26s/101.ts"));
     CHECK(!strcmp(iptv_name(&l, 1), "Two, too") && !strcmp(iptv_group(&l, 1), "D\u00e9portes") && !*iptv_logo(&l, 1));
     CHECK(!strcmp(iptv_name(&l, 2), "\U0001f600 Three") && !*iptv_group(&l, 2));
