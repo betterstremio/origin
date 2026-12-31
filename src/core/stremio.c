@@ -560,7 +560,8 @@ typedef struct {
 } DefsWalk;
 static void defs_one(CatRef *ref, void *ud) {
   DefsWalk *w = ud;
-  w->seen++;
+  if (!services_is(js_str(ref->ad, "transportUrl", ""))) /* (their rows come on top of the account's own) */
+    w->seen++;
   if (w->chosen) {
     if (home_takes(&w->say, ref) && w->max > 0) {
       int pos = w->nb;
@@ -836,7 +837,7 @@ int sb_films_wanted(void) {
 }
 static int home_defs(CatalogDef *out, int max, int limit) {
   int eligible, n = board_defs(out, max < limit ? max : limit, 0, ROWS_HOME, &eligible);
-  if (!n && !eligible) {
+  if (!eligible && (!n || !*sb_home_addon(ROWS_HOME))) { /* (n: the streaming services' rows, on top of these) */
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
                                { "Top Rated · Movies", "movie", CINEMETA "/catalog/movie/imdbRating", "cin_m_ir" },
@@ -1757,6 +1758,11 @@ typedef struct {
 } ServiceReq;
 static void on_service(const cJSON *metas, int counted, int more, void *ud) {
   ServiceReq *r = ud;
+  if (r->page && !metas) { /* no answer: NULL, so that the row and the grid ask again, as for an addon */
+    r->cb(NULL, -1, r->ud);
+    free(r);
+    return;
+  }
   ItemList *l = list_from_metas(metas, r->type, SERVICES_PAGE);
   if (l) {
     l->total = metas ? counted : -1; /* (with those left out: the next page starts after them) */

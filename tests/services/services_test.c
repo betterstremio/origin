@@ -68,6 +68,7 @@ void cache_write(const char *key, const unsigned char *d, size_t len) {
   kept[i].val = strndup((const char *)d, len);
   kept[i].old = 0;
 }
+static int noIds; /* TMDB answers for the lists only */
 static int hasKey = 1, down, busy, nreq, nasked; /* busy: "too many requests" for the ids */
 static char lastRow[400];
 static struct {
@@ -110,6 +111,18 @@ static const char *body(const char *p) {
   if (!strncmp(p, "/watch/providers/tv", 19))
     return "{\"results\":[{\"provider_id\":8,\"provider_name\":\"Netflix\",\"display_priorities\":{\"ES\":0}},"
            "{\"provider_id\":283,\"provider_name\":\"Crunchyroll\",\"display_priorities\":{\"ES\":20}}]}";
+  if (strstr(p, "with_watch_providers=77&")) {
+    static char b[600];
+    snprintf(b, sizeof b, "{\"page\":1,\"total_pages\":9,\"results\":[");
+    for (int i = 0; i < 9; i++)
+      snprintf(b + strlen(b), sizeof b - strlen(b), "%s{\"id\":%d,\"title\":\"x\"}", i ? "," : "", 700 + i);
+    return strcat(b, "]}");
+  }
+  if (!strncmp(p, "/movie/70", 9)) {
+    static char b[40];
+    snprintf(b, sizeof b, "{\"imdb_id\":\"tt000070%.1s\"}", p + 9);
+    return b;
+  }
   if (!strncmp(p, "/discover/movie", 15))
     return "{\"page\":1,\"total_pages\":3,\"results\":["
            "{\"id\":10,\"title\":\"Uno\",\"poster_path\":\"/a.jpg\",\"backdrop_path\":\"/b.jpg\","
@@ -125,10 +138,18 @@ static const char *body(const char *p) {
     return "{\"imdb_id\":\"tt0000099\"}";
   return "{\"imdb_id\":null}";
 }
+static int mostOut; /* ids out at once */
 static void answers(void) { /* the last asked first */
   while (nq > 0) {
+    int out = 0;
+    for (int i = 0; i < nq; i++)
+      out += strstr(q[i].path, "external_ids") != NULL;
+    mostOut = out > mostOut ? out : mostOut;
     int i = --nq;
-    int st = down ? 0 : busy && strstr(q[i].path, "/12/external_ids") ? 429 : 200;
+    int st = down                                            ? 0
+             : noIds && strstr(q[i].path, "external_ids")    ? 0
+             : busy && strstr(q[i].path, "/12/external_ids") ? 429
+                                                             : 200;
     const char *b = st == 200 ? body(q[i].path) : "";
     q[i].cb(st, (const unsigned char *)b, strlen(b), q[i].ud);
   }
@@ -268,6 +289,33 @@ int main(void) {
   CHECK(nreq == r + 4);
   answers();
   CHECK(services_list(s, SERVICES_LIST) >= 4 && nreq == r + 4);
+  /* another profile's tick with another region's number: right at the next look, and in the rows */
+  region = "ES";
+  services_list(s, SERVICES_LIST);
+  answers();
+  for (int i = 0; i < 2; i++) {
+    store_set_node(SERVICES_KEY, cJSON_Parse("[{\"id\":9,\"name\":\"Prime Video\"}]"));
+    if (i)
+      services_merge(acct);
+    else
+      CHECK(services_list(s, SERVICES_LIST) == 4);
+    CHECK((int)cJSON_GetObjectItem(peek()->child, "id")->valuedouble == 119);
+  }
+  /* the ids are asked a few at a time, and once for a title two rows have */
+  mostOut = nasked = calls = 0;
+  services_catalog("services://tmdb/catalog/movie/77.json", on_metas, NULL);
+  services_catalog("services://tmdb/catalog/movie/77/skip=20.json", on_metas, NULL);
+  answers();
+  CHECK(calls == 2 && nasked == 9 && mostOut == IDS_FLY && strstr(got, "tt0000708") && counted == 9);
+  /* a page nobody answered the ids of is none, not an empty one */
+  for (int i = 0; i < 9; i++)
+    forget(700 + i);
+  noIds = 1;
+  ask("services://tmdb/catalog/movie/77/skip=40.json");
+  CHECK(!strcmp(got, "none"));
+  noIds = 0;
+  ask("services://tmdb/catalog/movie/77/skip=40.json");
+  CHECK(counted == 9 && strstr(got, "tt0000700"));
   /* no more than fit */
   for (int i = 0; i < 30; i++) {
     Service x = { .id = 1000 + i, .name = "x" };

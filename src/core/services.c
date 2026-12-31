@@ -193,6 +193,7 @@ int services_list(Service *out, int max) {
   int n = 0;
   const cJSON *t;
   list_ask();
+  renumber(); /* (another profile's ticks can still have another region's numbers) */
   const Service *l = nknown ? known : FIRST;
   int nl = nknown ? nknown : (int)(sizeof FIRST / sizeof *FIRST);
   cJSON_ArrayForEach(t, ticked()) {
@@ -276,6 +277,7 @@ cJSON *services_merge(cJSON *raw) {
   static cJSON *merged;
   static const cJSON *seen;
   static unsigned lang, at;
+  renumber();
   const cJSON *t = ticked(), *a, *b;
   if (!t || !t->child || !tmdb_has_key())
     return raw;
@@ -379,10 +381,16 @@ typedef struct {
   int missed; /* ids that nobody answered for */
   cJSON *res; /* TMDB's answer, while the ids are asked */
 } RowReq;
-typedef struct {
+typedef struct IdReq {
   RowReq *r;
   int tmdb;
+  struct IdReq *next;
 } IdReq;
+/* TMDB is asked for the ids a few at a time: a dozen services are hundreds of them, on the lane the page just opened
+   and the other rows wait in too (5 workers) */
+#define IDS_FLY 3
+static IdReq *idHead, *idTail; /* the ones that wait */
+static int idFly; /* the ones out */
 static void answer(const cJSON *kept, ServicesCb cb, void *ud) {
   cb(js_arr(kept, "metas"), (int)js_num(kept, "n", 0), js_bool(kept, "more", 0), ud);
 }
@@ -439,26 +447,51 @@ static void row_done(RowReq *r) {
   if (txt && !r->missed) /* (with titles missing it is not kept: the next time asks for those) */
     cache_write(r->key, (const unsigned char *)txt, strlen(txt));
   cJSON_free(txt);
-  answer(o, r->cb, r->ud);
+  /* (not one id came: no answer, rather than a page with nothing on it) */
+  answer(r->missed && !cJSON_GetArraySize(l) ? NULL : o, r->cb, r->ud);
   cJSON_Delete(o);
   net_json_free(r->res);
   free(r);
 }
+static void on_id(int st, const unsigned char *b, size_t len, void *ud);
+static void id_over(IdReq *q, int missed) {
+  RowReq *r = q->r;
+  free(q);
+  r->missed += missed;
+  if (--r->pending == 0)
+    row_done(r);
+}
+static void id_pump(void) {
+  while (idHead && idFly < IDS_FLY) {
+    IdReq *q = idHead;
+    char p[64];
+    idHead = q->next;
+    if (id_find(q->tmdb)) { /* (another row had the same title) */
+      id_over(q, 0);
+      continue;
+    }
+    snprintf(p, sizeof p, "/%s/%d/external_ids", q->r->tv ? "tv" : "movie", abs(q->tmdb));
+    idFly++;
+    if (!tmdb_request(p, on_id, q)) {
+      idFly--;
+      id_over(q, 1);
+    }
+  }
+}
 static void on_id(int st, const unsigned char *b, size_t len, void *ud) {
   (void)len;
   IdReq *q = ud;
-  RowReq *r = q->r;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const char *im = js_str(j, "imdb_id", "");
   if (!strncmp(im, "tt", 2) && atoi(im + 2) > 0) {
     id_keep(q->tmdb, (unsigned)atoi(im + 2));
     idsNew = 1;
   }
-  r->missed += !j && st != 404;
+  int missed = !j && st != 404;
   net_json_free(j);
-  free(q);
-  if (--r->pending == 0)
-    row_done(r);
+  idFly--;
+  id_over(q, missed);
+  id_pump();
 }
 static void on_row(int st, const unsigned char *b, size_t len, void *ud) {
   (void)len;
@@ -475,27 +508,27 @@ static void on_row(int st, const unsigned char *b, size_t len, void *ud) {
     int id = (int)js_num(t, "id", 0), key = r->tv ? -id : id;
     if (id <= 0 || id_find(key))
       continue;
-    char p[64];
     IdReq *q = malloc(sizeof *q);
     if (!q) {
       r->missed++;
       continue;
     }
-    *q = (IdReq){ r, key };
-    snprintf(p, sizeof p, "/%s/%d/external_ids", r->tv ? "tv" : "movie", id);
+    *q = (IdReq){ r, key, NULL };
     r->pending++;
-    if (!tmdb_request(p, on_id, q)) {
-      r->pending--;
-      r->missed++;
-      free(q);
-    }
+    if (idHead)
+      idTail->next = q;
+    else
+      idHead = q;
+    idTail = q;
   }
+  id_pump();
   if (--r->pending == 0)
     row_done(r);
 }
 void services_catalog(const char *url, ServicesCb cb, void *ud) {
   char type[8] = "", cc[8];
   int id = 0, skip = 0;
+  list_ask(); /* (the numbers of this region: renumber) */
   const char *p = strstr(url, "/catalog/"), *sk = strstr(url, "skip=");
   RowReq *r = calloc(1, sizeof *r);
   if (!r || !p || sscanf(p, "/catalog/%7[a-z]/%d", type, &id) != 2 || id <= 0) {
