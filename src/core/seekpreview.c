@@ -43,6 +43,7 @@ static Request *kept[SP_KEPT]; /* this film's pictures: those made ahead, the la
 static int recent; /* where the next one of a seek goes */
 static unsigned took; /* ms the last one made ahead took */
 static double filmAt = -1; /* where the film plays, -1: not known */
+static Uint32 nextSince; /* when it began to play, or went on after a seek */
 static unsigned made; /* the pictures made ahead, or being made (a bit each; all of them: no more are to be made) */
 static struct {
   int on, fails, never; /* fails: one after the other */
@@ -422,15 +423,17 @@ void seek_preview_warm(const char *url) {
 void seek_preview_ahead(const char *url, double at, double length) {
   if (target >= 0 || !url || !by_http(url) || !seek_preview_available())
     return;
+  Uint32 now = SDL_GetTicks();
+  if (filmAt < 0)
+    nextSince = now;
   filmAt = at;
   keep(take());
   pthread_mutex_lock(&lock);
   int waiting = busy || hopeless == film;
   pthread_mutex_unlock(&lock);
-  Uint32 now = SDL_GetTicks();
   if (waiting || made == ~0u || (launched && now - launched < sp_ahead_pause(took)))
     return;
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < 2 && sp_next_due(took, now - nextSince); i++) {
     int p = sp_next_place(at, i, length), have = p < 0;
     for (int j = 0; j < SP_KEPT && !have; j++)
       have = kept[j] && abs(kept[j]->second - p) <= SP_NEXT_STEP / 4;

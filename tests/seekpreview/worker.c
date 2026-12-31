@@ -452,6 +452,28 @@ int main(int argc, char **argv) {
   ahead(url, 65, 1);
   assert(kept[SP_KEPT - 3]->second == 100 && kept[SP_KEPT - 2]->second == 40);
   seek_preview_end();
+  /* a slow device stops those of the next press a while after the start, and has them again after a seek; the ones of
+     the whole film go on. A fast one goes on. */
+  ahead(url, 80, 1);
+  assert(kept[SP_KEPT - 4 + 100 / SP_NEXT_STEP % SP_NEXT]->second == 100);
+  took = SP_NEXT_FAST_MS + 1;
+  ticks += SP_NEXT_FOR_MS;
+  seek_preview_ahead(url, 5, 120);
+  assert(jobAt == 30 && jobSlot == 0);
+  wait_done();
+  ticks += SP_AHEAD_MS;
+  took = SP_NEXT_FAST_MS + 1;
+  assert(seek_preview(url, 101) >= 0);
+  seek_preview_clear();
+  seek_preview_ahead(url, 5, 120);
+  assert(jobAt == 20);
+  wait_done();
+  ticks += SP_NEXT_FOR_MS;
+  seek_preview_ahead(url, 25, 120);
+  int slow = jobAt;
+  wait_done();
+  assert(slow == 90);
+  seek_preview_end();
   /* not where memory is short, and then not again */
   memory = 100;
   ticks += SP_AHEAD_MS;

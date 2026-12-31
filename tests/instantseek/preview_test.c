@@ -128,6 +128,9 @@ static void budget_checks(void) {
   /* the place of the next press, and the one after; the pause of a fast and of a slow device */
   assert(sp_next_place(0, 0, 600) == 20 && sp_next_place(19.9, 1, 600) == 40 && sp_next_place(20, 0, 600) == 40);
   assert(sp_next_place(585, 0, 600) == -1 && sp_next_place(565, 0, 600) == 580 && sp_next_place(565, 1, 600) == -1);
+  assert(sp_next_due(2000, SP_NEXT_FOR_MS - 1) && !sp_next_due(2000, SP_NEXT_FOR_MS) &&
+         !sp_next_due(0, SP_NEXT_FOR_MS));
+  assert(sp_next_due(SP_NEXT_FAST_MS, 7200000) && !sp_next_due(SP_NEXT_FAST_MS + 1, 7200000));
   assert(sp_ahead_pause(0) == SP_AHEAD_MIN_MS && sp_ahead_pause(900) == 1800 && sp_ahead_pause(2500) == SP_AHEAD_MS);
   assert(sp_ahead_place(-1, 9000) == -1 && sp_ahead_place(SP_AHEAD, 9000) == -1 && sp_ahead_place(0, 0) == -1);
   assert(sp_ahead_next(0, 100, 600) == 1 && sp_ahead_next(2, 100, 600) == 2 && sp_ahead_next(6, 100, 600) == 0);

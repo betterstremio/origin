@@ -108,7 +108,8 @@ with four Cortex-A55 cores a picture took 0.3 to 1 s for 1080p H.264 and HEVC, a
 So a picture under way is finished though the arrows have moved on, and shown with its own time until a nearer one is
 there. Not on phones and tablets, up to 30 pictures spread over the film (`SP_AHEAD`) are also made while it plays with
 15 s buffered, the nearest to the place first, and before them the place a press forward leads to (`SP_NEXT`: the next
-two of every 20 s, so one press shows a picture at once). From one to the next it takes twice the time of the last one,
+two of every 20 s, so one press shows a picture at once). Those move on with the film: a device that needs more than
+0.3 s for a picture makes them only in the first two minutes of play and for two minutes after a seek. From one to the next it takes twice the time of the last one,
 1 s at least and 4 s at most. With one within 10 s of its place on the screen a queued seek waits 0.5 s for its own, not
 2.5 s. They take 62 KB each and stop for good when one fails or memory is short (100 MB must be left).
 

@@ -48,9 +48,13 @@ typedef const char *(*SpWhy)(void);
 #define SP_AHEAD_MS 4000
 #define SP_RECENT 8
 /* Before those the ones the next press leads to: of every so many seconds, the next two places and the last two passed.
-   With one of them on the screen a queued seek waits less (s) for its own. */
+   With one of them on the screen a queued seek waits less (s) for its own. These move on with the film, so a slow
+   device makes them only for a while (ms) after the film's start and after a seek; one that takes no longer than this
+   (ms) for a picture goes on. */
 #define SP_NEXT 4
 #define SP_NEXT_STEP 20
+#define SP_NEXT_FOR_MS 120000
+#define SP_NEXT_FAST_MS 300
 #define SP_WAIT_NEAR_S .5
 #define SP_KEPT (SP_AHEAD + SP_RECENT + SP_NEXT)
 enum { SP_LIM_NONE, SP_LIM_TIME, SP_LIM_READS, SP_LIM_BYTES };
@@ -85,6 +89,9 @@ static inline unsigned sp_ahead_pause(unsigned tookMs) {
 static inline int sp_next_place(double at, int i, double length) {
   int p = ((int)(at / SP_NEXT_STEP) + 1 + i) * SP_NEXT_STEP;
   return p < length - 1 ? p : -1;
+}
+static inline int sp_next_due(unsigned tookMs, unsigned sinceMs) {
+  return sinceMs < SP_NEXT_FOR_MS || (tookMs && tookMs <= SP_NEXT_FAST_MS);
 }
 /* The next one to make: the nearest to `at` whose bit is not in `made`, -1 when none is left */
 static inline int sp_ahead_next(unsigned made, double at, double length) {
