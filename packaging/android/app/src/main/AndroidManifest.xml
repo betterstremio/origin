@@ -27,6 +27,7 @@
         <provider android:authorities="android.media.tv" />
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="http" android:mimeType="video/*" /></intent>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" android:mimeType="video/*" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" android:host="www.youtube.com" /></intent>
     </queries>
 
     <!-- one APK for TVs and phones: neither a remote nor a touch screen is required -->
@@ -47,6 +48,9 @@
         <service android:name=".SbDownloads$TransferJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".SbDownloads$LegacyService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- another app plays a stream served here (SbServing) -->
+        <service android:name=".SbServing" android:exported="false"
             android:foregroundServiceType="dataSync" />
         <activity
             android:name=".MainActivity"
