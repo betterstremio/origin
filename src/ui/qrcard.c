@@ -282,7 +282,8 @@ static void draw(void) {
     }
     {
       const char *pl = T("Paste"), *cl = T("Close");
-      float w1 = 38 + 10 + text_width(pl, 22, 600, 0), w2 = 38 + 10 + text_width(cl, 22, 600, 0), gap = 36,
+      float sign = form_touch() ? 0 : 38 + 10; /* (the key's own: a phone's hint is the words alone) */
+      float w1 = sign + text_width(pl, 22, 600, 0), w2 = sign + text_width(cl, 22, 600, 0), gap = 36,
             sx = cx - (w1 + gap + w2) / 2;
       key_hint(sx, yy + 18 + 19, K_OK, pl, WHITE_A(209), 0);
       key_hint(sx + w1 + gap, yy + 18 + 19, K_BACK, cl, WHITE_A(209), 0);
@@ -305,7 +306,7 @@ static void draw(void) {
     yy += 18 + text_line_height(23);
     {
       const char *cl = T("Close");
-      float kw = 38 + 10 + text_width(cl, 22, 600, 0);
+      float kw = (form_touch() ? 0 : 38 + 10) + text_width(cl, 22, 600, 0);
       key_hint(cx - kw / 2, yy + 18 + 19, K_OK, cl, WHITE_A(209), 0);
     } /* the way out: the remote's OK */
   }
