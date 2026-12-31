@@ -404,7 +404,7 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
     /* TMDB usually supplies only a language on images. A Portuguese logo does not establish a Brazilian title. */
     lg = best_image_region(logos, baseLang, "BR");
     if (!*lg && lt.original)
-      lg = best_image(logos, "en");
+      lg = best_image(logos, js_str(d, "original_language", "en"));
     noLogo = !*lg;
     const cJSON *posters = js_arr(im, "posters");
     const char *brPoster = best_image_region(posters, baseLang, "BR");

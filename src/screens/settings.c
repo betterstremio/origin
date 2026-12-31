@@ -4625,14 +4625,14 @@ static void preview_keys(float x, float y, float w, float h) {
   float sh = revpanel_draw_score(rx, by + 2, cw, 8.2f, "Trakt", 23140, d, 0);
   revpanel_draw_comment(rx, by + sh + 14, cw, revpanel_sample(0), 0, revpanel_comment_lines(revpanel_sample(0), cw, 2),
                         1);
-  {
-    const char *pv = T("Preview");
-    float tw2 = text_width(pv, 16, 700, 1.2f) + 22, tx2 = rtl ? x + 12 : x + w - 12 - tw2;
-    gfx_rrect(tx2, y + 8, tw2, 26, 13, BLACK_A(130));
-    gfx_ring(tx2, y + 8, tw2, 26, 13, 1, WHITE_A(50));
-    text_draw(pv, tx2 + tw2 / 2, y + 21 - text_line_height(16) / 2.0f, 16, 700, WHITE_A(220), 1.2f, 0, ALIGN_CENTER);
-  }
   gfx_ring(x, y, w, h, 18, 1.5f, WHITE_A(40));
+  { /* on the frame's own edge: inside, it lay on the end of the right heading ("Valoraciones y comentarios") */
+    const char *pv = T("Preview");
+    float tw2 = text_width(pv, 16, 700, 1.2f) + 22, tx2 = rtl ? x + 24 : x + w - 24 - tw2, py = y - 13;
+    gfx_rrect(tx2, py, tw2, 26, 13, RGB(0x26, 0x25, 0x2c));
+    gfx_ring(tx2, py, tw2, 26, 13, 1, WHITE_A(50));
+    text_draw(pv, tx2 + tw2 / 2, y - text_line_height(16) / 2.0f, 16, 700, WHITE_A(220), 1.2f, 0, ALIGN_CENTER);
+  }
 }
 /* A still example of the title-page Play button and the player's progress bar. */
 static void preview_look(float x, float y, float w, const char *mode) {

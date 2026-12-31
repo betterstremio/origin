@@ -603,7 +603,7 @@ static struct {
   int langsSet; /* langPri, langFb: the audio languages for this playback, fixed the first time asked */
   char langPri[4], langFb[4];
   struct { /* the track choices remembered for this series (core/trackmem.h), read once per playback */
-    int loaded, aOn, sOn, subDone, said;
+    int loaded, aOn, sOn, subDone, langDone, said; /* langDone: the remembered subtitle's language is given up too */
     TmPick a, s;
     double waitAt; /* an add-on's subtitle is waited for until then */
   } tm;
@@ -974,6 +974,7 @@ static void set_status(const char *t) {
 #define AUTO_TRIES 5
 static int noticeN; /* notice clips passed over since the viewer pressed Play (notice_moves_on) */
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
+static int fromMemory; /* the stream is the one Resume remembers, not a choice made now */
 static int one_source(void) { /* a playlist's channel is one address: there is no other to try or to choose */
   return iptv_is_id(P.id);
 }
@@ -1315,10 +1316,12 @@ static struct {
   char url[256];
 } earlyEnd;
 /* this stream's picture has run: in this load, or in the one before it, when it was asked for again as it had ended
-   early (mpv says that of a link that has run out, and only the second load fails) */
+   early (mpv says that of a link that has run out, and only the second load fails), or the last time, when it is the
+   one Resume remembers: a debrid link of yesterday has run out, and the file is as good as it was */
 static int had_played(void) {
-  return P.pictured || (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
-                        !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
+  return P.pictured || fromMemory ||
+         (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
+          !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
 }
 static double ended_early(void) {
   double d = dur(), at = fmax(video_time(), P.lastPos);
@@ -1684,7 +1687,25 @@ static struct {
   double retryAt, nativeAt;
   int nativeRejected;
 } SL;
-static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
+static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list), from
+                                EMB_PICTURE on pictures of the lines (a disc's): the platform's player draws those */
+enum { EMB_PICTURE = 3 };
+static const char *const EMB_PICTURES[] = { "PGS", "VobSub", "DVB" };
+/* which of EMB_PICTURES a codec is, as Matroska or the platform names it; -1 none */
+static int picture_codec(const char *codec) {
+  static const char *const part[] = { "pgs", "vobsub", "dvb" };
+  for (int k = 0; k < 3; k++)
+    for (const char *c = codec; *c; c++)
+      if (!strncasecmp(c, part[k], strlen(part[k])))
+        return k;
+  return -1;
+}
+static int emb_picture(int n) { /* the file's subtitle track n is one of pictures */
+  for (int i = 0; i < P.nEmb; i++)
+    if (P.emb[i].idx == n)
+      return embKind[i] >= EMB_PICTURE;
+  return 0;
+}
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
    name and tag none of their tracks: a bare "#" said nothing) */
 static void emb_label(int i, char *out, size_t cap) {
@@ -1702,7 +1723,10 @@ static void emb_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
   if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
-    snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
+    snprintf(out + l, cap - l, " · %s",
+             embKind[i] >= EMB_PICTURE ? EMB_PICTURES[embKind[i] - EMB_PICTURE]
+             : embKind[i] == 2         ? "ASS"
+                                       : T("Text"));
   } /* (the format's own short name: the column is narrow) */
 }
 static void sub_begin(void) {
@@ -1910,7 +1934,7 @@ static void set_emb_sub(int n, int mode) {
   P.cues = NULL;
   P.ncues = 0;
   sub_begin();
-  if (P.mkvTracksOk && mkv) {
+  if (P.mkvTracksOk && mkv && !emb_picture(n)) {
     SL.mkv = 1;
     video_select_text(-1);
     mkv_select(mkv, n);
@@ -1919,6 +1943,8 @@ static void set_emb_sub(int n, int mode) {
   else {
     SL.wait = 0;
     SL.tv = 1;
+    if (mkv)
+      mkv_select(mkv, -1);
     video_select_text(n);
     fprintf(stderr, "[subs] chose embedded #%d: drawn by the TV\n", n);
   }
@@ -2264,32 +2290,25 @@ static void forced_follow(void) {
   fprintf(stderr, "[subs] forced: the sound is %s now\n", audio);
   refresh_tray(4);
 }
-static void auto_sub(void) {
-  if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
-    return;
-  if (tm_auto_sub())
-    return;
-  const char *want = want_sub();
-  if (!*want) {
-    auto_forced_sub();
-    return;
-  }
+/* the automatic choice in one language: 1 when it decides (a track chosen, or one that may still come), 0 when nothing
+   has the language */
+static int auto_sub_in(const char *want) {
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
   if (fileFirst) {
     const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
     if (track) {
       set_emb_sub(track->idx, SUB_AUTO_PICKED);
-      return;
+      return 1;
     }
     if (wait_for_embedded_sub(!P.embMayGrow) || P.subMode == SUB_INTERIM)
-      return;
+      return 1;
   }
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
     if (P.adxUsePreference && auto_preferred(w))
-      return;
+      return 1;
     if (P.subMode == SUB_INTERIM)
-      return;
+      return 1;
     if (!fileFirst) {
       const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
       if (track) {
@@ -2297,29 +2316,56 @@ static void auto_sub(void) {
         fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
                 interim ? "waiting for preferred add-on" : "in file", track->lang);
         set_emb_sub(track->idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
-        return;
+        return 1;
       }
       if (wait_for_embedded_sub(P.embKnown))
-        return;
+        return 1;
     }
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
-      return;
+      return 1;
     for (int i = 0; i < P.nExt; i++)
       if (auto_candidate(&P.ext[i], w)) {
-        auto_external(1,&P.ext[i],"external language match");
-        return;
+        auto_external(1, &P.ext[i], "external language match");
+        return 1;
       }
     if (P.adxUsePreference && P.adxLoading && !P.adxRetryAt)
-      return;
+      return 1;
     for (int i = 0; i < P.nAdx; i++)
       if (auto_candidate(&P.adx[i], w)) {
-        auto_external(2,&P.adx[i],"add-on language match");
-        return;
+        auto_external(2, &P.adx[i], "add-on language match");
+        return 1;
       }
     /* Pending lists can still supply the exact regional match. */
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
-      return;
+      return 1;
   }
+  return 0;
+}
+/* the language of the subtitle remembered for this series, when this episode does not have that same track: the
+   viewer reads it, whichever source has it. Not from a forced track (signs only), and only for as long as the add-ons
+   are waited for */
+static const char *series_sub_lang(void) {
+  const TmPick *w = &P.tm.s;
+  if (!P.tm.sOn || P.tm.langDone || w->kind == TM_SUB_OFF || w->forced || !w->lang[0])
+    return NULL;
+  if (!P.tm.waitAt)
+    P.tm.waitAt = now_() + 20;
+  return w->lang;
+}
+static void auto_sub(void) {
+  if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
+    return;
+  if (tm_auto_sub())
+    return;
+  const char *mine = series_sub_lang(), *want = want_sub();
+  if (mine && auto_sub_in(mine))
+    return;
+  if (!*want) {
+    auto_forced_sub();
+    return;
+  }
+  if ((!mine || strcmp(mine, want)) && auto_sub_in(want))
+    return;
   if (P.subMode == SUB_SEARCH && !P.adxRetryAt && !P.extRetryAt) /* (a list asked again may still have the language) */
     auto_forced_sub();
 }
@@ -2542,10 +2588,33 @@ static void load_emb_tracks(void) {
       v->idx = t[i].n;
       v->forced = t[i].forced;
     }
+    /* the tracks of pictures after those of text (which are chosen first, and can be styled), when the platform's
+       player has them too, at the same place in its list. That list can come after the file's head */
+    VidTrack tv[EMB_MAX];
+    int ntv = video_text_tracks(tv, EMB_MAX), waits = 0;
+    for (int i = 0; i < n && k < EMB_MAX; i++) {
+      int pic = t[i].text ? -1 : picture_codec(t[i].codec);
+      if (pic < 0)
+        continue;
+      const VidTrack *has = NULL;
+      for (int j = 0; j < ntv && !has; j++)
+        if (tv[j].idx == t[i].n && picture_codec(tv[j].codec) == pic)
+          has = &tv[j];
+      waits |= !has && ntv != VID_TEXT_TRACKS_UNSUPPORTED;
+      if (!has)
+        continue;
+      embKind[k] = EMB_PICTURE + pic;
+      VidTrack *v = &P.emb[k++];
+      memset(v, 0, sizeof *v);
+      snprintf(v->lang, sizeof v->lang, "%s", t[i].lang);
+      snprintf(v->name, sizeof v->name, "%s", t[i].name);
+      v->idx = t[i].n;
+      v->forced = t[i].forced;
+    }
     P.nEmb = k;
     P.embKnown = 1;
     P.mkvTracksOk = 1;
-    P.embMayGrow = 0;
+    P.embMayGrow = waits && !video_live();
   } else {
     int n = video_text_tracks(P.emb, EMB_MAX);
     P.embMayGrow = n != VID_TEXT_TRACKS_UNSUPPORTED;
@@ -5636,7 +5705,7 @@ static void src_choose(int i) {
     return;
   }
   s.picked = 1;
-  autoPick = autoFromStart = 0; /* (picked from the tray) */
+  autoPick = autoFromStart = fromMemory = 0; /* (picked from the tray) */
   play_stream(&s, v, same ? place_now() : 0);
 }
 /* alternate audio rows of the Audio tray (none unless the platform offers it) */
@@ -5931,7 +6000,7 @@ static void tray_data(void) {
     x->tool = 1;
     snprintf(x->lb, 200, "%s", T("Position"));
     if (pos_idx() == SUBPOS_DEF)
-      snprintf(x->vl, 48, "%s", T("Default"));
+      snprintf(x->vl, 48, "0%%"); /* (the word leaves no room for "Position" in Spanish, for one) */
     else
       snprintf(x->vl, 48, "%+d%%", SUBPOS_PCT[pos_idx()]);
     snprintf(x->u, 1024, "pos");
@@ -6469,7 +6538,7 @@ static void choose(TItem *it) {
     const char *vid = same ? P.vid : P.tray.epvid;
     Stream s = *it->st;
     s.picked = 1;
-    autoPick = autoFromStart = 0; /* (picked from the tray) */
+    autoPick = autoFromStart = fromMemory = 0; /* (picked from the tray) */
     play_stream(&s, vid, same ? place_now() : 0);
   }
 }
@@ -8042,6 +8111,10 @@ static void on_best_status(const char *t, void *ud) {
       !live_channel())
     set_status(t);
 }
+static Stream brokeSt; /* the stream that broke while it played */
+static int same_file(const Stream *s) {
+  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
+}
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
@@ -8074,6 +8147,8 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (r && !kids_restricted() && !live_channel())
     set_status(r->sum);
   Stream c = *s;
+  if (failedSess == bestSess && brokeSt.picked && same_file(s))
+    c.picked = 1; /* (the file the viewer chose, by its new link: Resume keeps it as chosen) */
   double at = 0;
   if (partyapp_active()) {
     PartyMedia media;
@@ -8112,6 +8187,7 @@ static void next_auto(void) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -8251,10 +8327,6 @@ static void channel_again(void) {
   snprintf(vid, sizeof vid, "%s", P.vid);
   play_stream(&again, vid, 0);
 }
-static Stream brokeSt; /* the stream that broke while it played */
-static int same_file(const Stream *s) {
-  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
-}
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out). One that broke
    while it played: the same file under a new link first */
 static void try_next(void) {
@@ -8263,6 +8335,9 @@ static void try_next(void) {
   int broke = had_played() && P.st.filename[0] && P.st.size > 0;
   if (broke)
     brokeSt = P.st;
+  else
+    brokeSt.picked = 0;
+  fromMemory = 0;
   fprintf(stderr, "[player] trying the next stream\n");
   P.autoNextAt = 0;
   if (autoPick)
@@ -8299,6 +8374,7 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   toast(lb, 4000, NULL);
   Stream c = *s;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   play_stream(&c, P.vid, place_now());
 }
@@ -8329,6 +8405,7 @@ static void notice_moves_on(void) {
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
+  fromMemory = 0;
   autoTries = noticeN = 0;
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
@@ -8409,6 +8486,7 @@ void player_play(const Stream *s, const char *type, const char *id, const char *
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
+  fromMemory = app_play_auto_pick == 1;
   autoTries = 0;
   autoFromStart = fromStart;
   open_title(type, id, 0);
@@ -8455,7 +8533,7 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
-  autoPick = autoFromStart = 0; /* (a phone casting picked it) */
+  autoPick = autoFromStart = fromMemory = 0; /* (a phone casting picked it) */
   open_title(type, id, 0);
   castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
@@ -8551,6 +8629,7 @@ static void episode_step(int dir) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -9788,8 +9867,8 @@ void player_tick(float dt) {
     P.embWaitOver = 1;
     auto_sub();
   }
-  if (P.tm.waitAt && !P.tm.subDone && now_() >= P.tm.waitAt) {
-    P.tm.subDone = 1; /* the add-ons took too long: the automatic choice */
+  if (P.tm.waitAt && !P.tm.langDone && P.subMode == SUB_SEARCH && now_() >= P.tm.waitAt) {
+    P.tm.subDone = P.tm.langDone = 1; /* the add-ons took too long: the automatic choice */
     auto_sub();
   }
   if (SL.wait && sub_retry_due(&SL.retryAt, now_()) && !strncmp(P.curSub, "ext:", 4))

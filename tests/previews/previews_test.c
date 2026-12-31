@@ -217,6 +217,7 @@ static void two_settings(void) {
 int main(void) {
   static const BgtHooks h = { on_load, on_hide, on_unload, NULL };
   bgt_init(&h);
+  two_settings();
 
   fresh("", 0);
   rest(&A, NULL, 0, 5);
