@@ -3239,12 +3239,15 @@ static void *session_main(void *arg) {
       } /* wait for the playhead */
       /* scan: the lines at the playhead are urgent; beyond that gently, never while the player's buffer is low */
       double now = pics ? pic_pos(s) : now_pos(s), lo = now - BEHIND_S, hi = now + SCAN_AHEAD_S;
+      if (pics && s->p2p && s->buffered >= 0)
+        hi = now + fmin(SCAN_AHEAD_S, s->buffered + P2P_MIN_AHEAD_S); /* (as pic_pick) */
       int late = pics && s->cur.on && s->cur.ts >= 0 && s->cur.ts < now - 10 && mono() - locatedAt > 10;
       if (late)
         s->cur.on = 0; /* left behind by the film: on from the playhead */
       if (s->cur.on && ((s->cur.ts >= 0 && s->cur.ts < lo - 120) || s->cur.ts > hi + 120))
         s->cur.on = 0;
-      if (s->cur.on && !s->cur.inCl && s->cur.ts > hi) {
+      /* (pictures: some 10 s in one go, as what a large read has past hi is thrown away) */
+      if (s->cur.on && !s->cur.inCl && s->cur.ts > (pics ? hi - 10 : hi)) {
         wait_for(s, 1.0);
         continue;
       }
@@ -3273,7 +3276,7 @@ static void *session_main(void *arg) {
         e = scan_locate(s, at, pics ? 10 : 90);
         locatedAt = mono();
         lock(s);
-        s->picFrom = s->cur.on && s->cur.ts > at ? s->cur.ts : at;
+        s->picFrom = s->cur.on && s->cur.ts >= 0 ? s->cur.ts : at; /* (all of its Cluster is read) */
         s->picTo = -1;
         unlock(s);
       }

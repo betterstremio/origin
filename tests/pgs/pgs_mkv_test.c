@@ -570,6 +570,51 @@ static void test_unindexed(void) { /* a track the index does not name */
   CHECK(until_shows(s, N, 581, &at) == 1 && right(145));
   mkv_close(s);
 }
+static void test_midline(void) { /* chosen, or jumped to, late in a line: it shows, as its Cluster was read */
+  enum { N = NOINDEX - 2 };
+  MkvPictureAt at;
+  MkvSession *s = mkv_open("http://t/film.mkv", 102.3, 0);
+  mkv_set_pos(s, 102.3, 90);
+  mkv_select(s, N);
+  CHECK(until_shows(s, N, 102.3, &at) == 1 && right(25) && at.s == 100.5);
+  CHECK(until_shows(s, N, 302.3, &at) == 1 && right(75) && at.s == 300.5);
+  mkv_close(s);
+}
+static void test_how_far_ahead(void) { /* what the reader takes beside the player */
+  enum { N = NOINDEX - 2 };
+  MkvPictureAt at;
+  long b, r = 1;
+  MkvSession *s = mkv_open("http://t/film.mkv", 101, 1); /* P2P: no further than the player has, and a little */
+  mkv_set_pos(s, 101, 15);
+  mkv_select(s, N);
+  CHECK(until_ready(s, N) == 1);
+  ms_sleep(8000);
+  CHECK(mkv_picture_at(s, N, 120, &at) == 1 && mkv_picture_at(s, N, 135, &at) == 0);
+  mkv_close(s);
+  s = mkv_open("http://t/film.mkv", 101, 0); /* the rest: not a large read for every second that passes */
+  mkv_set_pos(s, 101, 90);
+  mkv_select(s, N);
+  CHECK(until_ready(s, N) == 1);
+  for (int i = 0; i < 12 && r; i++) { /* (until it is as far ahead as it goes) */
+    asked(&b, &r);
+    ms_sleep(1100);
+    asked(&b, &r);
+  }
+  CHECK(r == 0);
+  for (int t = 102; t < 109; t++) {
+    mkv_set_pos(s, t, 90);
+    ms_sleep(1100);
+  }
+  asked(&b, &r);
+  printf("7 s of film, a minute ahead: %ld KB in %ld reads\n", b / 1024, r);
+  CHECK(b < 5e6);
+  for (int i = 0; i < 30 && mkv_picture_at(s, N, 165, &at) != 1; i++) { /* and on it goes */
+    mkv_set_pos(s, 115, 90);
+    ms_sleep(100);
+  }
+  CHECK(mkv_picture_at(s, N, 165, &at) == 1);
+  mkv_close(s);
+}
 static void test_damaged(void) { /* bytes changed at random: anything may show, nothing may break */
   unsigned long long rs = 3;
   for (int it = 0; it < 60; it++) {
@@ -621,6 +666,8 @@ int main(void) {
   test_damaged();
   test_unindexed();
   test_low_buffer();
+  test_midline();
+  test_how_far_ahead();
   test_chosen_midway();
   test_chosen_at_the_end();
   test_pictures_only();
