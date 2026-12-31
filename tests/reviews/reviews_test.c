@@ -54,6 +54,9 @@ unsigned tmdb_generation(void) {
 unsigned trakt_request(const char *path, NetCb cb, void *ud) {
   return note(path, cb, ud);
 }
+int trakt_has_key(void) {
+  return 1;
+}
 unsigned trakt_generation(void) {
   return 0;
 }
@@ -206,6 +209,66 @@ int main(void) {
   asked[0] = 0;
   reviews_get("anime", "tt0245429", 0, 0);
   assert(strstr(asked, "/movie/129\n") && strstr(asked, "/movies/tt0245429/") && !strstr(asked, "/tv/"));
+  cJSON_Delete(cached);
+  /* a source that failed is asked again, and only that one; what came is kept and comes once */
+  hold = 1;
+  cached = cJSON_Parse("{\"id\":\"tt0000007\",\"moviedb_id\":7}");
+  Reviews *r = (Reviews *)reviews_get("movie", "tt0000007", 0, 0);
+  assert(r->pending == 5 && !reviews_missing(r));
+  static const char *TWO = "[{\"comment\":\"one\"},{\"comment\":\"two\"}]";
+  answer("wikidata", 200, "{}");
+  answer("/ratings", 200, "{\"rating\":7}");
+  answer("/comments/", 502, "");
+  answer("/movie/7/reviews", 0, "");
+  answer("/movie/7", 404, "{}");
+  assert(!r->pending && !r->nc && reviews_missing(r));
+  asked[0] = 0;
+  assert(reviews_get("movie", "tt0000007", 0, 0) == r && !asked[0]); /* not at once */
+  assert(r->again > mono_s() + AGAIN_S - 2 && r->again < mono_s() + AGAIN_S + 2);
+  r->again = 0;
+  reviews_get("movie", "tt0000007", 0, 0);
+  assert(!strcmp(asked, "/movies/tt0000007/comments/likes?limit=30\n/movie/7/reviews\n"));
+  assert(r->pending == 2 && !reviews_missing(r));
+  answer("/comments/", 200, TWO);
+  assert(r->nc == 2);
+  answer("/reviews", 429, "");
+  assert(!reviews_missing(r) && r->failed); /* there is something to read; TMDB's still to come */
+  assert(r->again > mono_s() + 2 * AGAIN_S - 2);
+  r->again = 0;
+  reviews_get("movie", "tt0000007", 0, 0);
+  answer("/reviews", 200, "{\"results\":[{\"content\":\"three\"}]}");
+  assert(r->nc == 3 && !r->failed && !r->pending);
+  asked[0] = 0;
+  r->again = 0;
+  reviews_get("movie", "tt0000007", 0, 0);
+  assert(!asked[0]);
+
+  /* an entry dropped while its answers were on their way, and made again: each comment once */
+  nway = 0;
+  reviews_get("series", "tt0000008", 1, 0);
+  for (int i = 2; i <= KEEP + 1; i++)
+    reviews_get("series", "tt0000008", i, 0);
+  r = (Reviews *)reviews_get("series", "tt0000008", 1, 0);
+  assert(answer("/seasons/1/comments/", 200, TWO) == 2);
+  assert(r->nc == 2);
+  answer("", 404, "");
+  assert(!r->pending && r->nc == 2);
+
+  /* a long one is kept whole; one longer than anybody writes is cut on a character, with its three dots */
+  nway = 0;
+  r = (Reviews *)reviews_get("movie", "tt0000009", 0, 0);
+  static char big[40000];
+  strcpy(big, "[{\"comment\":\"");
+  for (int i = 0; i < 900; i++)
+    strcat(big, "\u00e9t\u00e9 ");
+  strcat(big, "end\"},{\"comment\":\"");
+  for (int i = 0; i < 2500; i++)
+    strcat(big, "\u00e9\u00e9\u00e9");
+  strcat(big, "\"},{\"comment\":\" [spoiler] \"}]");
+  answer("/comments/", 200, big);
+  assert(r->nc == 2 && strlen(r->c[0].text) == 900 * 6 + 3 && !strcmp(r->c[0].text + 900 * 6, "end"));
+  size_t l = strlen(r->c[1].text);
+  assert(l < REV_TEXT && l > REV_TEXT - 16 && !strcmp(r->c[1].text + l - 3, "\xe2\x80\xa6") && l % 2);
   cJSON_Delete(cached);
   puts("reviews: ok");
   return 0;

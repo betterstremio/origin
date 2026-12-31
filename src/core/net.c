@@ -20,6 +20,7 @@
 #ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <unistd.h>
 #endif
@@ -191,8 +192,10 @@ typedef struct Req {
   int cut;
   char *eff;
   int file; /* net_file: url is a local path */
+  long maxAge; /* the answer's Cache-Control in seconds, -1 when it has none (net_answer_age) */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
   unsigned long long qAt; /* ms_now() when it was queued */
+  unsigned long long began; /* ... and when it set out */
   double waitMs; /* how long it waited for a worker (for the [net] lines) */
   int spare; /* made from the reserve (no memory for a new record): given back, not freed */
   struct Req *next;
@@ -317,6 +320,25 @@ static size_t on_header(char *p, size_t s, size_t n, void *ud) {
     r->total = atof(h + 15);
   return len;
 }
+/* Cache-Control: max-age, or 0 when the answer is not to be kept without asking again; each redirect starts over */
+static size_t on_age_header(char *p, size_t s, size_t n, void *ud) {
+  Req *r = ud;
+  size_t len = s * n, k = 0;
+  char h[256];
+  for (; k < len && k < sizeof h - 1; k++)
+    h[k] = (char)(p[k] >= 'A' && p[k] <= 'Z' ? p[k] + 32 : p[k]);
+  h[k] = 0;
+  if (!strncmp(h, "http/", 5))
+    r->maxAge = -1;
+  else if (!strncmp(h, "cache-control:", 14)) {
+    const char *a = strstr(h, "max-age=");
+    if (strstr(h, "no-store") || strstr(h, "no-cache"))
+      r->maxAge = 0;
+    else if (a && a[8] >= '0' && a[8] <= '9')
+      r->maxAge = strtol(a + 8, NULL, 10);
+  }
+  return len;
+}
 static size_t on_size_data(char *p, size_t s, size_t n, void *ud) {
   (void)p;
   (void)s;
@@ -330,6 +352,36 @@ static size_t on_size_data(char *p, size_t s, size_t n, void *ud) {
    one per worker. */
 static CURL *handles[WORKERS];
 static int keepSlots, keepConns;
+/* After another Wi-Fi, a VPN, a router's restart or a short sleep the kept connections lead nowhere: what is sent on
+   them is never acknowledged, and a request waited out its whole time on one. The system gives such a connection up
+   after SILENT_MS instead; libcurl then sends the request again on a new one by itself, as nothing of an answer had
+   come. A server that takes its time is not meant: it has acknowledged the request. */
+#define SILENT_MS 6000
+static unsigned connGen; /* atomic: moves when one was given up so: the other kept ones are not trusted either */
+static int slowFresh; /* the slow lane's thread: this many requests more do not take a kept connection */
+static int on_socket(void *ud, curl_socket_t fd, curlsocktype why) {
+  const unsigned long long *began = ud;
+#if defined(_WIN32)
+  DWORD s = SILENT_MS / 1000;
+  setsockopt(fd, IPPROTO_TCP, 5 /* TCP_MAXRT */, (const char *)&s, sizeof s);
+#elif defined(__APPLE__)
+  int s = SILENT_MS / 1000;
+  setsockopt(fd, IPPROTO_TCP, 0x80 /* TCP_RXT_CONNDROPTIME */, &s, sizeof s);
+#else
+  unsigned ms = SILENT_MS;
+  setsockopt(fd, IPPROTO_TCP, 18 /* TCP_USER_TIMEOUT */, &ms, sizeof ms);
+#endif
+  (void)why;
+  if (began && ms_now() - *began >= SILENT_MS - 500) { /* a new one only now: the first try was on a dead one */
+    __atomic_add_fetch(&connGen, 1, __ATOMIC_RELAXED);
+    fprintf(stderr, "[net] a kept connection was dead: the others are made anew\n");
+  }
+  return 0;
+}
+static void silent_limit(CURL *c, const unsigned long long *began) { /* began: when the request set out, or NULL */
+  f_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_socket);
+  f_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)began);
+}
 static void keep_limits(void) {
   int mb = plat_mem_total_mb(), lowMemory = mb > 0 && mb < 1200;
   slowLimit = mb < 1200 ? 16 : SLOW_MAX;
@@ -563,6 +615,7 @@ static void *doh_main(void *arg) {
     fprintf(stderr, "[net] %s: no other address found over DNS-over-HTTPS\n", FIX_HOSTS[i]);
   return NULL;
 }
+static int link_lost(void);
 /* after every request to one of FIX_HOSTS: count connection failures, look up again, give up for a while */
 static void fix_result(const char *host, CURLcode rc, long code, const char *ip) {
   char h[64];
@@ -577,7 +630,7 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
              rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_GOT_NOTHING || rc == CURLE_RECV_ERROR ||
              rc == CURLE_SEND_ERROR || rc == CURLE_PEER_FAILED_VERIFICATION;
   unsigned long long now = ms_now();
-  int start = 0, gaveUp = 0;
+  int start = 0, gaveUp = 0, lost = conn && link_lost();
   pthread_mutex_lock(&fxMu);
   if (rc == CURLE_OK && code > 0) {
     fx[i].fails = 0;
@@ -590,7 +643,7 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
       fx[i].busy = 1;
       fx[i].triedAt = now;
       start = 1;
-    } else if (fx[i].fails >= 4 && !fx[i].busy && now >= fx[i].downUntil) {
+    } else if (fx[i].fails >= 4 && !lost && !fx[i].busy && now >= fx[i].downUntil) {
       fx[i].downUntil = now + 5 * 60000;
       fx[i].fails = 0;
       gaveUp = 1;
@@ -638,9 +691,9 @@ static int fix_retry(const char *url) {
 /* Is the link itself down? Every request tells it how it ended; connection failures in a row, with no answer between
    them from any host, mean the network (or its DNS, or the TV's clock) and not one addon. */
 static pthread_mutex_t lkMu = PTHREAD_MUTEX_INITIALIZER;
-static int lkFails, lkWhy;
+static int lkFails, lkWhy, lkOthers; /* lkOthers: of the failures in a row, those of hosts that are not in FIX_HOSTS */
 static unsigned long long lkAt;
-static void link_note(CURLcode rc, long code) {
+static void link_note(const char *host, CURLcode rc, long code) {
   int why = rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_COULDNT_RESOLVE_PROXY ? NET_WHY_NAME
             : rc == CURLE_COULDNT_CONNECT                                         ? NET_WHY_CONNECT
             : rc == CURLE_OPERATION_TIMEDOUT                                      ? NET_WHY_TIMEOUT
@@ -649,9 +702,10 @@ static void link_note(CURLcode rc, long code) {
                 : 0;
   pthread_mutex_lock(&lkMu);
   if (rc == CURLE_OK && code > 0)
-    lkFails = 0;
+    lkFails = lkOthers = 0;
   else if (why) {
     lkFails++;
+    lkOthers += fix_idx(host) < 0;
     lkWhy = why;
     lkAt = ms_now();
   }
@@ -659,8 +713,15 @@ static void link_note(CURLcode rc, long code) {
 }
 void net_link_reset(void) {
   pthread_mutex_lock(&lkMu);
-  lkFails = 0;
+  lkFails = lkOthers = 0;
   pthread_mutex_unlock(&lkMu);
+}
+/* the whole network is gone, not only a provider's way to TMDB: another host failed too, and none has answered since */
+static int link_lost(void) {
+  pthread_mutex_lock(&lkMu);
+  int d = lkFails >= 2 && lkOthers > 0 && ms_now() - lkAt < 90000;
+  pthread_mutex_unlock(&lkMu);
+  return d;
 }
 int net_link_down(void) {
   pthread_mutex_lock(&lkMu);
@@ -696,7 +757,7 @@ static void net_stats(CURL *c, CURLcode rc, double waitMs) {
   char *pip = NULL;
   f_easy_getinfo(c, CURLINFO_PRIMARY_IP, &pip);
   fix_result(host, rc, code, pip);
-  link_note(rc, code);
+  link_note(host, rc, code);
   int failed = rc != CURLE_OK || code == 0 || code == 429 || code >= 500;
   pthread_mutex_lock(&mu);
   if (netLog < 0)
@@ -805,6 +866,8 @@ static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
   f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 8000L);
   f_easy_setopt(c, CURLOPT_TIMEOUT_MS, r->timeoutMs > 0 ? r->timeoutMs : 20000L);
+  r->began = ms_now();
+  silent_limit(c, &r->began);
   f_easy_setopt(c, CURLOPT_USERAGENT, ua());
   if (!r->size)
     f_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
@@ -822,7 +885,11 @@ static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
     f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_size_data);
     if (!append_header(hs, "Range: bytes=0-0"))
       return 0;
+  } else if (!r->post) {
+    f_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_age_header);
+    f_easy_setopt(c, CURLOPT_HEADERDATA, r);
   }
+  r->maxAge = -1;
   /* one header per line; one the caller names (User-Agent...) replaces curl's own */
   for (char *h = r->hdr, *nl; h && *h; h = nl ? nl + 1 : NULL) {
     nl = strchr(h, '\n');
@@ -884,6 +951,14 @@ static void perform(Req *r, int slot) {
   }
   int kept = slot >= 0 && slot < keepSlots;
   CURL *c = kept ? handles[slot] : NULL;
+  static unsigned gens[WORKERS]; /* (each worker its own) */
+  unsigned gen = __atomic_load_n(&connGen, __ATOMIC_RELAXED);
+  if (c && gens[slot] != gen) { /* (its connections go with it) */
+    f_easy_cleanup(c);
+    c = handles[slot] = NULL;
+  }
+  if (kept)
+    gens[slot] = gen;
   if (c)
     f_easy_reset(c);
   else
@@ -1117,6 +1192,16 @@ static int slow_add(CURLM *m, SlowTransfer *t) {
   if (!prepare(t->easy, t->req, &t->headers))
     return 0;
   f_easy_setopt(t->easy, CURLOPT_DNS_CACHE_TIMEOUT, 300L);
+  static unsigned gen;
+  unsigned now = __atomic_load_n(&connGen, __ATOMIC_RELAXED);
+  if (gen != now) {
+    gen = now;
+    slowFresh = keepConns + 1; /* (each new one kept puts the oldest out) */
+  }
+  if (slowFresh > 0) {
+    slowFresh--;
+    f_easy_setopt(t->easy, CURLOPT_FRESH_CONNECT, 1L);
+  }
   if (f_easy_setopt(t->easy, CURLOPT_PRIVATE, (void *)t) != CURLE_OK)
     return 0;
   return f_multi_add_handle(m, t->easy) == CURLM_OK;
@@ -1630,6 +1715,10 @@ static unsigned delivered;
 unsigned net_delivered(void) {
   return delivered;
 }
+static long curAge = -1;
+long net_answer_age(void) {
+  return curAge;
+}
 void net_pump(void) {
   Uint32 t0 = SDL_GetTicks();
   pthread_mutex_lock(&mu);
@@ -1644,6 +1733,7 @@ void net_pump(void) {
     curBody = r->body;
     curJson = r->json;
     r->json = NULL;
+    curAge = r->file || cancelled ? -1 : r->maxAge;
     {
       static int slowLog = -1;
       if (slowLog < 0)
@@ -1665,6 +1755,7 @@ void net_pump(void) {
       net_json_free(curJson);
     curJson = NULL;
     curBody = NULL; /* the callback did not want the tree */
+    curAge = -1;
     free(r->url);
     free(r->hdr);
     free(r->post);
@@ -1843,6 +1934,8 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   f_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
   f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 8000L);
+  unsigned long long began = ms_now();
+  silent_limit(c, &began);
   f_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeoutMs);
   f_easy_setopt(c, CURLOPT_USERAGENT, ua());
   f_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
@@ -1888,13 +1981,13 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   if (kept)
     net_stats(c, rc, -1);
   else {
+    char *pip = NULL, h[64];
+    url_host(url, h, sizeof h);
     if (fix_idx_url(url) >= 0) {
-      char *pip = NULL, h[64];
       f_easy_getinfo(c, CURLINFO_PRIMARY_IP, &pip);
-      url_host(url, h, sizeof h);
       fix_result(h, rc, code, pip); /* (net_stats does this for kept handles) */
     }
-    link_note(rc, code);
+    link_note(h, rc, code);
     f_easy_cleanup(c);
   }
   if (hs)
@@ -2664,8 +2757,12 @@ long net_sock_recv(NetSock *s, void *p, size_t cap, int timeoutMs) {
     if (rc == CURLE_OK)
       return (long)got;
     unsigned long long now = ms_now();
-    if (rc != CURLE_AGAIN || now >= until || !sock_wait(s->fd, 0, (int)(until - now)))
+    if (rc != CURLE_AGAIN)
       return -1;
+    if (now >= until)
+      return -2;
+    if (!sock_wait(s->fd, 0, (int)(until - now)))
+      return ms_now() + 50 < until ? -1 : -2; /* (back before its time: the wait itself failed) */
   }
 }
 void net_sock_close(NetSock *s) {
