@@ -13,6 +13,7 @@
 #include "screens/board.h"
 #include "screens/livelist.h"
 #include "screens/livepage.h"
+#include "core/form.h"
 #include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -338,31 +339,7 @@ static int unreleased(const cJSON *v) {
   return sb_video_unreleased(v);
 }
 static void rel_date(const cJSON *v, char *out, size_t cap) {
-  out[0] = 0;
-  const char *r = js_str(v, "released", NULL);
-  if (!r)
-    r = js_str(v, "firstAired", NULL);
-  if (!r || strlen(r) < 10)
-    return;
-  int y, m, d;
-  if (sscanf(r, "%d-%d-%d", &y, &m, &d) != 3 || m < 1 || m > 12)
-    return;
-  static const char *M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-  char ds[8], ys[8];
-  snprintf(ds, sizeof ds, "%d", d);
-  snprintf(ys, sizeof ys, "%d", y);
-  char mon[32];
-  snprintf(mon, sizeof mon, "%s", T(M[m - 1]));
-  const char *t = T2("{mon} {d}, {y}", "mon", mon, "d", ds);
-  char tmp[64];
-  snprintf(tmp, sizeof tmp, "%s", t);
-  /* T2 fills two: the year by hand */
-  char *yp = strstr(tmp, "{y}");
-  if (yp) {
-    *yp = 0;
-    snprintf(out, cap, "%s%s%s", tmp, ys, yp + 3);
-  } else
-    snprintf(out, cap, "%s", tmp);
+  sb_fmt_date(js_str(v, "released", js_str(v, "firstAired", "")), out, cap);
 }
 static void queue_season(void) {
   D.epsStale = 1;
@@ -380,18 +357,22 @@ static void flush_season(void) {
 static struct {
   unsigned tok, gen; /* gen: the trailer asked for last; an older one's metadata, answering late, is dropped */
   char type[16], id[64];
-  int busy;
+  int busy, tries; /* tries: how many followed by themselves after one that did not play */
 } TR;
 static void on_trailer(const Trailer *t, const char *err, void *ud) {
-  (void)err;
   (void)ud;
   TR.busy = 0;
   TR.tok = 0;
-  if (!player_waiting())
-    return; /* Back while it was being found */
+  if (!player_waiting_trailer(TR.id))
+    return; /* Back while it was being found; a film may have been started since */
   if (!t) {
     player_close();
-    toast(T("No trailer available"), 2600, NULL);
+    int lost = err && (!strcmp(err, "timeout") || !strcmp(err, "failed")), why = net_link_down();
+    /* (a slow line, or a certificate that fails, is a connection all the same) */
+    toast(T(why == NET_WHY_NAME || why == NET_WHY_CONNECT ? "No internet connection"
+            : lost                                        ? "The trailer did not load. Try again"
+                                                          : "No trailer available"),
+          2600, NULL);
     return;
   }
   Stream s;
@@ -418,6 +399,7 @@ void detail_trailer(const char *type, const char *id, const char *name) {
   snprintf(TR.type, sizeof TR.type, "%s", type);
   snprintf(TR.id, sizeof TR.id, "%s", id);
   TR.busy = 1;
+  TR.tries = 0;
   TR.tok = 0;
   TR.gen++;
   player_prepare("other", id, id, T("Trailer")); /* the title's art at once, the trailer found behind it */
@@ -426,6 +408,21 @@ void detail_trailer(const char *type, const char *id, const char *name) {
     trailer_go(m);
   else
     sb_meta(type, id, on_trailer_meta, (void *)(uintptr_t)TR.gen);
+}
+
+int detail_trailer_of(const char *id) {
+  return *id && !strcmp(TR.id, id);
+}
+int detail_trailer_more(const char *id) {
+  return detail_trailer_of(id) && TR.tries < 2;
+}
+void detail_trailer_again(int byItself) {
+  int tries = byItself ? TR.tries + 1 : 0;
+  char type[sizeof TR.type], id[sizeof TR.id];
+  snprintf(type, sizeof type, "%s", TR.type);
+  snprintf(id, sizeof id, "%s", TR.id);
+  detail_trailer(type, id, "");
+  TR.tries = tries;
 }
 
 /* ---- the best stream for this TV (Play, and OK on an episode when the setting is on): chosen behind the player's art
@@ -483,6 +480,7 @@ static void play_best(void) {
 enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, B_SOURCES, NB_KIND };
 static const char *desc_text(void);
 static int desc_cut(void);
+static const char *ep_story(const char *vid);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   switch (kind) {
   case B_PLAY: {
@@ -577,6 +575,7 @@ static int restart_target(char *vid, size_t cap, Stream *st) {
 static unsigned rsLib = ~0u;
 static int rsEp = -1;
 static float rsW;
+static int rsRev; /* an episode's reviews are up */
 static unsigned rsGen = ~0u; /* what the buttons were last worked out for: library, episode, width, language */
 static void make_btns(void) {
   char im[32], rv[80];
@@ -585,6 +584,7 @@ static void make_btns(void) {
   rsLib = lib_version();
   rsEp = D.epIdx;
   rsW = SB_W;
+  rsRev = revpanel_page_episode(NULL);
   rsGen = i18n_gen();
   if (live_page()) { /* a channel: watched, or not; similar titles and reviews are not for it */
     kinds[n++] = B_PLAY;
@@ -604,7 +604,9 @@ static void make_btns(void) {
     kinds[n++] = B_SHUFFLE;
   if (trailer_available(D.meta, ID()))
     kinds[n++] = B_TRAILER;
-  if (desc_cut())
+  Item ep;
+  const char *eps = revpanel_page_episode(&ep) ? ep_story(ep.videoId) : NULL;
+  if (rsRev ? eps && strlen(eps) > 150 : desc_cut()) /* (in an episode's reviews: its story, when that is long) */
     kinds[n++] = B_SYNOPSIS; /* the page shows 3 lines of it: this one reads all of it (#31), or a hidden one */
   kinds[n++] = B_SIMILAR;
   kinds[n++] = B_LIB;
@@ -657,6 +659,10 @@ static void toggle_watched_all(void) {
   cJSON *l = lib_get(ID());
   if (!l)
     l = lib_new_item(&it);
+  if (!l) {
+    toast(T("Could not load title"), 2000, NULL);
+    return;
+  }
   if (is_series())
     lib_set_series_aired(l, js_arr(D.meta, "videos"), on); /* only what has aired */
   else
@@ -676,8 +682,8 @@ static void show_reviews(void) {
     return;
   }
   Item it = meta_item();
-  int sl[40], n = 0;
-  for (int i = 0; i < D.nseasons && n < 40; i++)
+  int sl[REV_SEASONS], n = 0;
+  for (int i = 0; i < D.nseasons && n < REV_SEASONS; i++)
     if (D.seasons[i].n > 0)
       sl[n++] = D.seasons[i].n;
   revpanel_seasons(sl, n); /* the whole series first, then each season */
@@ -727,6 +733,7 @@ static void btn_act(int kind) {
     DetailParams p;
     memset(&p, 0, sizeof p);
     p.it = meta_item();
+    revpanel_page_close(); /* (an episode's reviews would lie over the page, and keep the keys) */
     app_go(SCR_SIM, &p, 0);
   } else if (kind == B_LIB) {
     Item it = meta_item();
@@ -748,8 +755,14 @@ static void btn_act(int kind) {
   } /* (in an episode's reviews: that episode) */
   else if (kind == B_REVIEWS)
     show_reviews();
-  else if (kind == B_SYNOPSIS)
-    info_show(mname(), desc_text(), T("Close"));
+  else if (kind == B_SYNOPSIS) { /* (in an episode's reviews: that episode's) */
+    Item ep;
+    const char *s = revpanel_page_episode(&ep) ? ep_story(ep.videoId) : NULL;
+    if (s)
+      info_show(ep.epName[0] ? ep.epName : mname(), s, T("Close"));
+    else if (*desc_text())
+      info_show(mname(), desc_text(), T("Close"));
+  }
 }
 void detail_paint_lib(void) {}
 void detail_refresh_watched(void) {
@@ -992,6 +1005,17 @@ static void facts_build(void) {
   }
   snprintf(D.facts[1], sizeof D.facts[1], "%s", co);
   D.nfacts = (D.facts[0][0] || D.facts[1][0]) ? 1 : 0;
+}
+/* the whole story of an episode of this page; NULL: none */
+static const char *ep_story(const char *vid) {
+  const cJSON *v;
+  cJSON_ArrayForEach(v, js_arr(D.meta, "videos")) {
+    if (strcmp(js_str(v, "id", ""), vid))
+      continue;
+    const char *s = js_str(v, "overview", js_str(v, "description", ""));
+    return *s ? s : NULL;
+  }
+  return NULL;
 }
 static const char *desc_text(void) {
   return js_str(D.meta, "description", D.p.it.description);
@@ -1498,6 +1522,7 @@ static void enter(const void *pp) {
   board_live_settled(); /* (a switch in the player before this page is not its own) */
   D.hide = hide_now();
   D.zone = 0;
+  D.pageZone = D.wasPage = 0; /* (a link can open a page over an episode's reviews) */
   D.btnIdx = 0;
   D.nbtn = 0;
   D.nppl = 0;
@@ -1705,6 +1730,18 @@ static int key_in(int k) {
     play_best();
     return 1;
   }
+#if !SB_WINDOWED
+  if ((k == K_PLAY || k == K_PLAYPAUSE) && !form_touch()) { /* the remote's Play: the Play button, or this episode */
+    if (app_key_held())
+      return 1;
+    flush_season();
+    if (D.zone == 2 && D.epIdx < D.neps && unreleased(D.eps[D.epIdx]))
+      not_aired(js_str(D.eps[D.epIdx], "id", ""));
+    else
+      btn_act(B_PLAY);
+    return 1;
+  }
+#endif
   if (D.zone == 0) {
     int b0 = D.btnIdx;
     if (k == K_RIGHT)
@@ -1884,7 +1921,8 @@ static void tick(float dt) {
     if (D.zone == Z_LIVE && !livepage_in())
       D.zone = 0;
   }
-  if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
+  if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen() ||
+                 rsRev != revpanel_page_episode(NULL)))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */
   nudge_tick(&D.nudge, dt);
   fpill_tick(&D.pill, dt);
@@ -2284,7 +2322,7 @@ static void draw_ep(int i, float x, float y, int ovMax) {
       gfx_image(bt, x, y, TW, TH, 0, WHITE_A(107), 0, 0, 1, 1);
   } /* the show's backdrop, dimmed */
   if (shade > 0.001f)
-    gfx_rrect_v(x, y + TH * 0.55f, TW, TH * 0.45f, 0, BLACK_A(0), BLACK_A((int)(128 * shade)));
+    gfx_rrect_v(x, y + TH * 0.55f, TW, TH * 0.45f, 18, BLACK_A(0), BLACK_A((int)(128 * shade)));
   if (unrel) {
     const char *tag = r->tag;
     /* the same dark glass as the episode hint: a small accent dot, then the words, readable on any still */
@@ -2328,6 +2366,10 @@ static void ep_hint(float x, float y, int rtl) {
   double t = app_now() - D.epRestAt - 1;
   if (t <= 0)
     return; /* (a second on it: Down shows its reviews) */
+  char im[32];
+  int reviews = imdb_of(im, sizeof im)[0] != 0; /* (they are asked for by that id) */
+  if (!reviews && !best_on())
+    return;
   float a = (float)(t / 0.5);
   a = a > 1 ? 1 : 1 - (1 - a) * (1 - a) * (1 - a);
   static char tx[2][96];
@@ -2343,7 +2385,9 @@ static void ep_hint(float x, float y, int rtl) {
   /* best stream on: the two ways on, in turn every 3.5 s (OK held for its streams first, then Down for its reviews),
    * crossfading */
   float m = 0;
-  if (best_on()) {
+  if (!reviews)
+    m = 1;
+  else if (best_on()) {
     float ph = (float)fmod(t, 7.0);
     m = ph < 3.15f ? 0 : ph < 3.5f ? (ph - 3.15f) / 0.35f : ph < 6.65f ? 1 : 1 - (ph - 6.65f) / 0.35f;
     m = m * m * (3 - 2 * m);

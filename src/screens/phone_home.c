@@ -27,7 +27,7 @@
 typedef struct {
   int kind;
   Scroller page, rows[MAXR];
-  unsigned gen;
+  unsigned gen, name[MAXR]; /* name: each row's, in one number, to know the row again when the rows are made again */
   int r0, r1, entered;
   float lastX, lastY;
   float headerOff, lastScroll;
@@ -168,9 +168,8 @@ static void hero_list(int a, int b) {
   Ph *p = cur();
   if (!p->hasHero)
     return;
-  int had = lib_has(p->hero.id);
-  lib_toggle(&p->hero);
-  toast(T(had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
+  int had = lib_has(p->hero.id), done = lib_toggle(&p->hero);
+  toast(T(!done ? "Could not load title" : had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
 }
 static void open_settings(int a, int b) {
   (void)a;
@@ -230,11 +229,37 @@ static void hero_advance(Ph *p, int dir) {
   hero_set(p, f[index], index, n);
 }
 
-/* the board made its rows again: this page's hero and row positions go, its offsets stay inside the new content */
+static unsigned row_name(int kind, int i) {
+  BoardRow r;
+  unsigned h = 5381;
+  if (i >= board_ph_nrows(kind) || !board_ph_row(kind, i, &r))
+    return 0;
+  for (const char *c = r.title; c && *c; c++)
+    h = h * 33 + (unsigned char)*c;
+  return h | 1;
+}
+/* the board made its rows again: this page's hero goes, a row that is still there stays where the finger left it, the
+   page's offset stays inside the new content */
 static void ph_rebuilt(Ph *p) {
+  unsigned was[MAXR];
+  float off[MAXR];
   p->gen = board_ph_gen(p->kind);
-  for (int i = 0; i < MAXR; i++)
-    scroller_set(&p->rows[i], 0);
+  for (int i = 0; i < MAXR; i++) {
+    was[i] = p->name[i];
+    off[i] = p->rows[i].off;
+  }
+  for (int i = 0; i < MAXR; i++) {
+    float to = 0;
+    p->name[i] = row_name(p->kind, i);
+    for (int k = 0; k < MAXR && p->name[i]; k++)
+      if (was[k] == p->name[i]) {
+        to = off[k] > 0 ? off[k] : 0;
+        was[k] = 0; /* (two rows of one name: in their order) */
+        break;
+      }
+    if (to > 0 || p->rows[i].off != 0)
+      scroller_set(&p->rows[i], to);
+  }
   p->hasHero = 0;
   p->heroPrevHas = 0;
   p->heroIndex = 0;
@@ -269,6 +294,7 @@ static void enter_col(const void *a) {
     snprintf(colTitle, sizeof colTitle, "%s", f ? f->title : "");
     P[PG_COL].entered = 0; /* (another one, from its top; Back from a title finds it as it was left) */
     P[PG_COL].gen = 0;
+    memset(P[PG_COL].name, 0, sizeof P[PG_COL].name);
     P[PG_COL].hasHero = 0;
   }
   colScreen.enter(a);
@@ -394,7 +420,7 @@ static void tablet_hero_ahead(Ph *p, float w, float h) {
 }
 static void hero_type_line(const Item *it, char *out, size_t cap) {
   const char *kind = !strcmp(it->type, "movie") ? T("Movie") : T("Series");
-  snprintf(out, cap, "%s%s%s", kind, it->metaLine[0] ? "  •  " : "", it->metaLine);
+  snprintf(out, cap, "%s%s%s", kind, it->metaLine[0] ? "  •  " : "", phone_meta(it->metaLine));
 }
 static void tablet_hero_text(Ph *p, const Item *it, float x, float y, float w, float h, float a) {
   char lb[512], meta[128];
@@ -531,9 +557,9 @@ static float hero_draw(Ph *p, float y) {
       text_draw(phone_name(it), bx, ty - text_line_height(land ? 26 : 22), land ? 26 : 22, 800, PH_TXT, -0.5f, row,
                 ALIGN_LEFT);
     if (it->metaLine[0])
-      text_draw(it->metaLine, bx, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_LEFT);
+      text_draw(phone_meta(it->metaLine), bx, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_LEFT);
   } else if (it->metaLine[0])
-    text_draw(it->metaLine, x + w / 2, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_CENTER);
+    text_draw(phone_meta(it->metaLine), x + w / 2, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_CENTER);
   phone_button(plabel, "play", bx, by, pw, 44, 1, hero_play, 0, 0);
   phone_button(llabel, lib_has(it->id) ? "check" : "plus", bx + pw + 10, by, lw, 44, 0, hero_list, 0, 0);
   gfx_scale_pop();
