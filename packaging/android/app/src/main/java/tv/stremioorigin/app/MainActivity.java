@@ -18,6 +18,7 @@ import android.util.Log;
 import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -497,7 +498,26 @@ public class MainActivity extends SDLActivity {
         boolean pad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
         if (m != k || pad)
             e = new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), m, e.getRepeatCount(), e.getMetaState(), e.getDeviceId(), e.getScanCode(), e.getFlags(), InputDevice.SOURCE_KEYBOARD);
+        if (!touch && !pad && e.getAction() == KeyEvent.ACTION_DOWN && isTextInputEvent(e))
+            typed(e);
         return super.dispatchKeyEvent(e);
+    }
+
+    /* A letter of a real keyboard on a TV. SDL drops text while no field has the system's keyboard, so Search never got
+       it: the native side takes it then (and leaves it to SDL while a field has that keyboard). An accent key waits for
+       its letter. */
+    static native void nativeTyped(String text);
+    private int accent;
+    private void typed(KeyEvent e) {
+        int c = e.getUnicodeChar();
+        if ((c & KeyCharacterMap.COMBINING_ACCENT) != 0) { accent = c & KeyCharacterMap.COMBINING_ACCENT_MASK; return; }
+        if (accent != 0 && c != 0) {
+            int both = KeyCharacterMap.getDeadChar(accent, c);
+            if (both != 0) c = both;
+            accent = 0;
+        }
+        if (c < ' ' || c == 127) return;
+        try { nativeTyped(new String(Character.toChars(c))); } catch (UnsatisfiedLinkError x) { /* the native library is not loaded */ }
     }
 
     static String exitReason(int r) {
