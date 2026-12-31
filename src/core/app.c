@@ -39,6 +39,7 @@
 #include "core/anilist.h"
 #include "core/history.h"
 #include "core/anime_addon.h"
+#include "core/anime_page.h"
 #include "core/sync.h"
 #include "core/update.h"
 #include "screens/btrailer.h"
@@ -1211,7 +1212,7 @@ void app_profile_pic(float x, float y, float D, float r) {
   gfx_rrect(x, y, D, D, r, RGB(0x3a, 0x3a, 0x44));
   initial_draw(sb_user_email(), x + D / 2, y + D / 2, D);
 }
-static void caret_draw(float x, float cy, uint32_t c) {
+void app_caret_draw(float x, float cy, uint32_t c) {
   float px[4] = { x, x + 12, x + 6, x + 6 }, py[4] = { cy - 3.5f, cy - 3.5f, cy + 3.5f, cy + 3.5f };
   uint32_t cc[4] = { c, c, c, c };
   gfx_quad_pts(px, py, cc);
@@ -1316,7 +1317,7 @@ void topnav_draw(void) {
       gfx_ring(px - 4, py - 4, PIC_D + 8, PIC_D + 8, 12, 2, WHITE_A(204));
     if (nk < 0.999f && pk < 0.999f) {
       gfx_opacity_push((1 - nk) * (1 - pk));
-      caret_draw(rtl ? px - 20 - 12 : px + PIC_D + 20, BAR_Y, WHITE_A(217));
+      app_caret_draw(rtl ? px - 20 - 12 : px + PIC_D + 20, BAR_Y, WHITE_A(217));
       if (update_avail()) {
         float dx = rtl ? px + 2 : px + PIC_D - 2, dy = py + 2;
         gfx_circle(dx, dy, 7, PAGE);
@@ -1745,7 +1746,7 @@ static int kids_may_go(Scr s, const void *params) {
   if (k == 1)
     return 1;
   if (!k || kg_no_key())
-    toast(T(k ? "A parent needs to set a TMDB key to check ratings." : "This title is not for this profile"), 3000,
+    toast(T(k ? "A parent needs to add a TMDB key in Settings \xe2\x80\xba Keys to check ratings." : "This title is not for this profile"), 3000,
           NULL);
   else {
     kidGo.p = *p;
@@ -1804,6 +1805,12 @@ void app_go(Scr s, const void *params, int noStack) {
     atSimilar.similar = 1;
     params = &atSimilar;
     s = SCR_DETAIL;
+  }
+  static DetailParams mapped;
+  if (s == SCR_DETAIL && params && app_anime_on()) {
+    mapped = *(const DetailParams *)params;
+    anime_page_map_item(&mapped.it);
+    params = &mapped;
   }
   int gone = (s == SCR_DISC && !app_disc_tab_on(disc_cur())) || (s == SCR_VIDS && !app_disc_tab_on(6));
   if (gone)

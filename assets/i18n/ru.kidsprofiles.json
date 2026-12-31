@@ -23,7 +23,6 @@
   "Parent PIN for this computer": "Родительский PIN для этого компьютера",
   "Parent PIN for this device": "Родительский PIN для этого устройства",
   "Checking ratings…": "Проверка возрастных рейтингов…",
-  "A parent needs to set a TMDB key to check ratings.": "Родителю нужно указать ключ TMDB, чтобы проверять возрастные рейтинги.",
   "Remove the TMDB key?": "Удалить ключ TMDB?",
   "Kids profiles show nothing without one: the age ratings come from TMDB": "Без него детские профили ничего не показывают: возрастные рейтинги берутся из TMDB",
   "The ages can't be checked": "Не удаётся проверить возраст",

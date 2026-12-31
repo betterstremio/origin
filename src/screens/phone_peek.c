@@ -4,6 +4,7 @@
    description, and Play, My List, Details. A tap outside or Back closes it. */
 #include "screens/phone.h"
 #include "screens/btrailer.h"
+#include "core/anime_page.h"
 #include "core/form.h"
 #include "core/i18n.h"
 #include "core/hit.h"
@@ -56,6 +57,7 @@ static void on_meta(cJSON *m, void *ud) { /* the description and the year line, 
 }
 void phone_peek_open(const Item *it, float x, float y, float w, float h) {
   K.it = *it;
+  anime_page_map_item(&K.it);
   K.fx = x;
   K.fy = y;
   K.fw = w;

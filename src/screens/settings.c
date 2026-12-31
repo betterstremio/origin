@@ -1364,6 +1364,9 @@ static int about_opts(void) {
   set_s(&supS[n++], "updAuto", "Check for updates automatically",
         "When the app starts and every 6 hours. Off: only when you choose Check for updates", OO, 2, "true");
   set_act(&supS[n++], "__logs", "Share logs", "Share the code and describe the issue");
+#if !SB_PRECISE_POINTER_NAV /* (a computer has no first-start guide) */
+  set_act(&supS[n++], "__guide", "Show the welcome guide again", "The pages shown the first time the app opened");
+#endif
   if (welcome_support_url()[0])
     set_act(&supS[n++], "__support", "Support the project", "A coffee keeps it going. A star helps others find it");
   set_s(&supS[n++], "nerdStats", "Stats for nerds", "Memory, storage and frame times in a corner of the screen", OO, 2,
@@ -1984,6 +1987,8 @@ static int prof_opts(void) {
     if (np < SP_MAX)
       set_act(&profS[nprof++], "__profadd", "Add a profile",
               "Its own list, progress and remembered streams, kept on this device");
+    if (!np)
+      set_act(&profS[nprof++], "__kidsAdd", "Kids mode", "Add a profile for the child first");
     if (np) {
       set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
       set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
@@ -2021,6 +2026,22 @@ static int prof_opts(void) {
       set_act(&profS[nprof++], "__historySimkl", "Connect Simkl", "Share new movie and episode completions");
   }
   return nprof;
+}
+static void kids_anyway(int yes, void *ud) {
+  (void)ud;
+  if (yes)
+    kids_request();
+}
+/* the ages come from TMDB: without its key the Kids page has no films or series, said before the PIN */
+static void kids_ask(void) {
+  if (tmdb_has_key())
+    kids_request();
+  else
+    confirm_show(
+        T("Kids mode needs a TMDB key"),
+        T("The age ratings come from TMDB. Without a key the child finds no films or series. Add it in Settings "
+          "\xe2\x80\xba Keys."),
+        T("Continue"), T("Cancel"), kids_anyway, NULL);
 }
 static void prof_refresh(void) { /* the profiles changed: the Account page's rows again */
   int pc = cat_of(profS);
@@ -3085,6 +3106,8 @@ static float right_w(const Setting *o,
 static int keep_ds(const Setting *o) {
   if (o >= searchS && o < searchS + nsearch)
     return 1;
+  if (!strncmp(o->k, "__kids", 6) && o->k[6])
+    return 1; /* (Kids mode: what comes first) */
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o >= homeS && o < homeS + rowsPg[ROWS_HOME].n) ||
          (o >= catalogueS && o < catalogueS + rowsPg[ROWS_CATALOGUE].n) || !strcmp(o->k, "autoBest") ||
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
@@ -4285,7 +4308,9 @@ static int key(int k) {
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
       else if (!strcmp(op->k, "__kids"))
-        kids_request();
+        kids_ask();
+      else if (!strcmp(op->k, "__kidsAdd"))
+        profiles_open_add();
       else if (!strcmp(op->k, "__profadd"))
         profiles_open_add();
       else if (!strcmp(op->k, "__profrename"))

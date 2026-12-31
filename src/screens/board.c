@@ -39,6 +39,7 @@
 #include "core/net.h"
 #include "core/recs.h"
 #include "core/recs_core.h"
+#include "core/isodate.h"
 #include "core/json.h"
 #include "core/pace.h"
 #include "platform/plat.h"
@@ -673,20 +674,7 @@ static void board_cw_row(Board *b) {
 /* Shows / Movies: Continue Watching of one kind (LIB_CW_SERIES or LIB_CW_MOVIES), every title in progress, no count
    limit (the library only; 0 requests); the anime tab, when on, takes its own out */
 static double mtime_ms(const cJSON *v) {
-  if (cJSON_IsNumber(v))
-    return v->valuedouble;
-  if (cJSON_IsString(v) && v->valuestring) {
-    struct tm tm;
-    int ms = 0;
-    memset(&tm, 0, sizeof tm);
-    if (sscanf(v->valuestring, "%d-%d-%dT%d:%d:%d.%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min,
-               &tm.tm_sec, &ms) >= 6) {
-      tm.tm_year -= 1900;
-      tm.tm_mon -= 1;
-      return (double)timegm(&tm) * 1000 + ms;
-    }
-  }
-  return 0;
+  return sb_iso_ms(v);
 }
 typedef struct {
   const cJSON *it;
@@ -5053,7 +5041,7 @@ static const char *kids_empty(Board *b) {
       board_offline(b, NULL))
     return NULL;
   if (kg_no_key())
-    return T("A parent needs to set a TMDB key to check ratings.");
+    return T("A parent needs to add a TMDB key in Settings \xe2\x80\xba Keys to check ratings.");
   for (int i = 0; i < b->n; i++)
     if (b->rows[i].hasDef && !b->rows[i].resolved)
       return T("Checking ratings\xe2\x80\xa6");

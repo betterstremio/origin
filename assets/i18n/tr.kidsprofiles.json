@@ -23,7 +23,6 @@
   "Parent PIN for this computer": "Bu bilgisayar için ebeveyn PIN’i",
   "Parent PIN for this device": "Bu cihaz için ebeveyn PIN’i",
   "Checking ratings…": "Yaş sınırları denetleniyor…",
-  "A parent needs to set a TMDB key to check ratings.": "Yaş sınırlarını denetlemek için bir ebeveynin TMDB anahtarı ayarlaması gerekir.",
   "Remove the TMDB key?": "TMDB anahtarı kaldırılsın mı?",
   "Kids profiles show nothing without one: the age ratings come from TMDB": "Çocuk profilleri onsuz hiçbir şey göstermez: yaş sınırları TMDB’den gelir",
   "The ages can't be checked": "Yaş sınırları denetlenemiyor",

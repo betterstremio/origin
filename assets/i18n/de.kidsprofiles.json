@@ -23,7 +23,6 @@
   "Parent PIN for this computer": "Eltern-PIN für diesen Computer",
   "Parent PIN for this device": "Eltern-PIN für dieses Gerät",
   "Checking ratings…": "Altersfreigaben werden geprüft…",
-  "A parent needs to set a TMDB key to check ratings.": "Ein Elternteil muss einen TMDB-Schlüssel einrichten, um Altersfreigaben zu prüfen.",
   "Remove the TMDB key?": "TMDB-Schlüssel entfernen?",
   "Kids profiles show nothing without one: the age ratings come from TMDB": "Kinderprofile zeigen ohne ihn nichts an: Die Altersfreigaben kommen von TMDB",
   "The ages can't be checked": "Altersfreigaben nicht prüfbar",

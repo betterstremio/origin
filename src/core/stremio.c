@@ -12,6 +12,7 @@
 #include <strings.h>
 #include "core/net.h"
 #include "core/store.h"
+#include "core/isodate.h"
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
@@ -68,20 +69,7 @@ static void now_iso(char *out, size_t cap) {
   iso_at(out, cap, time(NULL));
 }
 static double tms(const cJSON *v) { /* _mtime as epoch ms or ISO text */
-  if (cJSON_IsNumber(v))
-    return v->valuedouble;
-  if (cJSON_IsString(v) && v->valuestring) {
-    struct tm tm;
-    memset(&tm, 0, sizeof tm);
-    int ms = 0;
-    if (sscanf(v->valuestring, "%d-%d-%dT%d:%d:%d.%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min,
-               &tm.tm_sec, &ms) >= 6) {
-      tm.tm_year -= 1900;
-      tm.tm_mon -= 1;
-      return (double)timegm(&tm) * 1000 + ms;
-    }
-  }
-  return 0;
+  return sb_iso_ms(v);
 }
 int sb_is_imdb(const char *id) {
   return id && id[0] == 't' && id[1] == 't';

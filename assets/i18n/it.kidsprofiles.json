@@ -23,7 +23,6 @@
   "Parent PIN for this computer": "PIN dei genitori per questo computer",
   "Parent PIN for this device": "PIN dei genitori per questo dispositivo",
   "Checking ratings…": "Verifica delle classificazioni…",
-  "A parent needs to set a TMDB key to check ratings.": "Un genitore deve impostare una chiave TMDB per verificare le classificazioni.",
   "Remove the TMDB key?": "Rimuovere la chiave TMDB?",
   "Kids profiles show nothing without one: the age ratings come from TMDB": "I profili bambini non mostrano nulla senza: le classificazioni per età vengono da TMDB",
   "The ages can't be checked": "Impossibile verificare le età",
