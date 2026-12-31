@@ -55,6 +55,9 @@ int video_set_rate(float rate); /* playback speed, 1 = normal; returns 1 when ap
 int video_rate_supported(void); /* 1 when video_set_rate works here */
 int video_settling(void); /* 1 while a seek is on its way (asked, not yet done): the picture is not where it will be */
 int video_width(void);
+/* 1: what plays is sound alone (radio, music, a podcast): its tracks are known and none is a picture. The TVs' own
+   players (webOS, Tizen) do not tell the two apart from a picture whose size is not known yet: 0 there */
+int video_sound_alone(void);
 int video_height(void);
 float video_frame_rate(void); /* the frame rate the platform last reported for the video loaded now (25.0, 29.97...), 0
                                  when none is loaded or it is unknown (always 0 off webOS) */

@@ -653,6 +653,10 @@ int video_has_media(void) {
 int video_settling(void) {
   return seekTarget >= 0 || S.seeking;
 }
+static int nV; /* pictures among the tracks (a song's cover is none) */
+int video_sound_alone(void) {
+  return S.live && nA > 0 && !nV;
+}
 int video_width(void) {
   return S.w;
 }
@@ -1067,7 +1071,7 @@ static const char *codec_name(const char *c) {
   return c;
 }
 static void take_tracks(const mpv_node *n) {
-  nA = nT = 0;
+  nA = nT = nV = 0;
   curA = -1;
   if (!n || n->format != MPV_FORMAT_NODE_ARRAY)
     return;
@@ -1076,6 +1080,8 @@ static void take_tracks(const mpv_node *n) {
     const char *ty = node_str(m, "type");
     if (!ty)
       continue;
+    if (!strcmp(ty, "video"))
+      nV += !node_int(m, "albumart", 0);
     int au = !strcmp(ty, "audio");
     if (!au && strcmp(ty, "sub"))
       continue;

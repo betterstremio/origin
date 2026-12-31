@@ -66,6 +66,7 @@
 #include "ui/glass.h"
 #include "core/rating.h"
 #include "core/hproxy.h"
+#include "core/hlsrw.h"
 #include "core/stallwatch.h"
 #include "core/downloads.h"
 #include "core/addons.h"
@@ -735,6 +736,7 @@ static void render_tray(int fresh);
 static void tray_origin(void);
 static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
+static void speed_tick(void);
 #if SB_WINDOWED
 static int mini_key(int k);
 static void mini_player_tick(float dt);
@@ -7739,6 +7741,19 @@ static int ext_handoff(void) {
 }
 static void ext_tick(void) {}
 #endif
+/* http://user:password@server/... (a channel of a home server's playlist): Android's player asks for it without the
+   login and is refused. It goes through the app's own local address, which sends the login to that server only; the
+   other platforms' players read it from the address themselves */
+static void url_login(void) {
+#if defined(__ANDROID__)
+  char bare[SB_URL_MAX], login[400], local[SB_URL_MAX];
+  if (!hls_url_login(P.url, bare, sizeof bare, login, sizeof login) ||
+      !hproxy_url(bare, login, NULL, local, sizeof local))
+    return;
+  snprintf(P.url, sizeof P.url, "%s", local);
+  fprintf(stderr, "[player] the address has a login: through the app's own connection\n");
+#endif
+}
 static void start_video(void) {
 #if !SB_WINDOWED
   if (app_away()) { /* found after the app went to the back: nothing plays there, player_tick starts it on the return */
@@ -7749,6 +7764,7 @@ static void start_video(void) {
 #endif
   if (ext_handoff())
     return;
+  url_login();
   seek_preview_clear();
   seek_preview_end();
   seek_preview_begin();
@@ -9694,6 +9710,7 @@ void player_tick(float dt) {
   if (P.open)
     video_pump();
   play_hold_tick();
+  speed_tick();
 #if SB_PIP_APP
   pip_tick();
 #endif
@@ -12293,9 +12310,11 @@ static int mini_key(int k) {
     return k == K_UP || k == K_DOWN; /* (they would open what cannot be read in it) */
   return 1;
 }
+static void sound_art_draw(float u, int name);
 static void mini_draw(void) {
   float u = mini_unit(), d;
   if (P.live) {
+    sound_art_draw(u, 0);
     text_zoom_hold(1);
     draw_subs();
     text_zoom_hold(0);
@@ -12349,6 +12368,55 @@ static void mini_player_tick(float dt) {
   mini_tick(vw > 0 && vh > 0 && !strcmp(P.aspect, "fit") ? (float)vw / vh : 0);
 }
 #endif
+/* Sound alone (a radio station, a song, a podcast): its own picture in the middle in place of a black screen, with the
+   name under it while the controls are away. It wanders a little and goes darker when nobody has touched anything for a
+   while: it may stay for hours, on screens that keep the marks of what stands still */
+static void sound_art_draw(float u, int name) {
+  static Mo in, low;
+  static double t0;
+  static unsigned sess;
+  int on = P.live && !P.closing && !P.failed && video_sound_alone();
+  double t = now_();
+  if (sess != P.pg.sess) {
+    sess = P.pg.sess;
+    mo_set(&in, 0);
+    mo_set(&low, 0);
+  }
+  if (P.mode || !t0 || !on)
+    t0 = t;
+  mo_to(&in, on ? 1 : 0, .45f, C_EASE, 0);
+  mo_to(&low, t - t0 > 60 ? 1 : 0, 2, C_EASE, 0);
+  mo_tick(&in, app_dt());
+  mo_tick(&low, app_dt());
+  if (in.v <= 0.001f)
+    return;
+  const char *src = P.poster[0] ? P.poster : P.bg;
+  float asp = 1, lim = SB_W < SB_H ? SB_W * 0.62f : SB_H * 0.44f;
+  if (live_channel())
+    lim *= 0.6f; /* (a logo, often on a white plate) */
+  GLuint tex = !src[0] ? 0
+               : live_channel()
+                   ? img_get_shaped(src, (int)lim, (int)lim, 12 * u, FIT_CONTAIN)
+                   : img_get(src, 640, 640, &asp); /* (a channel's is a logo: on a plate, as on its card) */
+  float w = asp >= 1 ? lim : lim * asp, h = asp >= 1 ? lim / asp : lim;
+  gfx_offset_push(SB_W * 0.05f * low.v * sinf((float)fmod(t / 97, 6.2832)),
+                  SB_H * 0.04f * low.v * sinf((float)fmod(t / 61, 6.2832)));
+  gfx_opacity_push(in.v * (1 - 0.65f * low.v));
+  float y = SB_H * 0.46f - h / 2;
+  if (tex)
+    gfx_image(tex, SB_W / 2 - w / 2, y, w, h, 12 * u, WHITE_A(255), 0, 0, 1, 1);
+  else
+    icon_draw("p_aud", SB_W / 2 - 32 * u, SB_H * 0.46f - 32 * u, 64 * u, WHITE_A(120));
+  float o = !name ? 0 : form_touch() ? 1 - P.phA.v : 1 - P.ttlA.v; /* (the controls say the name themselves) */
+  if (o > 0.001f) {
+    gfx_opacity_push(o);
+    text_draw(P.name, SB_W / 2, (tex ? y + h : SB_H * 0.46f + 32 * u) + 16 * u, (int)(17 * u + 0.5f), 600, WHITE_A(220),
+              0, SB_W * 0.8f, ALIGN_CENTER);
+    gfx_opacity_pop();
+  }
+  gfx_opacity_pop();
+  gfx_offset_pop();
+}
 void player_draw(void) {
   if (!P.open)
     return;
@@ -12361,6 +12429,7 @@ void player_draw(void) {
 #endif
   gfx_opacity_push(a);
   if (P.live && P.artA.v < 0.999f) {
+    sound_art_draw(form_touch() ? tdp() : 2, 1);
     draw_osd();
     ph_osd_draw();
     ph_gest_draw();
@@ -12901,6 +12970,17 @@ static void play_hold_tick(void) {
         toast(T("Could not change playback speed"), 3000, NULL);
     }
   }
+}
+/* the way the sound goes out is known only once it plays (another source, another audio track): a speed chosen before
+   that the TV's own decoder can't follow is taken back, and said */
+static void speed_tick(void) {
+#if defined(__ANDROID__)
+  if (!P.live || !P.rateI || P.partyRate > 0 || GS.holdOn || P.playHold.active || ph_rate_sync())
+    return;
+  P.rateI = 0;
+  ph_rate_sync();
+  toast(T("Could not change playback speed"), 3000, NULL);
+#endif
 }
 static void play_hold_draw(void) {
   float a = P.playHoldA.v;
@@ -13475,7 +13555,11 @@ static void ph_chip_show(void) {
 static void ph_do(const char *id) {
   if (!strcmp(id, "spd")) {
     P.rateI = (P.rateI + 1) % 6;
-    ph_rate_sync();
+    if (!ph_rate_sync()) {
+      P.rateI = 0;
+      ph_rate_sync();
+      toast(T("Could not change playback speed"), 3000, NULL);
+    }
     arm_hide();
   } else if (!strcmp(id, "lock")) {
     P.locked = 1;
@@ -13720,11 +13804,12 @@ static void ph_gest_tick(float dt) {
     ph_tap_fire();
   if (GS.arm && TP.down && !GS.holdOn && !TP.moved && !P.locked && SDL_GetTicks() - TP.downMs >= HOLD_MS) {
     GS.arm = 0;
-    if (speed_ok()) {
+    if (speed_ok() && !video_set_rate(2))
+      toast(T("Could not change playback speed"), 3000, NULL);
+    else if (speed_ok()) {
       GS.holdOn = 1;
       TP.lastUpMs = 0;
       GS.tapAt = 0;
-      video_set_rate(2);
       plat_haptic(HAPTIC_PRESS);
       mo_to(&GS.chipA, 1, .15f, C_EASE, 0);
       if (tlog())

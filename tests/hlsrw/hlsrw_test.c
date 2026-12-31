@@ -138,6 +138,26 @@ int main(void) {
     hls_strip_creds(none);
     ok(!last[0] && !none[0], "nothing but a login");
   }
+  { /* the login in an address, as the header a server asks for it in */
+    char bare[200], h[200];
+    ok(hls_url_login("http://user:pass@tv.test:9981/stream/1.m3u8?a=b@c", bare, sizeof bare, h, sizeof h) &&
+           !strcmp(bare, "http://tv.test:9981/stream/1.m3u8?a=b@c") &&
+           !strcmp(h, "Authorization: Basic dXNlcjpwYXNz\n"),
+       "a login taken out of an address");
+    ok(hls_url_login("HTTPS://a%40b:p%3Aw%@tv.test", bare, sizeof bare, h, sizeof h) &&
+           !strcmp(bare, "HTTPS://tv.test") && !strcmp(h, "Authorization: Basic YUBiOnA6dyU=\n"),
+       "written with %40 and %3A"); /* a@b:p:w% */
+    ok(hls_url_login("http://user@tv.test/", bare, sizeof bare, h, sizeof h) &&
+           !strcmp(h, "Authorization: Basic dXNlcjo=\n"),
+       "a name alone");
+    ok(!hls_url_login("http://tv.test/a@b", bare, sizeof bare, h, sizeof h) &&
+           !hls_url_login("http://tv.test?u=a:b@c", bare, sizeof bare, h, sizeof h) &&
+           !hls_url_login("http://@tv.test/", bare, sizeof bare, h, sizeof h) &&
+           !hls_url_login("rtsp://u:p@tv.test/", bare, sizeof bare, h, sizeof h) &&
+           !hls_url_login("http://u:p@tv.test/", bare, 10, h, sizeof h) &&
+           !hls_url_login("http://u:p@tv.test/", bare, sizeof bare, h, 20),
+       "no login, another scheme, no room");
+  }
   if (fails)
     printf("%d FAILED\n", fails);
   else
