@@ -19,6 +19,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <math.h>
+#include <zlib.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -35,12 +36,13 @@
 #define NENT 8
 typedef struct {
   unsigned id;
-  char url[4096], req[512], resp[256];
+  char url[4096], req[SB_HDRS_MAX], resp[256];
   int plain; /* a stream without headers of its own, here because its server allows one connection at a time */
   int oneLine; /* ... and a line of before may still count there: the first refusal is waited out for a moment, once a
                   load */
   char to[4096]; /* (plain) where its link led: asked for there until that place says no */
   Uint32 left; /* when a transfer of it ended last (0 none): its server may count it for a moment more */
+  NetJar *jar; /* what the stream's servers set (a request holds a reference of its own); NULL until one is made */
 } Ent;
 static Ent ents[NENT];
 static int entAt;
@@ -282,6 +284,40 @@ static void on_hdr(const char *line, void *ud) {
       }
     }
 }
+/* a playlist packed with gzip though nobody asked: its bytes, NULL when it is not one (or a huge one) */
+static int gz_magic(const Conn *c) {
+  return c->bn >= 2 && !memcmp(c->body, "\x1f\x8b", 2);
+}
+static char *pl_gunzip(const char *b, size_t bn, size_t *n) {
+  z_stream z;
+  memset(&z, 0, sizeof z);
+  if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK)
+    return NULL;
+  char *out = NULL;
+  size_t cap = 0, got = 0;
+  int rc = Z_OK;
+  z.next_in = (Bytef *)b;
+  z.avail_in = (uInt)bn;
+  while (rc == Z_OK && got < PL_MAX) {
+    if (got == cap) {
+      char *g = realloc(out, cap = cap ? cap * 2 : 64 * 1024);
+      if (!g)
+        break;
+      out = g;
+    }
+    z.next_out = (Bytef *)out + got;
+    z.avail_out = (uInt)(cap - got);
+    rc = inflate(&z, Z_NO_FLUSH);
+    got = cap - z.avail_out;
+  }
+  inflateEnd(&z);
+  if (rc != Z_STREAM_END || !hls_is_playlist(out, got)) {
+    free(out);
+    return NULL;
+  }
+  *n = got;
+  return out;
+}
 static int pl_flush(Conn *c) { /* not a playlist after all: its head and what came of it, then on as it comes */
   c->pl = 0;
   c->sent = 1;
@@ -309,7 +345,7 @@ static int on_body(const unsigned char *p, size_t n, void *ud) {
     memcpy(b + c->bn, p, n);
     c->body = b;
     c->bn += n;
-    if (c->bn >= 16 && !hls_is_playlist(c->body, c->bn))
+    if (c->bn >= 16 && !hls_is_playlist(c->body, c->bn) && !gz_magic(c))
       return pl_flush(c);
     return 1;
   }
@@ -323,6 +359,12 @@ static int on_body(const unsigned char *p, size_t n, void *ud) {
 }
 static void pl_send(Conn *c) { /* the playlist, whole, its addresses local */
   size_t n = 0;
+  char *plain = gz_magic(c) ? pl_gunzip(c->body, c->bn, &n) : NULL;
+  if (plain) {
+    free(c->body);
+    c->body = plain;
+    c->bn = n;
+  }
   char *pl = hls_is_playlist(c->body, c->bn) ? hls_rewrite(c->body, c->bn, c->base, port, c->id, &n) : NULL;
   if (!pl) {
     pl_flush(c);
@@ -1396,6 +1438,28 @@ static void conv_serve(int fd, unsigned id, const char *path, int head) {
 static int send_fd(void *ctx, const void *p, size_t n) {
   return send_all(*(int *)ctx, p, n);
 }
+/* what a stream is asked with: the addon's headers, and the player's Range. A coding the addon's headers accept is left
+   out: the player is given the bytes as they come, and is not told that they are packed */
+static void req_headers(const char *own, const char *req, char *out, size_t cap) {
+  size_t n = 0;
+  out[0] = 0;
+  for (const char *p = own; *p;) {
+    size_t l = strcspn(p, "\n");
+    int enc = !strncasecmp(p, "accept-encoding:", 16);
+    n += (size_t)snprintf(out + n, cap - n, "%.*s\n", enc ? 25 : (int)l, enc ? "Accept-Encoding: identity" : p);
+    p += l + (p[l] == '\n');
+    if (n >= cap)
+      return;
+  }
+  const char *rg = strcasestr(req, "\r\nrange:");
+  if (rg) {
+    rg += 8;
+    while (*rg == ' ')
+      rg++;
+    size_t l = strcspn(rg, "\r\n");
+    snprintf(out + n, cap - n, "Range: %.*s\n", (int)(l < 200 ? l : 200), rg);
+  }
+}
 static void *serve(void *a) {
   plat_thread_background(5);
   int fd = (int)(intptr_t)a;
@@ -1434,7 +1498,10 @@ static void *serve(void *a) {
     pthread_mutex_lock(&mu);
     for (int i = 0; i < NENT; i++)
       if (ents[i].id == id) {
+        if (!ents[i].jar)
+          ents[i].jar = net_jar_new(ents[i].url, ents[i].req);
         e = ents[i];
+        net_jar_ref(e.jar);
         found = 1;
       }
     pthread_mutex_unlock(&mu);
@@ -1445,17 +1512,8 @@ static void *serve(void *a) {
       e.resp[0] = 0; /* (the addon's response headers are the stream's own) */
     }
     if (found) {
-      char hdrs[1024];
-      snprintf(hdrs, sizeof hdrs, "%s", e.req);
-      const char *rg = strcasestr(req, "\r\nrange:");
-      if (rg) {
-        rg += 8;
-        while (*rg == ' ')
-          rg++;
-        size_t l = strcspn(rg, "\r\n");
-        size_t hl = strlen(hdrs);
-        snprintf(hdrs + hl, sizeof hdrs - hl, "Range: %.*s\n", (int)(l < 200 ? l : 200), rg);
-      }
+      char hdrs[SB_HDRS_MAX + 256];
+      req_headers(e.req, req, hdrs, sizeof hdrs);
       Conn c;
       memset(&c, 0, sizeof c);
       c.fd = fd;
@@ -1471,13 +1529,14 @@ static void *serve(void *a) {
       snprintf(c.base, sizeof c.base, "%s", c.from);
       if (c.film)
         film_begin(&c);
-      int st = net_pipe_sync(c.from, hdrs, c.head, on_hdr, on_body, &c, 60);
+      int st = net_pipe_jar(c.from, hdrs, c.head, on_hdr, on_body, &c, 60, e.jar);
       if (c.film && !c.busy && st <= 0 && !c.sent && c.from != e.url && !atomic_load(&c.over))
         c.busy = c.gone = 1; /* (nobody there any more) */
       while (c.busy && films_make_way(&c))
-        st = net_pipe_sync(c.from, hdrs, c.head, on_hdr, on_body, &c, 60);
+        st = net_pipe_jar(c.from, hdrs, c.head, on_hdr, on_body, &c, 60, e.jar);
       if (c.film)
         film_end(&c);
+      net_jar_unref(e.jar);
       if (c.pl && !c.failed && (st == 200 || st == 206))
         pl_send(&c); /* (one cut short is not sent: the player asks again) */
       free(c.body);
@@ -1591,6 +1650,14 @@ int hproxy_base(char *out, size_t cap) {
   snprintf(out, cap, "http://127.0.0.1:%d", port);
   return 1;
 }
+void hproxy_player_closed(void) {
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < NENT; i++) {
+    net_jar_unref(ents[i].jar);
+    ents[i].jar = NULL;
+  }
+  pthread_mutex_unlock(&mu);
+}
 int hproxy_url(const char *url, const char *req, const char *resp, char *out, size_t cap) {
   if (!start()) {
     snprintf(out, cap, "%s", url);
@@ -1609,6 +1676,8 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
     e->oneLine = e->plain = 0;
     e->to[0] = 0;
     e->left = 0;
+    net_jar_unref(e->jar); /* (the stream it had is the one before eight others) */
+    e->jar = NULL;
     snprintf(e->url, sizeof e->url, "%s", url);
     snprintf(e->req, sizeof e->req, "%s", req ? req : "");
     snprintf(e->resp, sizeof e->resp, "%s", resp ? resp : "");

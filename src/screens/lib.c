@@ -4,6 +4,7 @@
    order), and a grid of large posters under them, the focused row on top. */
 #include "screens/board.h"
 #include "screens/lib.h"
+#include "core/form.h"
 #include "screens/faces.h"
 #include "core/videos.h"
 #include "core/pickone.h"
@@ -881,8 +882,11 @@ static void draw(void) {
     int any = L.nall > 0;
     text_draw(any ? T("Nothing here yet") : T("Your library is empty."), hx, y, 30, 600, WHITE_A(217), 0, SB_W - 96,
               al);
-    text_draw(any ? T("Try another filter") : T("Hold OK on any title (or use + Library) to add it here."), hx,
-              y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
+    text_draw(any ? T("Try another filter")
+                  : FORM_SAYS(T("Hold OK on any title (or use + Library) to add it here."),
+                              T("Right-click any title (or use + Library) to add it here."),
+                              T("Hold OK on any title (or use + Library) to add it here.")),
+              hx, y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
   }
 
   float gy = L.gridY.v;
