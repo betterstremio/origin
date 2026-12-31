@@ -2691,6 +2691,65 @@ void app_key(int k, int down, int repeat) {
   } /* every arrow re-arms it, hidden or not; ptr_hide alone is the app's hover: the arrow on screen is the TV's */
   key_core(k, down, repeat);
 }
+/* a page made for fingers is on show, and takes a mouse's wheel and a keyboard's keys as scrolling */
+static int touch_page(void) {
+  return form_touch() && !kids_active() && !player_open() && !saver_on() && (!app_overlay || phone_streams_on()) &&
+         !(SCR == SCR_SET && settings_typing());
+}
+int app_touch_wheel(float dx, float dy, float x, float y, int shift) {
+  if (!touch_page())
+    return 0;
+  if (shift && !dx) {
+    dx = -dy;
+    dy = 0;
+  } /* Shift+wheel: sideways (down = right) */
+  if ((!dx && !dy) || !touch_wheel(x, y, dx, dy))
+    return SCR == SCR_SET; /* (there the arrows it would be move a focus that is not drawn) */
+  idle_touch();
+  return 1;
+}
+int app_touch_key(int sym, int mod, int down) {
+  if (!touch_page())
+    return 0;
+  int up = sym == SDLK_UP || sym == SDLK_PAGEUP || sym == SDLK_HOME || (sym == SDLK_SPACE && (mod & KMOD_SHIFT));
+  int took = 0;
+  switch (sym) {
+  case SDLK_UP:
+  case SDLK_DOWN:
+    if (mod & (KMOD_GUI | KMOD_CTRL)) /* (an iPad's Command and an arrow: the ends) */
+      took = !down || touch_scroll_end(!up);
+    else
+      took = !down || touch_scroll(up ? -120 : 120, 0);
+    break;
+  case SDLK_SPACE:
+    if (SCR == SCR_SEARCH) /* it types one there */
+      return 0;
+    /* fall through */
+  case SDLK_PAGEUP:
+  case SDLK_PAGEDOWN:
+    took = !down || touch_scroll(0, up ? -0.85f : 0.85f);
+    break;
+  case SDLK_HOME:
+  case SDLK_END:
+    took = !down || touch_scroll_end(!up);
+    break;
+  case SDLK_LEFT:
+  case SDLK_RIGHT:
+  case SDLK_RETURN:
+  case SDLK_KP_ENTER:
+    break;
+  default:
+    return 0;
+  }
+  if (took && down)
+    idle_touch();
+  /* Settings keeps a remote's focus that a phone does not draw: moved and pressed unseen, it changed a setting */
+  return took || SCR == SCR_SET;
+}
+void app_touch_menu(float x, float y) {
+  if (!saver_on() && !player_open())
+    touch_menu_at(x, y);
+}
 /* where the focus is, as far as can be told from outside: the screen, the open sheet, the top bar, the centre of
    the focused element (the same point the page transitions grow from) */
 typedef struct {

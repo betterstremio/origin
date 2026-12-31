@@ -249,6 +249,11 @@ void app_pointer_rest(void);
 void app_pointer_system(int show); /* the TV showed / hid its cursor */
 /* what the pointer is over, for a desktop window's cursor: 0 nothing to click, 1 something to click, 2 a text field */
 int app_pointer_shape(void);
+/* a mouse or a keyboard joined to a phone or a tablet: its pages have no focus to move, so the wheel and the arrows
+   scroll them, and a right button is a long press. 1: taken (0: a film, a panel, typing: as everywhere else) */
+int app_touch_wheel(float dx, float dy, float x, float y, int shift);
+int app_touch_key(int sym, int mod, int down);
+void app_touch_menu(float x, float y);
 int app_pointer_menu(float x, float y); /* a desktop's right button: the card menu there (1), or nothing to show (0) */
 void app_menu_key(void); /* the keyboard's menu key: the focused card's menu */
 int app_ptr_pressing(void); /* the OK being handled is the pointer's button, not a key */

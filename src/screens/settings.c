@@ -3839,6 +3839,9 @@ static void back_from_pick(void) {
   else
     close_pick();
 }
+int settings_typing(void) {
+  return editor.field != NULL;
+}
 static int key(int k) {
   if (editor.field) {
     if (k == K_BACK) {
