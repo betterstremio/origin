@@ -33,6 +33,35 @@ static inline const VidTrack *file_first_track(const VidTrack *tracks, int n, co
   const char *fallback = subs_lang_fallback(want);
   return exact || !fallback ? exact : find_embedded_sub(tracks, n, fallback);
 }
+static inline int sub_named_comment(const char *name) {
+  for (; *name; name++)
+    if (!strncasecmp(name, "comment", 7) || !strncasecmp(name, "coment", 6))
+      return 1;
+  return 0;
+}
+/* A track the app chose may turn out to hold only the signs, with nothing in the file that says so (no "forced" flag,
+   no name): two Spanish tracks, one of 14 lines and one of 2,842. lines[i]: how many track i has, -1 not known. The
+   place of the fullest track in the same language when the chosen one (cur) has under a quarter of its lines, else -1.
+   A commentary is no replacement */
+#define SUB_FULL_LINES 100
+static inline int fuller_sub(const VidTrack *tracks, const int *lines, int n, int cur) {
+  int best = -1;
+  if (cur < 0 || cur >= n || lines[cur] < 0 || tracks[cur].forced)
+    return -1;
+  for (int i = 0; i < n; i++) {
+    if (i == cur || tracks[i].forced || lines[i] < SUB_FULL_LINES || lines[cur] >= lines[i] / 4 ||
+        sub_named_comment(tracks[i].name))
+      continue;
+    const char *a = tracks[i].lang, *b = tracks[cur].lang;
+    if (!*a || !strncasecmp(a, "und", 3))
+      a = tracks[i].name;
+    if (!*b || !strncasecmp(b, "und", 3))
+      b = tracks[cur].name;
+    if (subs_lang_match(a, b) && (best < 0 || lines[i] > lines[best]))
+      best = i;
+  }
+  return best;
+}
 /* Settings > Subtitles > "Forced subtitles": with no other subtitle chosen, the file's forced track in the language of
    the sound (the lines it translates: signs, a scene in another language), as Stremio does. None for a sound with no
    language */

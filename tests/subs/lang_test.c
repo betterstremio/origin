@@ -42,6 +42,17 @@ int main(void) {
   assert(!find_forced_sub(forced, 1, "eng"));
   assert(!find_forced_sub(forced, 4, "und") && !find_forced_sub(forced, 4, "") && !find_forced_sub(forced, 4, NULL));
   assert(!find_forced_sub(forced, 4, "fre"));
+  /* a track of signs with no flag, next to the whole dialogue */
+  VidTrack es[] = { { .lang = "spa" }, { .lang = "spa" }, { .lang = "eng" }, { .lang = "spa", .name = "Comentario" } };
+  assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, 0) == 1);
+  assert(fuller_sub(es, (int[]){ 2842, 14, 3000, 9000 }, 4, 0) == -1);
+  assert(fuller_sub(es, (int[]){ 900, 1100, 3000, 9000 }, 4, 0) == -1); /* (with and without the sounds) */
+  assert(fuller_sub(es, (int[]){ 14, 60, 3000, -1 }, 4, 0) == -1); /* (a short: too few to tell) */
+  assert(fuller_sub(es, (int[]){ -1, 2842, 3000, 9000 }, 4, 0) == -1);
+  assert(fuller_sub(es, (int[]){ 14, -1, 3000, -1 }, 4, 0) == -1);
+  assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, -1) == -1);
+  es[1].forced = 1;
+  assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, 0) == -1);
   char buf[64];
   for (size_t i = 0; i < sizeof cases/sizeof cases[0]; i++) {
     assert(!strcmp(subs_lang_canon(cases[i][0],buf,sizeof buf),cases[i][1]));
