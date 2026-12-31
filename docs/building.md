@@ -66,7 +66,7 @@ Samsung: see [the Samsung guide](tizen.md#build).
 
 ## Seek previews
 
-Android, webOS and Windows packaging builds the separate libseekpreview library with the target compiler.
+Android, webOS, Windows, macOS, iOS and tvOS packaging builds the separate libseekpreview library with the target compiler.
 The sound converter and seek decoder share FFmpeg 7.1.1 and its verified archive in
 `$ORIGIN_BUILD/src`. A failed download or checksum tries the MacPorts mirror, which can be
 overridden with `FFMPEG_MIRROR` (the directory containing the archive). Builds use separate

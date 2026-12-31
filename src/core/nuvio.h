@@ -32,7 +32,7 @@ int nv_profile_count(void);
    catalogue has not come yet: the colour and initial then */
 typedef struct {
   int index;
-  char name[64];
+  char name[96]; /* (the PIN pad also shows a sentence here: "Parent PIN for this TV", two bytes a letter in Russian) */
   unsigned color;
   int pin;
   int primaryAddons;
@@ -57,6 +57,7 @@ int nv_addons_pending(void); /* an addon sync is out */
 void nv_sync_addons(void (*cb)(int changed, void *ud), void *ud); /* (as sb_sync_addons) */
 void nv_sync_library(void (*cb)(int changed, void *ud), void *ud);
 unsigned nv_lib_sync_age(void); /* ms since the last library sync began (huge when none yet) */
+void nv_names_again(void); /* the addons changed: the titles nobody had a name for are asked about again */
 void nv_push_soon(void); /* a change here: synced a few seconds later */
 int nv_has_tmdb_key(void); /* the signed-in account keeps a TMDB key (seen at the last sync) */
 void nv_use_tmdb_key(void); /* use that key here: the user's own one goes */
