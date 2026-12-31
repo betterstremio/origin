@@ -139,16 +139,20 @@ final class SbVideo {
        with the setting off, at 2 channels or fewer, or for PCM that isn't 16-bit (the sink hands its processors 16-bit:
        the app leaves Media3's float output off, which would skip them) */
     static final class Stereo extends BaseAudioProcessor {
-        static final float H = 0.7071f, LIMIT = 0.944f * 32767f;
+        static final float LIMIT = 0.944f * 32767f;
         // the input's channels in Android's order (FL FR FC LFE BL BR SL SR; 7 is 6.1, its back centre last): to L, to R
-        static final float[][] MIX = new float[9][];
-        static {
-            MIX[3] = new float[] { 1, 0, 0, 1, H, H };
+        static final float[][] MIX = mix(0.7071f, 0.7071f);
+        // Clearer voices: the centre 4.5 dB up, the surrounds 3 dB down
+        static final float[][] VOICES = mix(1.189f, 0.5f);
+        static float[][] mix(float C, float H) {   // the centre's part, a surround's
+            float[][] MIX = new float[9][];
+            MIX[3] = new float[] { 1, 0, 0, 1, C, C };
             MIX[4] = new float[] { 1, 0, 0, 1, H, 0, 0, H };                                  // quad: FL FR BL BR
-            MIX[5] = new float[] { 1, 0, 0, 1, H, H, H, 0, 0, H };                            // 5.0
-            MIX[6] = new float[] { 1, 0, 0, 1, H, H, 0, 0, H, 0, 0, H };                      // 5.1
-            MIX[7] = new float[] { 1, 0, 0, 1, H, H, 0, 0, H, 0, 0, H, H / 2, H / 2 };        // 6.1
-            MIX[8] = new float[] { 1, 0, 0, 1, H, H, 0, 0, H, 0, 0, H, H, 0, 0, H };          // 7.1
+            MIX[5] = new float[] { 1, 0, 0, 1, C, C, H, 0, 0, H };                            // 5.0
+            MIX[6] = new float[] { 1, 0, 0, 1, C, C, 0, 0, H, 0, 0, H };                      // 5.1
+            MIX[7] = new float[] { 1, 0, 0, 1, C, C, 0, 0, H, 0, 0, H, H / 2, H / 2 };        // 6.1
+            MIX[8] = new float[] { 1, 0, 0, 1, C, C, 0, 0, H, 0, 0, H, H, 0, 0, H };          // 7.1
+            return MIX;
         }
         float gain = 1, release;   // the limiter's gain, and its step back towards 1 per frame
         @NonNull @Override protected AudioFormat onConfigure(@NonNull AudioFormat in) {
@@ -164,7 +168,7 @@ final class SbVideo {
         // (the format in use: a new one is only configured, not yet in use, while the last drains)
         @Override public void queueInput(@NonNull ByteBuffer b) {
             int n = inputAudioFormat.channelCount, frames = b.remaining() / inputAudioFormat.bytesPerFrame;
-            float[] m = MIX[n];
+            float[] m = (SbPlayer.voices ? VOICES : MIX)[n];
             ByteBuffer out = replaceOutputBuffer(frames * outputAudioFormat.bytesPerFrame);
             for (int f = 0; f < frames; f++) {
                 float l = 0, r = 0;

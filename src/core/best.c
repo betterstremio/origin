@@ -1257,6 +1257,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->noPicture = has_word(l, "av1") && !c->av1;
   o->is3d = named_3d(s, l);
   o->sized = mb > 0;
+  o->mb = mb;
   o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
   o->rank = qrank;
   o->place = 0;
@@ -1341,9 +1342,18 @@ static int fits_line(const BestRate *r) {
    type last, a P2P stream first when P2P is preferred), the highest resolution (never above the panel's or the
    ceiling set), sound that plays here, and the score. When neither fits, the same preferences, resolution and sound,
    then the lighter one (the lower average bitrate), then the score. Ties keep the addon order. */
-/* the preferences' place in the ranking, right after "fits the line": a source type the user unticked loses (1 the
-   candidate wins, -1 loses, 0 level); with p2p set (and p2pFirst) a P2P stream beats a direct one. Defaults: 0 */
+/* the preferences' place in the ranking, right after "fits the line": a file over the largest size loses, then a source
+   type the user unticked (1 the candidate wins, -1 loses, 0 level); with p2p set (and p2pFirst) a P2P stream beats a
+   direct one. Defaults: 0 */
+static int too_large(const BestRate *r, const BestOrder *ord) { /* (GB as the addons write them; not known: it stays) */
+  return ord && ord->maxGB > 0 && r->sized && r->mb > ord->maxGB * 1024.0;
+}
 static int pref_cmp(const BestRate *a, const BestRate *b, const BestOrder *ord, int p2pFirst) {
+  int la = too_large(a, ord), lb = too_large(b, ord);
+  if (la != lb)
+    return la < lb ? 1 : -1;
+  if (la && a->mb != b->mb)
+    return a->mb < b->mb ? 1 : -1;
   unsigned m = qmask_of(ord);
   if (m != 15u) {
     int qa = qok_of(a, m), qb = qok_of(b, m);
@@ -1554,6 +1564,10 @@ static int prio_at(const unsigned long long *prio, int n, unsigned long long key
     i++;
   return i;
 }
+/* a video on YouTube's own player: YouTube gives most of them to no other app, so any other stream goes before it */
+static int on_youtube(const Stream *s) {
+  return !strncmp(s->url, "ytid:", 5);
+}
 static const Stream *pick_ord(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
                               BestRate *out, const BestOrder *ord) {
   if (!c) {
@@ -1572,7 +1586,8 @@ static const Stream *pick_ord(const Stream *const *list, int n, double durMin, c
     if (list[i] && list[i]->url[0] && !(stype_no_p2p(ord) && is_p2p(list[i])) &&
         rate(list[i], c, mbps, durMin, &candidate, NULL)) {
       candidate.place = prio_at(curPrio, nCurPrio, list[i]->addonKey);
-      if (better_by(&candidate, &best, ord))
+      int yt = on_youtube(list[i]), was = best.s && on_youtube(best.s);
+      if (best.s && yt != was ? was : better_by(&candidate, &best, ord))
         best = candidate;
     }
   curOrd = wasOrd;
@@ -1618,16 +1633,19 @@ void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok
   for (int i = 0; i < n; i++) {
     if (!items[i].url[0] || (ok && !ok(&items[i])))
       continue;
-    if (!f->have || gi < f->at) { /* (strictly lower: on a tie the earlier one stays) */
+    int yt = on_youtube(&items[i]);
+    if (!f->have || (yt == f->yt ? gi < f->at : !yt)) { /* (strictly lower: on a tie the earlier one stays) */
       f->pick = items[i];
       f->have = 1;
       f->at = gi;
+      f->yt = yt;
     }
-    break;
+    if (!yt) /* (YouTube's player: this addon may have a file further down) */
+      break;
   }
 }
 const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at) {
-  if (!f->have)
+  if (!f->have || (f->yt && !waitedOut)) /* (with only YouTube's player so far, the other addons are heard too) */
     return NULL;
   for (int g = 0; !waitedOut && g < f->at && g < BEST_FIRST_ADDONS; g++)
     if (!f->ans[g])
@@ -1754,7 +1772,7 @@ int best_langs_eq(const BestLangs *a, const BestLangs *b) {
 static int ideal_ord(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs, const BestOrder *ord) {
   if (!r || !r->s || !c || !isfinite(mbps) || mbps <= 0)
     return 0;
-  if (r->res != ceiling_of(c, ord) || r->s->p2p || !qok_of(r, qmask_of(ord)))
+  if (r->res != ceiling_of(c, ord) || r->s->p2p || !qok_of(r, qmask_of(ord)) || too_large(r, ord))
     return 0; /* (the user's ceiling is the "panel" here) */
   if (stype_first(ord) && kind_rank(ord, r->s) != 2)
     return 0; /* another kind of stream is wanted first (with P2P first nothing is ever ideal): a later one may be it */
@@ -2050,6 +2068,8 @@ static void best_prefs_read(BestOrder *o) {
     p = *e ? e + 1 : e;
   }
   o->qmask = m == 15u ? 0 : m; /* none (or all) ticked: no effect */
+  int gb = atoi(store_get("prefMaxGB", "0"));
+  o->maxGB = gb > 0 ? gb : 0;
 }
 void best_order_load(BestOrder *o) {
   best_order_for(store_get("autoBestRank", "picture"), store_get("autoBestOrder", ""), o);

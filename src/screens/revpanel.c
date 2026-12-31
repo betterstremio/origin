@@ -43,7 +43,8 @@
 #define SYN_LH 34.0f
 #define CM_LH 31.0f /* a comment's lines */
 #define CM_LINES 3 /* shown; OK opens it whole */
-#define CM_FULL 14
+#define CM_FULL 12 /* an open one, a page: a longer one is read page by page */
+#define CM_PAGES 48
 #define MAXOPT 6
 #define MAXSW (REV_SEASONS + 1) /* the switch: the series, then each season */
 #define PG_TOP 168.0f /* in the page: the reviews' top, under the title page's buttons held at the top */
@@ -90,6 +91,9 @@ static struct {
   int pct[10], nl[REV_MAXC], more[REV_MAXC];
   float cy[REV_MAXC], ch[REV_MAXC], listH;
   QT cyA[REV_MAXC];
+  size_t pgAt[CM_PAGES + 1];
+  int pg, pgN, layPg; /* the open comment's pages: where each begins, the one shown, how many */
+  char *pgText; /* the page shown */
   int animN;
   double tileAt[6];
   int tileN;
@@ -366,6 +370,7 @@ static void tab_go(int t) {
   R.tab = t;
   R.cIdx = 0;
   R.expanded = -1;
+  R.pg = R.pgN = 0;
   R.animN = 0;
   qt_set(&R.listY, 0);
   R.tabAt = app_now();
@@ -387,6 +392,7 @@ static void select_sel(int sel) {
   R.rv = reviews_now();
   R.cIdx = 0;
   R.expanded = -1;
+  R.pg = R.pgN = 0;
   R.animN = 0;
   R.tab = 0; /* (what stays the same stays; what changes fades in by itself) */
   qt_set(&R.listY, 0);
@@ -519,6 +525,12 @@ static int key(int k) {
     return 1;
   }
   int c0 = R.cIdx;
+  /* a long one, open: Down and OK read on, Up goes back a page */
+  if (R.expanded == R.cIdx && ((k == K_UP && R.pg > 0) || ((k == K_DOWN || k == K_OK) && R.pg + 1 < R.pgN))) {
+    R.pg += k == K_UP ? -1 : 1;
+    sound_focus();
+    return 1;
+  }
   if (k == K_DOWN)
     R.cIdx = R.cIdx + 1 < R.nvis ? R.cIdx + 1 : R.cIdx;
   else if (k == K_UP) {
@@ -531,6 +543,7 @@ static int key(int k) {
     }
   } else if (k == K_OK) {
     R.expanded = R.expanded == R.cIdx ? -1 : R.cIdx;
+    R.pg = R.pgN = 0;
     sound_play(SND_TOGGLE);
     return 1;
   }
@@ -546,16 +559,41 @@ static void tiles_pick(void) {
   for (int i = 0; i < R.rv->ntiles && R.nShown < 6; i++)
     R.tiles[R.nShown++] = &R.rv->tiles[i];
 } /* every source, the main score's too */
+/* the open comment's pages, and the words of the one shown */
+static void pages(const char *text) {
+  size_t at = 0, next = 0;
+  R.pgN = 0;
+  while (R.pgN < CM_PAGES && text[at] && text_wrap_page(text + at, RW - 32, CM_FULL, 23, 400, 0, &next) && next) {
+    R.pgAt[R.pgN++] = at;
+    at += next;
+    while (text[at] == ' ')
+      at++;
+  }
+  R.pgAt[R.pgN] = at;
+  if (R.pg >= R.pgN)
+    R.pg = R.pgN ? R.pgN - 1 : 0;
+  free(R.pgText);
+  R.pgText = NULL;
+  if (R.pgN > 1) {
+    size_t a = R.pgAt[R.pg], n = R.pgAt[R.pg + 1] - a;
+    R.pgText = malloc(n + 1);
+    if (R.pgText) {
+      memcpy(R.pgText, text + a, n);
+      R.pgText[n] = 0;
+    }
+  }
+}
 static void layout(void) {
   unsigned lg = i18n_gen(), lv = lib_version();
-  if (R.lay && R.rvVer == R.rv->ver && R.lg == lg && R.lv == lv && R.layExp == R.expanded && R.laySel == R.sel &&
-      R.layTab == R.tab && R.layLogo == (R.logo[0] && !img_failed(R.logo)))
+  if (R.lay && R.rvVer == R.rv->ver && R.lg == lg && R.lv == lv && R.layExp == R.expanded && R.layPg == R.pg &&
+      R.laySel == R.sel && R.layTab == R.tab && R.layLogo == (R.logo[0] && !img_failed(R.logo)))
     return;
   R.lay++;
   R.rvVer = R.rv->ver;
   R.lg = lg;
   R.lv = lv;
   R.layExp = R.expanded;
+  R.layPg = R.pg;
   R.laySel = R.sel;
   R.layTab = R.tab;
   const cJSON *m = meta(), *v = video();
@@ -730,6 +768,11 @@ static void layout(void) {
     R.nl[i] = c->spoiler && i != R.expanded
                   ? 0
                   : text_wrap_count(c->text, RW - 32, lines, 23, 400, 0); /* (0: a spoiler kept hidden) */
+    if (i == R.expanded) {
+      pages(c->text);
+      if (R.pgN > 1)
+        R.nl[i] = CM_FULL; /* (as high on its last page) */
+    }
     R.cy[i] = y;
     R.ch[i] = revpanel_comment_h(c, RW, R.nl[i]);
     y += R.ch[i] + 12;
@@ -1426,7 +1469,8 @@ static void draw_right(float x, float top, float bottom, int rtl) {
         ph_text(tx, cy + 64, RW - 32, 2, 23, CM_LH, al);
       }
     } else if (trakt_has_key())
-      text_draw(T("No comments yet"), tx, y + 6, 24, 400, WHITE_A(150), 0, RW, al);
+      text_draw(T(reviews_missing(R.rv) ? "The comments couldn’t be loaded. Trying again shortly" : "No comments yet"),
+                tx, y + 6, 24, 400, WHITE_A(150), 0, RW, al);
     else { /* no Trakt id yet: a card in the comments' place, OK on it shows the code for the phone */
       int f = R.zone == 1;
       float h = 32 + text_line_height(26) + 6 + 2 * 28, kx = rtl ? x + RW - 24 - 36 : x + 24,
@@ -1490,12 +1534,19 @@ static void draw_right(float x, float top, float bottom, int rtl) {
     hit_add(x, cy, RW, R.ch[i], cm_focus, cm_act, i, 0);
     if (f)
       gfx_offset_push(cnx, cny);
-    revpanel_draw_comment(x, cy, RW, &R.rv->c[R.vis[i]], f, R.nl[i], 1);
+    RevComment c = R.rv->c[R.vis[i]];
+    if (i == R.expanded && R.pgText)
+      c.text = R.pgText;
+    revpanel_draw_comment(x, cy, RW, &c, f, R.nl[i], 1);
     if (f && R.more[i]) {
       float hy = cy + 16 + 48 + (R.nl[i] > 0 ? R.nl[i] : 1) * CM_LH + 10 +
                  text_line_height(20) / 2; /* a long one, focused: OK reads it whole (or folds it back) */
-      key_hint(rtl ? x + 16 : x + RW - 16, hy, K_OK, R.expanded == i ? T("Less") : T("Read more"),
-               col_alpha(ACC_FG, 0.9f), !rtl);
+      char hint[64];
+      if (R.expanded == i && R.pgN > 1)
+        snprintf(hint, sizeof hint, "%s  %d/%d", R.pg + 1 < R.pgN ? T("Read more") : T("Less"), R.pg + 1, R.pgN);
+      else
+        snprintf(hint, sizeof hint, "%s", R.expanded == i ? T("Less") : T("Read more"));
+      key_hint(rtl ? x + 16 : x + RW - 16, hy, K_OK, hint, col_alpha(ACC_FG, 0.9f), !rtl);
     }
     if (f)
       gfx_offset_pop();
@@ -1583,22 +1634,39 @@ const RevComment *revpanel_sample(int i) {
     c[2].days = 12;
     c[2].score = 9;
     c[2].likes = 5;
-    snprintf(c[2].text, sizeof c[2].text, "%s", T("Watched it twice in a week. The music alone is worth it."));
+    c[2].text = (char *)T(
+        "Watched it twice in a week. The music alone is worth it."); /* (the words of a language stay while it is on) */
     snprintf(c[0].user, sizeof c[0].user, "marta_k");
     snprintf(c[0].from, sizeof c[0].from, "Trakt");
     c[0].days = 81;
     c[0].score = 8;
     c[0].likes = 12;
     c[0].replies = 3;
-    snprintf(c[0].text, sizeof c[0].text, "%s",
-             T("Sharp, playful and far better paced than it has any right to be. The heist in the middle is a joy."));
+    c[0].text = (char *)T(
+        "Sharp, playful and far better paced than it has any right to be. The heist in the middle is a joy."); /* (the
+                                                                                                                  words
+                                                                                                                  of a
+                                                                                                                  language
+                                                                                                                  stay
+                                                                                                                  while
+                                                                                                                  it is
+                                                                                                                  on) */
     snprintf(c[1].user, sizeof c[1].user, "cinephile_77");
     snprintf(c[1].from, sizeof c[1].from, "TMDB");
     c[1].days = 204;
     c[1].score = 7;
-    snprintf(
-        c[1].text, sizeof c[1].text, "%s",
-        T("A warm, generous film that trusts its audience. Not every turn lands, but the ending earns its tears."));
+    c[1].text = (char *)T(
+        "A warm, generous film that trusts its audience. Not every turn lands, but the ending earns its tears."); /* (the
+                                                                                                                     words
+                                                                                                                     of
+                                                                                                                     a
+                                                                                                                     language
+                                                                                                                     stay
+                                                                                                                     while
+                                                                                                                     it
+                                                                                                                     is
+                                                                                                                     on)
+                                                                                                                   */
   }
   return &c[i < 0 || i > 2 ? 0 : i];
 }
@@ -1618,11 +1686,13 @@ void revpanel_show(const Item *it, int stackSeason, float fx, float fy, float fw
   if (R.open)
     finish();
   sglass_free(&R.glass); /* (the wipe below would lose its texture) */
+  free(R.pgText);
   memset(&R, 0, sizeof R);
   R.it = *it;
   R.it_ep = *it;
   R.open = 1;
   R.expanded = -1;
+  R.pg = R.pgN = 0;
   R.openAt = app_now();
   long se, ep;
   if (it->ep && epid_read(it->videoId, &se, &ep)) { /* an episode card */
