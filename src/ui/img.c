@@ -228,6 +228,10 @@ typedef struct Img {
   int again; /* asked for once more after it failed, and not here yet (main thread) */
   int fails;
   double failAt; /* failed loads so far, and when the last one failed: asked again, it tries once more after a wait */
+  unsigned host; /* the server it comes from (img_url_host) */
+  int hostWait; /* in the queue, not on disk: loaded once its server may have one more worker */
+  double netAt; /* when its request was made (0: none under way), under mu */
+  double notBefore; /* its server is left alone until then */
   int held; /* img_gc: in a list a thread reads (under mu, during the sweep only) */
   struct Img *next;
 } Img;
@@ -293,15 +297,69 @@ static int qHeld; /* a worker found only pictures that have to stay in the queue
 static int q_before(const Img *a, int ca, const Img *b) {
   return ca == 3 ? a->seq < b->seq : a->seq > b->seq;
 } /* (same class: on screen, the first asked; else the newest) */
-static Img *q_pop(void) { /* under mu; NULL: nothing that may be loaded now */
+#define WORKERS_MAX                                                                                                   \
+  8 /* mostly waiting on the network; the decoding itself is limited (dec_enter). 6 under 1200 MB, each one in flight \
+       holds a picture */
+#define WORKERS_SPARE 2 /* these sleep, but for when a server keeps others waiting: such a request holds no picture */
+static Img *busy[WORKERS_MAX + WORKERS_SPARE]; /* what each worker is loading now (under mu) */
+static int workersAtOnce = WORKERS_MAX;
+static double mono_s(void);
+/* a server that does not answer (the rules: img_policy.h). All of it under mu */
+static ImgHost hosts[16];
+static double heardAt; /* when any server answered last */
+static int hostWaits; /* pictures in the queue that wait for their server */
+static int net_late(const Img *im, double now) {
+  return im->netAt > 0 && now - im->netAt > IMG_LATE_S;
+}
+static ImgHost *host_of(const Img *im) { /* (a full table: the one with nothing against it that was heard first) */
+  ImgHost *h = NULL;
+  for (int i = 0; i < 16; i++) {
+    if (hosts[i].host == im->host)
+      return &hosts[i];
+    if (!h || hosts[i].missed < h->missed || (hosts[i].missed == h->missed && hosts[i].heardAt < h->heardAt))
+      h = &hosts[i];
+  }
+  *h = (ImgHost){ .host = im->host };
+  return h;
+}
+static int host_runs(const Img *im, double now, int *lateOut) { /* its server's requests under way */
+  int running = 0, late = 0;
+  for (int i = 0; i < WORKERS_MAX + WORKERS_SPARE; i++)
+    if (busy[i] && busy[i]->netAt > 0 && busy[i]->host == im->host) {
+      running++;
+      late += net_late(busy[i], now);
+    }
+  *lateOut = late;
+  return running;
+}
+static int host_room(const Img *im, double now) {
+  int late, running = host_runs(im, now, &late);
+  return img_host_room(host_of(im), running, late, workersAtOnce, now);
+}
+/* of a server that keeps us waiting the last asked for goes first: the next in line are often of the same row, and hang
+   too */
+static int host_last_first(const Img *a, const Img *b, double now) {
+  int late;
+  if (!a->hostWait || !b->hostWait || a->host != b->host)
+    return 0;
+  host_runs(a, now, &late);
+  return late || host_of(a)->missed;
+}
+static int q_may(const Img *im, double now) {
+  return !im->hostWait || passed_by(im) || host_room(im, now);
+}
+static Img *q_pop(double now) { /* under mu; NULL: nothing that may be loaded now */
   int best = -1, bc = -1, held = 0;
   for (int i = 0; i < qn; i++) {
+    if (!q_may(pend[i], now))
+      continue;
     if (!q_room(pend[i])) {
       held = 1;
       continue;
     }
     int c = q_class(pend[i]);
-    if (c > bc || (c == bc && q_before(pend[i], c, pend[best]))) {
+    if (c > bc || (c == bc && (host_last_first(pend[i], pend[best], now) ? pend[i]->seq > pend[best]->seq
+                                                                         : q_before(pend[i], c, pend[best])))) {
       best = i;
       bc = c;
     }
@@ -312,11 +370,91 @@ static Img *q_pop(void) { /* under mu; NULL: nothing that may be loaded now */
   }
   Img *im = pend[best];
   pend[best] = pend[--qn];
-  im->inPri = 0;
   return im;
 }
-static Img *busy[8]; /* what each worker is loading now (under mu) */
-static double mono_s(void);
+static Img *q_take(void) { /* a worker's next picture (under mu) */
+  double now = mono_s();
+  int on = 0;
+  for (int i = 0; i < WORKERS_MAX + WORKERS_SPARE; i++)
+    on += busy[i] && !net_late(busy[i], now);
+  if (on >= workersAtOnce)
+    return NULL;
+  Img *im = urg;
+  if (im && q_may(im, now))
+    urg = NULL;
+  else if (!(im = q_pop(now)))
+    return NULL;
+  if (im->hostWait) {
+    im->hostWait = 0;
+    hostWaits--;
+    im->netAt = passed_by(im) ? 0 : now; /* (its place at the server is taken now) */
+  }
+  return im;
+}
+/* its server is left alone: it failed for now, and the page shows what it shows without it */
+static void host_rests(Img *im, double until) {
+  if (im->hostWait) {
+    im->hostWait = 0;
+    hostWaits--;
+  }
+  im->netAt = 0;
+  im->fails += !im->fails;
+  im->unreached = 1;
+  im->failAt = mono_s();
+  im->notBefore = until;
+  im->state = 3;
+}
+/* a picture that is not on disk: 1 when its server may be asked for it now, else it waits, or has failed */
+static int net_begin(Img *im) {
+  pthread_mutex_lock(&mu);
+  double now = mono_s();
+  if (!im->netAt) {
+    const ImgHost *h = host_of(im);
+    if (now < h->restUntil)
+      host_rests(im, h->restUntil);
+    else if (host_room(im, now))
+      im->netAt = now;
+    else {
+      im->hostWait = 1;
+      hostWaits++;
+    }
+  }
+  int go = im->netAt > 0;
+  pthread_mutex_unlock(&mu);
+  return go;
+}
+static void net_end(Img *im, int answer, int busy) { /* busy: it asked for fewer requests */
+  pthread_mutex_lock(&mu);
+  double now = mono_s();
+  ImgHost *h = host_of(im);
+  int told = h->restUntil > now, rests = img_host_ended(h, answer, im->netAt, now, heardAt);
+  if (busy) {
+    h->restUntil = now + IMG_REST_SHORT_S;
+    rests = 1;
+  }
+  if (answer)
+    heardAt = now;
+  im->netAt = 0;
+  im->notBefore = h->restUntil;
+  if (rests) {
+    char at[280];
+    if (!told)
+      fprintf(stderr, "[img] %s the server of %s, left alone for %.0f s\n",
+              busy ? "too many requests for" : "no answer from", log_url(im->src, at, sizeof at), h->restUntil - now);
+    for (int i = qn - 1; i >= 0; i--)
+      if (pend[i]->hostWait && pend[i]->host == im->host) {
+        host_rests(pend[i], h->restUntil);
+        pend[i] = pend[--qn];
+      }
+    if (urg && urg->hostWait && urg->host == im->host) {
+      host_rests(urg, h->restUntil);
+      urg = NULL;
+    }
+  }
+  if (hostWaits)
+    pthread_cond_broadcast(&cv);
+  pthread_mutex_unlock(&mu);
+}
 /* decoded pictures waiting for upload. What is on screen always has its place; the rest only up to img_wait_cap
    (done_trim): going down Home decodes faster than it uploads, and they were 400 MB. A worker pause alone does not do
    it: what was on screen when it was decoded and is scrolled past stays in the list. (A picture let go here must give
@@ -362,9 +500,10 @@ static Img *done_pop(void) { /* the order of the loading: a backdrop, what is on
     const Img *im = *pp;
     int ahead = 0;
     for (int i = 0; i < qn && !ahead; i++)
-      ahead = q_class(pend[i]) == 3 && pend[i]->seq < im->seq;
-    for (int i = 0; i < 8 && !ahead; i++)
-      ahead = busy[i] && busy[i] != im && q_class(busy[i]) == 3 && busy[i]->seq < im->seq;
+      ahead = !pend[i]->hostWait && q_class(pend[i]) == 3 && pend[i]->seq < im->seq;
+    double now = mono_s();
+    for (int i = 0; i < WORKERS_MAX + WORKERS_SPARE && !ahead; i++)
+      ahead = busy[i] && busy[i] != im && !net_late(busy[i], now) && q_class(busy[i]) == 3 && busy[i]->seq < im->seq;
     if (ahead && mono_s() - im->readyAt < 0.3)
       return NULL; /* (never longer: a slow one does not hold the rest) */
   }
@@ -423,9 +562,6 @@ static void q_wake(void) { /* each frame: there is room again, or what was held 
   pthread_mutex_unlock(&mu);
 }
 static char cacheDir[1024];
-#define WORKERS_MAX                                                                                                   \
-  8 /* mostly waiting on the network; the decoding itself is limited (dec_enter). 6 under 1200 MB, each one in flight \
-       holds a picture */
 
 static unsigned fnv(const char *s) {
   unsigned h = 2166136261u;
@@ -714,7 +850,7 @@ static int loader_busy(void) { /* under mu: something on screen is loading or wa
   for (int i = 0; i < qn; i++)
     if (q_class(pend[i]) >= 3)
       return 1;
-  for (int i = 0; i < 8; i++)
+  for (int i = 0; i < WORKERS_MAX + WORKERS_SPARE; i++)
     if (busy[i] && q_class(busy[i]) >= 3)
       return 1;
   for (const Img *d = doneHead; d; d = d->dnext)
@@ -835,12 +971,15 @@ static void load_(Img *im) {
       im->state = 3;
       return;
     }
-    int st = 0;
+    if (!net_begin(im))
+      return;
+    int st = 0, heard = 0;
     char url[2100];
     img_url_mend(im->src, url, sizeof url);
-    data = net_fetch_sync(url, &len, &st, 20000);
+    data = net_fetch_picture(url, &len, &st, &heard);
+    net_end(im, st > 0 || heard, st == 429);
     fromNet = 1;
-    im->unreached = !data && (st <= 0 || st >= 500);
+    im->unreached = !data && (st <= 0 || st >= 500 || st == 429 || st == 408 || st == 425); /* (for now) */
     if (!data && (st == 404 || st == 410)) {
       cache_write(nk, (const unsigned char *)"1", 1);
       im->gone = 1;
@@ -1042,10 +1181,20 @@ static void *worker(void *a) {
   for (;;) {
     pthread_mutex_lock(&mu);
     Img *im;
-    while (!(im = urg) && !(im = q_pop()))
-      pthread_cond_wait(&cv, &mu);
-    if (im == urg)
-      urg = NULL;
+    while (!(im = q_take()))
+      if (qn || urg) { /* what there is waits for a server, or for a worker: looked at again in a moment */
+        struct timespec t;
+        clock_gettime(CLOCK_REALTIME, &t);
+        t.tv_nsec += 250000000L;
+        if (t.tv_nsec >= 1000000000L) {
+          t.tv_sec++;
+          t.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&cv, &mu, &t);
+      } else
+        pthread_cond_wait(&cv, &mu);
+    int pri = im->inPri;
+    im->inPri = 0;
     if (im->state == 1 || im->inDone) {
       pthread_mutex_unlock(&mu);
       continue;
@@ -1057,20 +1206,30 @@ static void *worker(void *a) {
       }
       im->state = 2;
       im->wantTex = 0;
+      im->netAt = 0;
       pthread_mutex_unlock(&mu);
       continue;
     }
     im->state = 1;
-    if (wid < 8)
-      busy[wid] = im;
+    busy[wid] = im;
     pthread_mutex_unlock(&mu);
     load(im);
     pthread_mutex_lock(&mu);
-    if (wid < 8)
-      busy[wid] = NULL;
-    if (im->state != 3)
-      im->state = 2;
-    done_push(im);
+    busy[wid] = NULL;
+    im->netAt = 0; /* (found on disk after all) */
+    if (im->hostWait && qn < 1024) { /* back in its place: this worker takes another one */
+      im->inPri = pri;
+      im->state = 0;
+      pend[qn++] = im;
+    } else if (im->hostWait) {
+      im->hostWait = 0;
+      hostWaits--;
+      im->state = 5;
+    } else {
+      if (im->state != 3)
+        im->state = 2;
+      done_push(im);
+    }
     pthread_mutex_unlock(&mu);
   }
   return NULL;
@@ -1091,14 +1250,15 @@ int img_init(const char *dir) {
 #endif
   int n = mb > 0 && mb < 1200 ? 6 : WORKERS_MAX;
   int started = 0;
-  for (int i = 0; i < n; i++) {
+  workersAtOnce = n;
+  for (int i = 0; i < n + WORKERS_SPARE; i++) {
     pthread_t t;
     if (!sb_thread_start(&t, worker, (void *)(intptr_t)i)) {
       pthread_detach(t);
       started++;
     }
   }
-  fprintf(stderr, "[img] %d of %d workers, %d decoding at once\n", started, n, decMax);
+  fprintf(stderr, "[img] %d of %d workers, %d at once, %d decoding\n", started, n + WORKERS_SPARE, n, decMax);
   if (!started)
     return 0;
   pthread_t et; /* the one encoder (compressed copies of what was shown) */
@@ -1207,7 +1367,8 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
       im->pfOnly = 0;
     if (im->state == 5)
       enqueue(im);
-    if (im->state == 3 && !im->gone && im->fails > 0 && mono_s() - im->failAt > again_after(im)) {
+    if (im->state == 3 && !im->gone && im->fails > 0 && mono_s() - im->failAt > again_after(im) &&
+        mono_s() > im->notBefore) {
       im->again = 1;
       char at[280];
       fprintf(stderr, "[img] again (%d) %s\n", im->fails, log_url(im->src, at, sizeof at));
@@ -1243,6 +1404,9 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
     return NULL;
   }
   im->hash = hs;
+  char at[2100];
+  img_url_mend(src, at, sizeof at); /* (as it is asked for: "//host/…" has a server too) */
+  im->host = img_url_host(at);
   im->w = w;
   im->h = h;
   im->fit = fit;
@@ -1869,7 +2033,7 @@ static void img_gc(void) {
   pthread_mutex_lock(&mu);
   for (int i = 0; i < qn; i++)
     pend[i]->held = 1;
-  for (int i = 0; i < 8; i++)
+  for (int i = 0; i < WORKERS_MAX + WORKERS_SPARE; i++)
     if (busy[i])
       busy[i]->held = 1;
   for (int i = 0; i < ejn; i++)

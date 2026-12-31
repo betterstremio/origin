@@ -64,6 +64,9 @@ int net_link_down(void);
 void net_link_reset(void); /* a retry by hand starts the count again */
 /* synchronous fetch for worker threads of other modules (images); returns malloc'd body or NULL */
 unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs);
+/* the same for a picture, which may be large on a slow line: it ends after 20 s of silence, not 20 s in all (90 s at
+   most). heard: some of an answer came, whatever became of it */
+unsigned char *net_fetch_picture(const char *url, size_t *len, int *status, int *heard);
 /* a POST's own: the name cache it uses (in) and what it came to besides its body (out) */
 typedef struct {
   void *cache; /* net_post_cache_new()'s, or NULL */

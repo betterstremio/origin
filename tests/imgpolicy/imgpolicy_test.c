@@ -190,6 +190,36 @@ int main(int argc, char **argv) {
     check_opened_files(argv[1]);
 #endif
 
+  /* one server's part of the picture workers */
+  CHECK(img_url_host("http://a.b/x.jpg") == img_url_host("http://a.b/y/z?q") && img_url_host("http://a.b") != 0);
+  CHECK(img_url_host("http://a.b/x") != img_url_host("http://a.c/x"));
+  CHECK(img_url_host("http://a.b:80/x") != img_url_host("http://a.b:81/x"));
+  ImgHost h = { .host = 1 };
+  CHECK(img_host_room(&h, 5, 0, 8, 100) && !img_host_room(&h, 6, 0, 8, 100)); /* not heard from: two are left */
+  CHECK(img_host_room(&h, 3, 0, 6, 100) && !img_host_room(&h, 4, 0, 6, 100));
+  CHECK(img_host_room(&h, 6, 6, 8, 104) && img_host_room(&h, 7, 6, 8, 104)); /* it keeps us waiting: two others tried */
+  CHECK(!img_host_room(&h, 8, 6, 8, 104) && !img_host_room(&h, 8, 8, 8, 108));
+  CHECK(!img_host_ended(&h, 1, 100, 100.2, 0));
+  CHECK(img_host_room(&h, 7, 0, 8, 101)); /* it answers: every worker */
+  CHECK(img_host_room(&h, 8, 7, 8, 103) &&
+        !img_host_room(&h, 9, 7, 8, 103)); /* late, but its answers come: a slow network */
+  CHECK(img_host_room(&h, 8, 8, 8, 110) &&
+        !img_host_room(&h, 9, 8, 8, 110)); /* late, and nothing comes: one is tried */
+  CHECK(img_host_room(&h, 2, 1, 8, 110) && !img_host_room(&h, 3, 1, 8, 110));
+  CHECK(!img_host_ended(&h, 0, 110, 110.5, 0) && !h.missed); /* refused at once: nobody waited */
+  CHECK(!img_host_ended(&h, 0, 100.1, 120.1, 0) && !h.missed); /* it gave another meanwhile: that picture's own fault */
+  CHECK(!img_host_ended(&h, 0, 110, 130, 120));
+  CHECK(img_host_room(&h, 1, 0, 8, 130) && !img_host_room(&h, 2, 0, 8, 130));
+  CHECK(img_host_ended(&h, 0, 110, 130, 120)); /* the second time-out: left alone, not for long (it has answered) */
+  CHECK(!img_host_room(&h, 0, 0, 8, 139) && img_host_room(&h, 0, 0, 8, 140.1) && !img_host_room(&h, 2, 0, 8, 141));
+  ImgHost never = { .host = 2 };
+  CHECK(!img_host_ended(&never, 0, 110, 130, 120) && img_host_ended(&never, 0, 110, 130, 120));
+  CHECK(never.restUntil == 130 + IMG_REST_S); /* one that never did: a minute */
+  CHECK(img_host_ended(&never, 0, 191, 211, 150) &&
+        never.restUntil == 211 + IMG_REST_SHORT_S); /* nobody else answered */
+  CHECK(!img_host_ended(&h, 1, 222, 223, 150));
+  CHECK(img_host_room(&h, 7, 0, 8, 223)); /* back, and all is as it was */
+
   if (fails)
     return 1;
   printf("imgpolicy: all checks passed\n");
