@@ -359,6 +359,11 @@ public class MainActivity extends SDLActivity {
         MainActivity a = self; if (a == null) return 100;
         return Math.round(a.getResources().getConfiguration().fontScale * 100);
     }
+    /* pixels per dp now, in thousandths, for plat_density: Settings > Display > Display size changes it under the app */
+    public static int uiDensity() {
+        MainActivity a = self; if (a == null) return 0;
+        return Math.round(a.getResources().getDisplayMetrics().density * 1000);
+    }
     /* a screen reader (TalkBack: a service that speaks) is on, and the words it is to read out (core/a11y.c) */
     public static int uiScreenReader() {
         MainActivity a = self; if (a == null) return 0;

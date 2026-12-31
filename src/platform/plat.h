@@ -78,6 +78,9 @@ int plat_reduce_motion(void); /* the system's own "reduce motion" (Apple; Androi
 #if SB_SYSTEM_TEXT_SCALE
 float plat_text_scale(void); /* the system's text size as a factor, 1 as usual (Android's font size, iOS's Text Size) */
 #endif
+#if SB_SYSTEM_DENSITY
+float plat_density(void); /* pixels per dp now (Android's display size), 0 when not known */
+#endif
 #if SB_SCREEN_READER
 int plat_screen_reader(void); /* the system's screen reader (TalkBack, VoiceOver) is running */
 void plat_announce(const char *utf8); /* it reads these words out (core/a11y.c) */

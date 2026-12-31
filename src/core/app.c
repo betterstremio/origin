@@ -3171,8 +3171,9 @@ void app_tick(float dt) {
     static Uint32 textAt;
     if (form_touch() && SDL_GetTicks() - textAt >= 2000) {
       textAt = SDL_GetTicks();
-      if (form_text_scale_changed()) { /* the system's text size changed while the app ran: the pages again at it */
-        fprintf(stderr, "[form] text size: %.2f px per dp\n", form_density());
+      if (form_text_scale_changed()) { /* the system's text or display size changed while the app ran: the pages again
+                                          at it */
+        fprintf(stderr, "[form] text or display size: %.2f px per dp\n", form_density());
         img_set_draw_scale_up(form_density());
         form_safe_refresh();
         if (!po)

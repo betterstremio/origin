@@ -80,6 +80,7 @@ int plat_install_poll(char *msg, int cap) {
 
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
+static jmethodID mDens;
 static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay,
     mDownloadNetwork, mDownloadStatus;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
@@ -107,6 +108,7 @@ static int act_ready(JNIEnv *e) {
   mVoS = (*e)->GetStaticMethodID(e, act, "uiVolumeSet", "(I)I");
   mGest = (*e)->GetStaticMethodID(e, act, "uiGestureInsets", "()Ljava/lang/String;");
   mFont = (*e)->GetStaticMethodID(e, act, "uiFontScale", "()I");
+  mDens = (*e)->GetStaticMethodID(e, act, "uiDensity", "()I");
   mKbd = (*e)->GetStaticMethodID(e, act, "uiKeyboardKind", "(I)V");
   mSr = (*e)->GetStaticMethodID(e, act, "uiScreenReader", "()I");
   mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "([B)V");
@@ -279,6 +281,11 @@ int plat_brightness_set(int pct) {
 }
 float plat_text_scale(void) {
   return call_ret_int(&mFont, 0, 0, 100) / 100.0f;
+}
+float plat_density(void) {
+  if (!act_ready(env()) || !mDens)
+    return 0;
+  return call_ret_int(&mDens, 0, 0, 0) / 1000.0f;
 }
 int plat_screen_reader(void) {
   return call_ret_int(&mSr, 0, 0, 0);
