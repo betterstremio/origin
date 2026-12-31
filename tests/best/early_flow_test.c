@@ -596,6 +596,20 @@ int main(void) {
     now = failedAt + 1900;
     assert(!was_skipped(&a) && !was_skipped(&b) && first_usable_and_fresh(&b) && was_skipped(&d));
     now = failedAt;
+    /* one that broke while it played: a fresh link to the same file is let through once */
+    Stream f = a, g = a;
+    f.size = g.size = 12000000000;
+    snprintf(f.url, sizeof f.url, "https://aio.test/sealed/FFF/movie.mkv");
+    snprintf(g.url, sizeof g.url, "https://aio.test/sealed/GGG/movie.mkv");
+    best_skip_link(&f);
+    assert(was_skipped(&f) && !was_skipped(&g));
+    best_skip_link(&g);
+    assert(was_skipped(&g));
+    snprintf(g.url, sizeof g.url, "https://aio.test/sealed/HHH/movie.mkv");
+    assert(was_skipped(&g));
+    snprintf(e.url, sizeof e.url, "https://plain.test/z.mkv"); /* no file named: its address, as before */
+    best_skip_link(&e);
+    assert(was_skipped(&e));
   }
   puts("early autoplay flow passed");
 }

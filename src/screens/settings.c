@@ -2577,8 +2577,12 @@ void settings_addons_changed(void) {
 }
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
-  toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
-  if (changed)
+  toast(T(changed > 0       ? "Addons updated"
+          : !changed        ? "Addons up to date"
+          : acct_is_nuvio() ? "Couldn\xe2\x80\x99t reach Nuvio"
+                            : "Couldn\xe2\x80\x99t reach Stremio"),
+        changed < 0 ? 3000 : 2000, NULL);
+  if (changed > 0)
     board_addons_changed();
   addon_rows_again();
   S.dirty = 1;
@@ -2591,8 +2595,15 @@ static void on_logout_asked(int yes, void *ud) {
 /* signing out takes the sign-in off this device: asked first, as the other things with a cost are (a press of OK on the
    row, or a tap on a phone, is easy to make by mistake) */
 static void ask_logout(void) {
-  confirm_show(T("Log out?"), T("You will need to sign in again on this device."), T("Log out"), T("Cancel"),
-               on_logout_asked, NULL);
+  char body[800];
+  snprintf(body, sizeof body, "%s", T("You will need to sign in again on this device."));
+  if (!acct_is_nuvio() && sp_count() > 1) { /* (nothing else has these: Stremio knows only the account's own profile) */
+    size_t n = strlen(body);
+    snprintf(body + n, sizeof body - n, " %s",
+             T("The other profiles made on this device are deleted, with their lists and watch progress. Signing in "
+               "again does not bring them back."));
+  }
+  confirm_show(T("Log out?"), body, T("Log out"), T("Cancel"), on_logout_asked, NULL);
 }
 static void on_sync_lib(int changed, void *ud) {
   (void)ud;
@@ -4604,14 +4615,14 @@ static void preview_keys(float x, float y, float w, float h) {
   float sh = revpanel_draw_score(rx, by + 2, cw, 8.2f, "Trakt", 23140, d, 0);
   revpanel_draw_comment(rx, by + sh + 14, cw, revpanel_sample(0), 0, revpanel_comment_lines(revpanel_sample(0), cw, 2),
                         1);
-  {
-    const char *pv = T("Preview");
-    float tw2 = text_width(pv, 16, 700, 1.2f) + 22, tx2 = rtl ? x + 12 : x + w - 12 - tw2;
-    gfx_rrect(tx2, y + 8, tw2, 26, 13, BLACK_A(130));
-    gfx_ring(tx2, y + 8, tw2, 26, 13, 1, WHITE_A(50));
-    text_draw(pv, tx2 + tw2 / 2, y + 21 - text_line_height(16) / 2.0f, 16, 700, WHITE_A(220), 1.2f, 0, ALIGN_CENTER);
-  }
   gfx_ring(x, y, w, h, 18, 1.5f, WHITE_A(40));
+  { /* on the frame's own edge: inside, it lay on the end of the right heading ("Valoraciones y comentarios") */
+    const char *pv = T("Preview");
+    float tw2 = text_width(pv, 16, 700, 1.2f) + 22, tx2 = rtl ? x + 24 : x + w - 24 - tw2, py = y - 13;
+    gfx_rrect(tx2, py, tw2, 26, 13, RGB(0x26, 0x25, 0x2c));
+    gfx_ring(tx2, py, tw2, 26, 13, 1, WHITE_A(50));
+    text_draw(pv, tx2 + tw2 / 2, y - text_line_height(16) / 2.0f, 16, 700, WHITE_A(220), 1.2f, 0, ALIGN_CENTER);
+  }
 }
 /* A still example of the title-page Play button and the player's progress bar. */
 static void preview_look(float x, float y, float w, const char *mode) {
