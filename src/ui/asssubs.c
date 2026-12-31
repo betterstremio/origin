@@ -242,8 +242,15 @@ static void read_fonts(FontLoad *L) {
     net_range_free(r);
     return;
   }
-  long long p = at + il + sl, end = p + sz;
-  while (p < end && !is_dead(A)) {
+  long long first = at + il + sl, p = first, end = p + sz;
+  int large = 0, late = 0; /* the large ones come after all the others, wherever they are in the file */
+  while (!is_dead(A)) {
+    if (p >= end) {
+      if (late || !large)
+        break;
+      late = 1;
+      p = first;
+    }
     int ok = 0;
     for (int k = 0; k < 3 && !ok && (!k || font_go(&pace, k)); k++)
       ok = read_at(r, A->url, p, 4096, &b, &n);
@@ -279,7 +286,10 @@ static void read_fonts(FontLoad *L) {
         o = d + (int)cs;
       }
     free(b);
-    if (dataAt > 0 && dataLen > 0 && dataLen < (24 << 20) && is_font(name, mime) && used + dataLen <= cap) {
+    int font = dataAt > 0 && dataLen > 0 && dataLen < (24 << 20) && is_font(name, mime), later = dataLen > PART_BYTES;
+    if (font && later && !late)
+      large = 1;
+    else if (font && later == late && used + dataLen <= cap) {
       pace.parts = 0;
       unsigned char *f = part_read(r, A->url, dataAt, (long)dataLen, font_go, &pace);
       if (f && font_keep(L, name, f, (int)dataLen)) {
