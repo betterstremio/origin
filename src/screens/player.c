@@ -169,6 +169,8 @@ static int has_word(const char *s, const char *w) {
 static const char *res_of_video(int w, int h) {
   if (!w || !h)
     return "";
+  if (w >= 6000 || h >= 3400)
+    return "8K";
   if (w >= 3200 || h >= 1800)
     return "4K";
   if (w >= 2400 || h >= 1300)
@@ -1186,7 +1188,11 @@ static const char *fail_reason(void) {
     if (tv_code(tv, 200, 200) || tv_code(tv, 203, 203) || video_audio_unsupported())
       return T(form_touch() ? "This device can’t play this video’s sound (DTS or TrueHD)"
                             : "This TV can’t play this video’s sound (DTS or TrueHD)");
-  if (tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"))
+  int refused = tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"); /* (the picture's format) */
+  if (refused && !strcmp(res, "8K")) /* (only then: whether the panel is an 8K one is not known) */
+    return FORM_SAYS(T("This TV can’t play 8K video"), T("This device can’t play 8K video"),
+                     T("This device can’t play 8K video"));
+  if (refused)
     return FORM_SAYS(T("The video format isn’t supported by this TV"),
                      T("The video format isn’t supported by this computer"),
                      T("The video format isn’t supported by this device"));
@@ -6942,7 +6948,7 @@ static void choose(TItem *it) {
     P.tray.idx = -1;
     P.tray.tab = 0;
     P.tray.zone = 0;
-    snprintf(P.tray.title, 300, "S%d:E%d  ·  %s", (int)js_num(v, "season", 0), (int)sb_video_number(v, 0),
+    snprintf(P.tray.title, 300, "%s  ·  %s", Tep((int)js_num(v, "season", 0), (int)sb_video_number(v, 0), ":"),
              js_str(v, "name", js_str(v, "title", "")));
     render_tray(1);
   } else if (it->k == 3) {
@@ -7742,9 +7748,9 @@ static void fill_from_addon_meta(void) {
       P.next.has = 1;
       snprintf(P.next.vid, 80, "%s", js_str(nxt, "id", ""));
       if (js_num(nxt, "season", -1) >= 0)
-        snprintf(P.next.se, 32, "S%d · E%d", (int)js_num(nxt, "season", 0), (int)sb_video_number(nxt, 0));
+        snprintf(P.next.se, 32, "%s", Tep((int)js_num(nxt, "season", 0), (int)sb_video_number(nxt, 0), " · "));
       else if (sb_video_number(nxt, -1) >= 0)
-        snprintf(P.next.se, 32, "E%d", (int)sb_video_number(nxt, 0));
+        snprintf(P.next.se, 32, "%s", Tep(-1, (int)sb_video_number(nxt, 0), ""));
       else
         P.next.se[0] = 0;
       snprintf(P.next.title, 256, "%s", js_str(nxt, "name", js_str(nxt, "title", "")));
@@ -9321,9 +9327,9 @@ void player_media_info(char *sub, int subCap, char *poster, int posterCap) {
   if (!P.open || P.closing || P.isTrailer)
     return;
   if (P.episode > 0 && P.season >= 0)
-    snprintf(sub, (size_t)subCap, "S%d:E%d%s%s", P.season, P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+    snprintf(sub, (size_t)subCap, "%s%s%s", Tep(P.season, P.episode, ":"), P.epTitle[0] ? " · " : "", P.epTitle);
   else if (P.episode > 0)
-    snprintf(sub, (size_t)subCap, "E%d%s%s", P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+    snprintf(sub, (size_t)subCap, "%s%s%s", Tep(-1, P.episode, ""), P.epTitle[0] ? " · " : "", P.epTitle);
   else if (live_tv())
     snprintf(sub, (size_t)subCap, "%s", P.on.title);
   utf8_end(sub); /* (the system's controls take whole text only: cut inside a letter it was not shown at all) */
@@ -9388,9 +9394,9 @@ int player_window_title(char *out, int cap) {
     return 0;
   if (P.episode > 0 && !P.isTrailer) {
     if (P.season >= 0)
-      snprintf(out, (size_t)cap, "%s · S%d:E%d", P.name, P.season, P.episode);
+      snprintf(out, (size_t)cap, "%s · %s", P.name, Tep(P.season, P.episode, ":"));
     else
-      snprintf(out, (size_t)cap, "%s · E%d", P.name, P.episode);
+      snprintf(out, (size_t)cap, "%s · %s", P.name, Tep(-1, P.episode, ""));
   } else
     snprintf(out, (size_t)cap, "%s", P.name);
   return 1;
@@ -11355,9 +11361,9 @@ static void mac_title(float a) {
     snprintf(line2, sizeof line2, "%s", trailer_name());
   else if (P.episode > 0) {
     if (P.season >= 0)
-      snprintf(line2, sizeof line2, "S%d:E%d%s%s", P.season, P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+      snprintf(line2, sizeof line2, "%s%s%s", Tep(P.season, P.episode, ":"), P.epTitle[0] ? " · " : "", P.epTitle);
     else
-      snprintf(line2, sizeof line2, "E%d%s%s", P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+      snprintf(line2, sizeof line2, "%s%s%s", Tep(-1, P.episode, ""), P.epTitle[0] ? " · " : "", P.epTitle);
   } else if (live_tv()) {
     char ago[20];
     live_ago(P.lw.behind, ago, sizeof ago);
@@ -11627,9 +11633,9 @@ static void draw_osd(void) {
       } else {
         char se[16];
         if (P.season >= 0)
-          snprintf(se, sizeof se, "S%d:E%d", P.season, P.episode);
+          snprintf(se, sizeof se, "%s", Tep(P.season, P.episode, ":"));
         else
-          snprintf(se, sizeof se, "E%d", P.episode);
+          snprintf(se, sizeof se, "%s", Tep(-1, P.episode, ""));
         float w = txt_sh(se, bx, ty, 30, 800, WHITE_A(255), 0.5f, 0, ALIGN_LEFT, 153);
         if (P.epTitle[0]) {
           gfx_circle(bx + w + 16 + 3.5f, seTop + 18, 3.5f, ACC2);
@@ -13892,9 +13898,9 @@ static void ph_osd_draw(void) {
       else if (P.episode > 0) {
         char se[16];
         if (P.season >= 0)
-          snprintf(se, sizeof se, "S%d:E%d", P.season, P.episode);
+          snprintf(se, sizeof se, "%s", Tep(P.season, P.episode, ":"));
         else
-          snprintf(se, sizeof se, "E%d", P.episode);
+          snprintf(se, sizeof se, "%s", Tep(-1, P.episode, ""));
         snprintf(l2, sizeof l2, "%s%s%s", se, P.epTitle[0] ? " · " : "", P.epTitle);
       } else if (live_tv()) {
         char ago[20];

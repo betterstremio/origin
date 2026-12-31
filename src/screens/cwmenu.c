@@ -948,7 +948,7 @@ void cwmenu_show(const Item *it) {
     snprintf(s, sizeof s, "%d", se);
     snprintf(e, sizeof e, "%d", ep);
     if (kind == EPID_ANIME)
-      snprintf(M.sub, sizeof M.sub, "E%d", ep); /* (no season of its own: as on its card) */
+      snprintf(M.sub, sizeof M.sub, "%s", Tep(-1, ep, "")); /* (no season of its own: as on its card) */
     else
       snprintf(M.sub, sizeof M.sub, "%s", T2("Season {s} · Episode {e}", "s", s, "e", e));
     if (it->epName[0]) {

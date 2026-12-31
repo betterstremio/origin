@@ -62,6 +62,7 @@ static int pick(const char *rank, const char *list, const char *lang, Stream *st
 /* the same with the preferences: ceiling (p), ticked source types (BEST_Q_*, 0 all) and stream type (0 both, 1 debrid,
    2 p2p) */
 static int maxGB; /* the largest file, for pickp */
+static const char *avoid = ""; /* and the words to avoid */
 static int pickp(const char *rank, const char *list, Stream *st, int n, int res, unsigned qmask, int stype) {
   const Stream *ptr[8];
   for (int i = 0; i < n; i++)
@@ -72,6 +73,7 @@ static int pickp(const char *rank, const char *list, Stream *st, int n, int res,
   o.qmask = qmask;
   o.stype = stype;
   o.maxGB = maxGB;
+  snprintf(o.avoid, sizeof o.avoid, "%s", avoid);
   BestLangs L = { "", "", "" };
   BestRate r;
   const Stream *b = best_pick_o(ptr, n, durMin, tvc, lineMbps, &r, &L, &o);
@@ -367,6 +369,11 @@ int main(void) {
     want("pref res 1080, custom order: the 1080p", pickp("custom", "res", rs, 3, 1080, 0, 0), 1);
     want("pref res 720: the 720p", pickp("lang", "", rs, 3, 720, 0, 0), 2);
     want("pref res 2160 on a 4K TV: 4K", pickp("picture", "", rs, 3, 2160, 0, 0), 0);
+    /* 8K: above every panel the app knows of, so never the pick, however it is named and even when it stands alone */
+    Stream ks[3] = { mk("A", "Movie 8K UHD HDR WEB-DL", 60, 0), mk("B", "Movie 4320p AI WEB-DL", 60, 0),
+                     mk("C", "Movie 1080p WEB-DL", 8, 0) };
+    want("8K beside a 1080p: the 1080p", pickp("picture", "", ks, 3, 0, 0, 0), 2);
+    want("8K alone: nothing", pickp("picture", "", ks, 2, 0, 0, 0), -1);
     int only4k = pickp("picture", "", rs, 1, 1080, 0, 0);
     want("pref res 1080: only a 2160p stream: nothing", only4k, -1);
     const TvCaps *keep = tvc;
@@ -452,6 +459,49 @@ int main(void) {
       want("size: all of them over it, the smallest", pickp(ways[w], "res", ls, 3, 0, 0, 0), 2);
     }
     maxGB = 0;
+  }
+  {
+    /* the words to avoid: whole ones, in any case and with any separator; one that has them only when all do */
+    Stream ws[3] = { mk("Addon A", "Movie.2160p.WEB-DL.x265-ABC", 18, 0),
+                     mk("Addon B", "Movie 1080p WEB-DL [x264]", 8, 0), mk("Addon C", "Movie 720p HDTV", 2, 0) };
+    static const struct {
+      const char *words;
+      int is;
+    } W[] = { { "", 0 },
+              { "X265", 1 },
+              { "x26", 0 },
+              { "x265 abc", 1 },
+              { " x265-abc ,", 1 },
+              { ",, ,", 0 },
+              { "x265,x264", 2 },
+              { "x265, web dl", 2 },
+              { "movie", 0 },
+              { "x265, x264, hdtv", 0 },
+              { "addon a", 1 },
+              { "abc movie", 0 },
+              { "x265\xd8\x8c x264", 2 },
+              { "x265\xe3\x80\x81x264", 2 },
+              { "x265\xef\xbc\x8cx264; hevc", 2 } };
+    const char *const ways[] = { "picture", "lang", "custom" };
+    for (int w = 0; w < 3; w++)
+      for (size_t i = 0; i < sizeof W / sizeof *W; i++) {
+        avoid = W[i].words;
+        want(W[i].words, pickp(ways[w], "res", ws, 3, 0, 0, 0), W[i].is);
+      }
+    lineMbps = 20; /* the line carries the 1080p one only: the other is still better than one to avoid */
+    avoid = "x264, hdtv";
+    want("avoid: before the line's speed", pickp("picture", "", ws, 3, 0, 0, 0), 0);
+    lineMbps = 500;
+    avoid = "";
+    BestOrder so;
+    best_order_for("picture", "", &so);
+    snprintf(so.avoid, sizeof so.avoid, "x265");
+    best_set_order(&so);
+    BestRate r;
+    BestLangs L = { "", "", "" };
+    want("avoid: never the early pick",
+         best_rate(&ws[0], tvc, lineMbps, 100, &r) && !best_pick_is_ideal(&r, tvc, lineMbps, &L), 1);
+    best_set_order(NULL);
   }
   {
     /* stream type */

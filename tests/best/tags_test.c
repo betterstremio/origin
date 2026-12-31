@@ -169,6 +169,7 @@ int main(void) {
   eq("size upright", best_res_of("Player 1080x1920"), "1080p");
   eq("size 360", best_res_of("YT-DLP Player 640x360 18 - 640x360 (360p)"), "SD");
   eq("size 4K", best_res_of("Player 3840x2160"), "4K");
+  eq("size 8K", best_res_of("Player 7680x4320"), "8K");
   eq("size named with p first", best_res_of("Film 720p 1920x1080"), "720p");
   eq("no size", best_res_of("Film x264 5x20 S01x02 maxx1080"), "");
   /* the number of the picture before a word that tells of the disc or of the scan */
@@ -188,6 +189,18 @@ int main(void) {
     { "Film 2024 DVDRip", "" },
     { "Show.S01E01.1080p.AI.Upscaled.4K", "4K" },
     { "Film 4K Upscaled from 1080p", "4K" },
+    { "Film.2022.4320p.AI.WEB-DL.HEVC", "8K" },
+    { "Film 2022 8K UHD HDR10", "8K" },
+    { "Film.2022.2160p.8K.Remaster.BluRay", "4K" },
+    { "Film 4K UHD BluRay (8K scan)", "4K" },
+    { "Film UHD BluRay 8K Scan", "4K" },
+    { "Film 4K HDR remastered from 8K", "4K" },
+    { "Film 4K 1.8K seeders", "4K" },
+    { "Film UHD (1.8K)", "4K" },
+    { "Film.2022.8K.UHD.HDR10", "8K" },
+    { "Show.S01E02.8K.WEB-DL", "8K" },
+    { "Film 8K AI upscaled from 4K", "8K" },
+    { "Film 2022 1080p AAC 48K", "1080p" },
   };
   for (size_t i = 0; i < sizeof RES / sizeof *RES; i++)
     eq(RES[i][0], best_res_of(RES[i][0]), RES[i][1]);

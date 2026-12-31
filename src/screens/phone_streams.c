@@ -367,7 +367,7 @@ void phone_streams_open_for(const char *type, const char *id, const char *vid, c
       const char *n = js_str(v, "name", js_str(v, "title", ""));
       season = sn;
       episode = ep;
-      snprintf(lb, sizeof lb, "S%d \xc2\xb7 E%d%s%s", sn, ep, *n ? "  \xc2\xb7  " : "", n);
+      snprintf(lb, sizeof lb, "%s%s%s", Tep(sn, ep, " \xc2\xb7 "), *n ? "  \xc2\xb7  " : "", n);
       break;
     }
   phone_streams_show(type, id, vid, title, lb, season, episode);
@@ -622,7 +622,7 @@ static void retry_act(int a, int b) {
   phone_streams_show(type, id, vid, title, label, S.season, S.episode);
 }
 static void draw_badge(const StreamTags *g, float x, float y) {
-  int k4 = !strcmp(g->res, "4K"), hd = !strcmp(g->res, "1080p") || !strcmp(g->res, "1440p");
+  int k4 = !strcmp(g->res, "4K") || !strcmp(g->res, "8K"), hd = !strcmp(g->res, "1080p") || !strcmp(g->res, "1440p");
   gfx_rrect(x, y, BADGE_W, BADGE_H, 7, k4 ? ACC : WHITE_A(hd ? 44 : 22));
   const char *t = g->res[0] ? g->res : "\xe2\x80\x94";
   text_draw(t, x + BADGE_W / 2, y + BADGE_H / 2 - text_line_height(13) / 2.0f, 13, 800,

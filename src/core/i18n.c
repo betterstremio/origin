@@ -414,6 +414,24 @@ const char *T2(const char *en, const char *k1, const char *v1, const char *k2, c
   subst(b, 1024, T(en), k1, v1 ? v1 : "", k2, v2 ? v2 : "");
   return b;
 }
+const char *Tep(int season, int episode, const char *sep) {
+  static const char *const DOT = " \xc2\xb7 "; /* (between the two in the dictionaries' entry) */
+  char s[16], e[16], *b = bufs[bi++ & 7];
+  snprintf(s, sizeof s, "%d", season);
+  snprintf(e, sizeof e, "%d", episode);
+  const char *t = T("S{s} \xc2\xb7 E{e}"), *mid = strstr(t, DOT);
+  char ep[64];
+  subst(ep, sizeof ep, mid ? mid + strlen(DOT) : "E{e}", "e", e, NULL, "");
+  if (season < 0) {
+    snprintf(b, 1024, "%s", ep);
+    return b;
+  }
+  char se[64], head[64];
+  snprintf(head, sizeof head, "%.*s", mid ? (int)(mid - t) : 4, mid ? t : "S{s}");
+  subst(se, sizeof se, head, "s", s, NULL, "");
+  snprintf(b, 1024, "%s%s%s", se, sep, ep);
+  return b;
+}
 const char *i18n_lang_name(const char *code) {
   const char *name = lang_name(code);
   return name ? name : code;

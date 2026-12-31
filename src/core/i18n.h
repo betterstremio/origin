@@ -17,6 +17,9 @@ i18n_key_of(const char *translated); /* the English key of a translated string, 
 /* fills {k1} -> v1 (and {k2} -> v2); returns a rotating static buffer */
 const char *T1(const char *en, const char *k1, const char *v1);
 const char *T2(const char *en, const char *k1, const char *v1, const char *k2, const char *v2);
+/* an episode's short name, "S3 E16", with the language's own letters ("T3 E16" in Spanish) and `sep` between the two;
+   no season (below 0): "E16" alone. A rotating static buffer, as T1's */
+const char *Tep(int season, int episode, const char *sep);
 /* a counted string: Tn("{n} years ago", n) fills {n} and, for a language that spells a count differently (Russian,
    Polish, Arabic: 2 to 4, 21, "two"), picks the entry named "{n} years ago#few" (#zero, #one, #two, #few, #many) when
    the dictionary has it, else the plain one. A word without {n} works too: Tn("Watched", 1) is said of one title, where

@@ -757,7 +757,7 @@ static int resolution(const Stream *s) {
     return -1;
   if (!strcmp(res, "SD"))
     return 480;
-  return !strcmp(res, "4K") ? 2160 : atoi(res);
+  return !strcmp(res, "8K") ? 4320 : !strcmp(res, "4K") ? 2160 : atoi(res);
 }
 
 static void on_sources(StreamGroup *group, int index, void *ud) {

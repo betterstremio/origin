@@ -582,11 +582,14 @@ int card_fit(const Item *it, int wide) {
 static int card_episode(const Item *it, int *se, int *ep) {
   if (it->video)
     return 0; /* (a video's id can end as an episode's: "yt_id:abc:1:1") */
-  return ep_parse(it->videoId, it->up, it->upSe, it->upEp, se, ep);
+  return ep_of(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp, se, ep);
 }
 static int card_ep_name(const Item *it, char *out, size_t cap) {
-  return ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
-                it->anime || lib_id_is_anime(it->type, it->id), out, cap);
+  int se, ep,
+      is = ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
+                  it->anime || lib_id_is_anime(it->type, it->id), &se, &ep);
+  snprintf(out, cap, "%s", is ? Tep(se, ep, " ") : "");
+  return is;
 }
 int card_ep_tag(const Item *it, char *out, size_t cap) {
   out[0] = 0;
@@ -663,12 +666,12 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
   if (anime || badge)
     snprintf(cp->lbl, sizeof cp->lbl, "%s", it->name);
   else if (c && se >= 0)
-    snprintf(cp->lbl, sizeof cp->lbl, "%s  S%d E%d", it->name, se, ep);
+    snprintf(cp->lbl, sizeof cp->lbl, "%s  %s", it->name, Tep(se, ep, " "));
   else
     snprintf(cp->lbl, sizeof cp->lbl, "%s", it->name);
   char ea[24] = "";
   if (anime && !badge)
-    snprintf(ea, sizeof ea, "E%d \xC2\xB7 ", ep);
+    snprintf(ea, sizeof ea, "%s \xC2\xB7 ", Tep(-1, ep, ""));
   if (it->left > 0) {
     if (it->left < 1)
       snprintf(cp->left, sizeof cp->left, "%s%s", ea, T("Less than a minute left"));
@@ -686,7 +689,7 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
     snprintf(cp->left, sizeof cp->left, "%s%s", ea, T("Up next"));
     cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
   } else if (anime && it->progress <= 0.001f) {
-    snprintf(cp->left, sizeof cp->left, "E%d %s", ep, T("next"));
+    snprintf(cp->left, sizeof cp->left, "%s %s", Tep(-1, ep, ""), T("next"));
     cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
   }
 }

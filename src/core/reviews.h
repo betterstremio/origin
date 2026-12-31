@@ -21,6 +21,7 @@ typedef struct {
   unsigned serial; /* this entry and no later one under the same key: an answer for one that was dropped is not its */
   int pending, asked; /* ver bumps as answers land; pending: answers still to come */
   unsigned failed; /* the sources that did not answer (no network, a server's error), a bit each: asked again later */
+  int traktLater; /* it is asked once the details have said if this is a film or a series */
   int tries, tid; /* how often that was; TMDB's id, once it is known */
   double again; /* when they are asked again (monotonic seconds) */
   float score;

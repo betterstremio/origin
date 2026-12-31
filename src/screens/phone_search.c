@@ -24,6 +24,8 @@ static struct {
   Scroller page, chips;
   int typing;
   float lastOff;
+  char of[200]; /* the words and the scope the place in the results belongs to */
+  int live, finger; /* finger: one is on a result */
 } Q;
 static void kb(int on) {
   if (on && !SDL_IsTextInputActive()) {
@@ -97,12 +99,16 @@ static void res_hold(int i, int b) {
 
 static void enter(const void *p) {
   searchScreen.enter(p);
-  scroller_set(&Q.page, 0);
+  int same = !strcmp(Q.of, search_query()) && Q.live == search_live_only();
+  scroller_set(&Q.page, same ? Q.page.off : 0); /* (back from a title: where one was) */
   if (!search_query()[0])
     kb(1);
 }
 static void leave(void) {
   kb(0);
+  snprintf(Q.of, sizeof Q.of, "%s", search_query());
+  Q.live = search_live_only();
+  search_hold(1);
   if (searchScreen.leave)
     searchScreen.leave();
 }
@@ -123,6 +129,7 @@ static int key(int k) {
   return 0;
 }
 static void tick(float dt) {
+  search_hold(Q.page.off > 1 || Q.finger); /* (a late answer must not move what is read, or what a finger is on) */
   searchScreen.tick(dt);
   scroller_tick(&Q.page, dt);
   scroller_tick(&Q.chips, dt);
@@ -231,12 +238,14 @@ static void draw_page(void) {
   static GridPlace place;
   grid_place(&Q.page, &place, SB_W, cols, rowH);
   float gy = top + 4 - Q.page.off;
+  Q.finger = 0;
   for (int i = 0; i < l->n; i++) {
     int r = i / cols, c = i % cols;
     float x = PH_M + c * (cw + gap), yy = gy + r * rowH;
     if (yy + rowH < top || yy > bottom)
       continue;
     int pr = touch_pressed(NULL, res_tap, i, 0);
+    Q.finger |= pr;
     phone_press_scale(pr, x, yy, cw, ch);
     if (live)
       phone_wide(&l->items[i], x, yy, cw, ch);
@@ -252,7 +261,7 @@ static void draw_page(void) {
     end = draw_recent(top - Q.page.off);
   else if (!l->n) {
     int retry = search_failed() && (!live || !search_scope_none());
-    const char *m = retry                         ? T("Search is unavailable right now. Try again in a moment")
+    const char *m = retry                         ? search_failed_words()
                     : live && search_scope_none() ? search_scope_none()
                     : !*q                         ? (live ? search_scope_hint() : T("Search your addons and IMDb"))
                     : search_busy()               ? T("Searching…")
