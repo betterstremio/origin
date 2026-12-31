@@ -50,6 +50,40 @@ static Stream mk(const char *name, const char *title, const char *file, double b
 
 int main(void) {
   StreamTags t;
+  /* the sound's channels: those of the format, not the first "9.1" or "2.0" of the name */
+  static const char *const ch[][2] = {
+    { "9.1.1.S05E01.720p.WEB-DL.DDP5.1.H.264", "EAC3 5.1" },
+    { "Film.2160p.DV.P8.1.HDR.TrueHD.7.1.Atmos", "TrueHD Atmos 7.1" },
+    { "Dolby Vision 8.1 TrueHD 7.1", "TrueHD 7.1" },
+    { "2.0.2018.1080p.WEB-DL.DDP5.1", "EAC3 5.1" },
+    { "2.0.2018.1080p.WEB-DL.AAC", "AAC" },
+    { "Film 1080p 5.1 AAC", "AAC 5.1" },
+    { "Film.1080p.DTS-HD.MA.5.1", "DTS-HD MA 5.1" },
+    { "Film.DD+5.1", "EAC3 5.1" },
+    { "Old.Film.1950.FLAC.1.0", "FLAC 1.0" },
+    { "Film.AAC2.0.H.264", "AAC 2.0" },
+    { "Film.DTS.1080p", "DTS" },
+    { "Film 2024 1080p WEB 5.1 AAC \xf0\x9f\x92\xbe 2.1 GB", "AAC 5.1" },
+    { "Film 5.1 DTS \xf0\x9f\x93\xa6 7.1 GB", "DTS 5.1" },
+    { "Film.2024.1080p.WEB.AAC.x264 5.1 GB", "AAC" },
+    { "Film 5.1 4K HDR EAC3", "EAC3 5.1" },
+    { "Film 5.1 8bit x265 AAC", "AAC 5.1" },
+    { "Film 7.1.4 TrueHD Atmos", "TrueHD Atmos 7.1" },
+    { "Film 1080p 5.1.2 Atmos", "Atmos 5.1" },
+    { "9.1.1.S05E01.720p.AAC", "AAC" },
+    { "Movie 1080p AAC ESub 5.1 2.1 GB", "AAC 5.1" },
+    { "Movie 1080p AAC Dual Audio 5.1 1.4 GB", "AAC 5.1" },
+    { "Movie 1080p DD Hindi 5.1 2019", "AC3 5.1" },
+    { "Film.1954.DTS-HD.Master.Audio.5.0", "DTS-HD MA 5.0" },
+    { "Film.1954.DTS-HD.Master.Audio.4.0", "DTS-HD MA 4.0" },
+    { "Movies HD 2.0.2018.1080p.DDP5.1", "EAC3 5.1" },
+    { "Film AAC 2.0 2018", "AAC 2.0" },
+  };
+  for (size_t i = 0; i < sizeof ch / sizeof *ch; i++) {
+    char got[40];
+    best_audio_of(ch[i][0], got, sizeof got);
+    eq(ch[i][0], got, ch[i][1]);
+  }
   /* Torrentio: the quality in the name, the size and seeds in the second line, flags last */
   Stream a =
       mk("[AD+] Torrentio\n4k DV | HDR10+",
