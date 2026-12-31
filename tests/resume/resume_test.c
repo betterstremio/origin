@@ -27,8 +27,16 @@
 
 /* ---- what the code under test takes from the rest of the app ---- */
 uint32_t ACC, ACC2;
+Uint32 SDL_GetTicks(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (Uint32)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
 void SDL_Delay(Uint32 ms) {
   usleep(ms * 1000);
+}
+int plat_mem_total_mb(void) {
+  return 2048;
 }
 int plat_random(void *p, int n) {
   memset(p, 7, (size_t)n);
@@ -36,7 +44,17 @@ int plat_random(void *p, int n) {
 }
 void plat_thread_background(int level) {}
 void usenet_serve(const char *req, int (*snd)(void *ctx, const void *p, size_t n), void *ctx) {}
-int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec) {
+NetJar *net_jar_new(const char *url, const char *headers) {
+  return NULL;
+}
+NetJar *net_jar_ref(NetJar *j) {
+  return j;
+}
+void net_jar_unref(NetJar *j) {}
+void net_jar_keep(NetJar *j) {}
+void net_jar_rest(NetJar *j) {}
+int net_pipe_jar(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec,
+                 NetJar *jar) {
   hs("HTTP/1.1 200 OK\r\n", ud);
   hs("Content-Length: 4\r\n", ud);
   hs("\r\n", ud);

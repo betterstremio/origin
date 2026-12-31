@@ -108,6 +108,22 @@ int net_stream_sync(const char *url, int timeoutMs, NetSink sink, void *ud);
  */
 typedef void (*NetHdrSink)(const char *line, void *ud);
 int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec);
+/* The cookies of one stream (the stream proxy), in memory only: what its answers and their redirects set goes along
+   with its later requests, by each cookie's own domain, path, Secure and date. headers: the addon's own request headers
+   for url; a Cookie there goes with every request to url's host, whatever the answers set, and to no other. The caller
+   has one reference and gives it back with net_jar_unref; any thread */
+typedef struct NetJar NetJar;
+NetJar *net_jar_new(const char *url, const char *headers);
+NetJar *net_jar_ref(NetJar *j);
+void net_jar_unref(NetJar *j);
+/* from now on up to two connections of the stream's requests stay open for its next ones (an HLS stream: a request
+   every few seconds, each of which would greet the server anew) */
+void net_jar_keep(NetJar *j);
+void net_jar_rest(NetJar *j); /* closes those not in use now */
+/* net_pipe_sync with those cookies (jar NULL: none kept). hs is given NULL when the request starts over, on a new
+   connection after a kept one that had died: what it noted of the first try is void */
+int net_pipe_jar(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec,
+                 NetJar *jar);
 
 /* Ranged reads on one kept-alive connection (worker threads only: it blocks). net_range_get reads
    [start, start+len) into *out (malloc'd, *got bytes; a short read returns what came) and the file's

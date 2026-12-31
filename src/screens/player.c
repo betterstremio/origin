@@ -7716,8 +7716,10 @@ static void ext_tick(void) {
     return;
   X.on = 0;
   fprintf(stderr, "[player] back from the other app: %.0f of %.0f s%s\n", pos, d, end ? ", played to the end" : "");
-  if (!P.open)
+  if (!P.open) {
     p2p_player_closed(); /* (the engine's idle clock starts now; a closing player does it as it ends) */
+    hproxy_player_closed();
+  }
   int done = end || (d > 0 && pos > d * 0.95), place = d > 0 && pos > 0;
   if (!sb_live_play(X.it.type, X.it.id, X.vid) && !getenv("SB_PLAY_NOSAVE") && (done || place)) {
     if (place)
@@ -7978,6 +7980,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     if (P.isP2p || P.resolving)
       p2p_player_closed();
     usenet_player_closed();
+    hproxy_player_closed();
     if (P.ytTok)
       trailer_cancel(P.ytTok);
   }
@@ -8957,7 +8960,10 @@ static void finish_close(void) {
 #if defined(__ANDROID__)
   if (!X.on) /* (another app plays the stream: the engine keeps it until that app is done, ext_tick) */
 #endif
+  {
     p2p_player_closed();
+    hproxy_player_closed();
+  }
   usenet_player_closed();
   p2pTok++;
   metaTok++;
