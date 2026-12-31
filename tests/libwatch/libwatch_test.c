@@ -1,6 +1,7 @@
 /* The watched badge of a series whose episode list left memory: the kept answer is asked for every card in every
    frame, so it must not read the library again until the store moves or its next episode airs. And Continue Watching:
-   the series whose next episode is not out yet, after what can be played, until it airs. */
+   the series whose next episode is not out yet, after what can be played, until it airs; and a long history, whose
+   episode lists are asked for in turn without the row being built for each. */
 #include "core/net.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
@@ -13,6 +14,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <SDL2/SDL_timer.h>
 
 static cJSON *lib, *dismissed;
 static const char *cwUpcoming;
@@ -21,6 +23,11 @@ static unsigned serial = 1;
 static int libReads;
 static NetCb pendCb;
 static void *pendUd;
+static double nowS;
+static Uint32 ticks = 1000;
+Uint32 SDL_GetTicks(void) {
+  return ticks;
+}
 cJSON *store_branch(const char *key, int create) {
   (void)create;
   if (!strcmp(key, "lib")) {
@@ -97,11 +104,17 @@ unsigned iptv_meta_rev(void) {
 const char *T(const char *en) {
   return en;
 }
-double app_now(void) {
-  return 0;
+/* the app's clock (run.sh: -Dtime=t_time), moved forward by a test */
+static time_t shift;
+time_t t_time(time_t *out) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  if (out)
+    *out = ts.tv_sec + shift;
+  return ts.tv_sec + shift;
 }
-Uint32 SDL_GetTicks(void) {
-  return 0;
+double app_now(void) {
+  return nowS;
 }
 void audiolang_alias(const char *id, const char *imdb) {
   (void)id;
@@ -118,6 +131,12 @@ int cache_known(const char *key, long maxAge) {
   (void)key;
   (void)maxAge;
   return 0;
+}
+unsigned char *cache_read(const char *key, long maxAge, size_t *n) {
+  (void)key;
+  (void)maxAge;
+  (void)n;
+  return NULL;
 }
 void cache_write(const char *key, const unsigned char *data, size_t n) {
   (void)key;
@@ -136,10 +155,23 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
   pendUd = ud;
   return 1;
 }
+/* what Up next asked for, in order */
+static struct {
+  char id[16];
+  NetCb cb;
+  void *ud;
+} lined[80];
+static int nLined, nAnswered;
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
   (void)timeoutMs;
   (void)maxBody;
-  return net_get(url, cb, ud);
+  net_get(url, cb, ud);
+  if (nLined < 80) {
+    snprintf(lined[nLined].id, sizeof lined[0].id, "%.9s", strrchr(url, '/') + 1);
+    lined[nLined].cb = cb;
+    lined[nLined++].ud = ud;
+  }
+  return 1;
 }
 unsigned net_file(const char *path, NetCb cb, void *ud) {
   (void)path;
@@ -198,6 +230,40 @@ static void long_series(void) {
   assert(lib_series_watched(l, videos));
   lib_set_series_aired(l, videos, 0);
   assert(!sb_watched_bits_any(cJSON_GetObjectItem(s, "watched")->valuestring));
+  cJSON_Delete(l);
+  cJSON_Delete(videos);
+}
+
+/* a download seen without a network: its show's list of episodes may be nowhere, and the mark is kept all the same */
+static void one_episode(void) {
+  const char *text = "{\"id\":\"tt8:1:1\",\"season\":1,\"episode\":1,\"released\":\"2020-01-01T00:00:00.000Z\"},"
+                     "{\"id\":\"tt8:1:2\",\"season\":1,\"episode\":2,\"released\":\"2020-01-08T00:00:00.000Z\"},"
+                     "{\"id\":\"tt8:1:3\",\"season\":1,\"episode\":3,\"released\":\"2020-01-15T00:00:00.000Z\"}";
+  char b[1024];
+  snprintf(b, sizeof b, "[%s]", text);
+  cJSON *videos = cJSON_Parse(b);
+  int f[3] = { 1, 0, 0 };
+  char *bits = sb_watched_bits(videos, f);
+  cJSON *l =
+      cJSON_Parse("{\"_id\":\"tt8\",\"type\":\"series\",\"state\":{\"video_id\":\"tt8:1:2\",\"timeOffset\":9000}}");
+  cJSON *s = cJSON_GetObjectItem(l, "state");
+  cJSON_AddStringToObject(s, "watched", bits);
+  free(bits);
+  assert(lib_watched_at(l) == 0);
+  lib_set_ep_watched(l, "tt8:1:2", 1, 2);
+  lib_set_ep_watched(l, "tt8:1:2", 1, 2);
+  assert(cJSON_GetArraySize(cJSON_GetObjectItem(s, "watchedEpisodes")) == 1);
+  assert(cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  assert(time(NULL) * 1000.0 - lib_watched_at(l) < 5000);
+  lib_ep_watched_map(l, videos, f);
+  assert(f[0] && f[1] && !f[2]); /* beside what the account had */
+  /* with the list at hand it goes where the other apps read it, and takes the noted one along */
+  load_meta("tt8", text);
+  lib_set_ep_watched(l, "tt8:1:3", 1, 3);
+  assert(!cJSON_GetObjectItem(s, "watchedEpisodes"));
+  memset(f, 0, sizeof f);
+  lib_ep_watched_map(l, videos, f);
+  assert(f[0] && f[1] && f[2]);
   cJSON_Delete(l);
   cJSON_Delete(videos);
 }
@@ -297,9 +363,97 @@ static void upcoming(void) {
   cJSON_ReplaceItemInObject(ch, "type", cJSON_CreateString("movie"));
   assert(!lib_fits(ch));
   cJSON_Delete(ch);
+  /* ... until it is put back */
+  assert(!lib_cw_put_back("ttb", 0) && lib_cw_put_back("tta", 1));
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  assert(lib_cw_put_back("tta", 0) && !lib_cw_put_back("tta", 1) && !lib_cw_put_back("none", 0));
+  assert(strstr(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "[tta]"));
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
+}
+/* 60 series finished lately, none of their lists in memory (which holds 40) */
+static void long_history(void) {
+  enum { N = 60 };
+  char b[1024], id[16], seen[40];
+  lib = cJSON_CreateObject();
+  for (int i = 0; i < N; i++) {
+    time_t t = time(NULL) - 100 * (i + 1);
+    strftime(seen, sizeof seen, "%Y-%m-%dT%H:%M:%S.000Z", gmtime(&t));
+    snprintf(id, sizeof id, "tt%07d", 5000 + i);
+    snprintf(b, sizeof b,
+             "{\"_id\":\"%s\",\"type\":\"series\",\"name\":\"%s\",\"state\":{\"lastWatched\":\"%s\",\"timeOffset\":0,"
+             "\"duration\":1000,\"video_id\":\"%s:1:1\",\"watchedEpisodes\":[\"%s:1:1\"]}}",
+             id, id, seen, id, id);
+    cJSON_AddItemToObject(lib, id, cJSON_Parse(b));
+  }
+  lib_invalidate();
+  ItemList l = { 0 };
+  nLined = cwStale = 0;
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 0 && nLined == 2 && !cwStale);
+  free(l.items);
+  while (nAnswered < nLined) {
+    const char *s = lined[nAnswered].id;
+    snprintf(id, sizeof id, "tt%07d", 5000 + nAnswered);
+    assert(!strcmp(s, id)); /* the one watched last first, each once */
+    snprintf(b, sizeof b,
+             "{\"meta\":{\"id\":\"%s\",\"type\":\"series\",\"videos\":[{\"id\":\"%s:1:1\",\"season\":1,\"episode\":1,"
+             "\"released\":\"2020-01-01T00:00:00.000Z\"},{\"id\":\"%s:1:2\",\"season\":1,\"episode\":2,\"released\":"
+             "\"2020-01-08T00:00:00.000Z\"}]}}",
+             s, s, s);
+    int none = nAnswered == 7; /* (its addon has no list of it) */
+    if (nAnswered == 30)
+      ticks += 300;
+    lined[nAnswered].cb(none ? 404 : 200, (const unsigned char *)b, none ? 0 : strlen(b), lined[nAnswered].ud);
+    nAnswered++;
+    assert(nLined - nAnswered == (N - nAnswered < 2 ? N - nAnswered : 2)); /* two at a time, without a build between */
+    /* the row is told at the first answer, 300 ms on, and at the end */
+    assert(cwStale == 1 + (nAnswered > 30) + (nAnswered == N));
+  }
+  assert(nLined == N);
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == N - 1 && nLined == N && cwStale == 3);
+  for (int i = 0; i < l.n; i++) {
+    snprintf(id, sizeof id, "tt%07d", 5000 + i + (i >= 7));
+    assert(!strcmp(l.items[i].id, id) && l.items[i].upEp == 2);
+  }
+  free(l.items);
+  cJSON_Delete(lib);
+  lib = NULL;
+}
+/* the network comes after the app: a series whose list nobody answered is asked for again soon, and the row is built
+   again for it; one that an addon has no list of is not */
+static void late_network(void) {
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cw_series("ttn", 100, time(NULL) - 86400);
+  for (int i = 200; i < 242; i++) { /* (its list out of memory) */
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    load_meta(id, "");
+  }
+  lib_invalidate();
+  static const int wait[] = { 30, 60, 120, 240, 480, 600, 600 };
+  for (int i = 0; i < 7; i++) {
+    pendCb = NULL;
+    assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+    pendCb(i == 1 ? 503 : 0, NULL, 0, pendUd);
+    pendCb = NULL;
+    cwStale = 0;
+    shift += wait[i] - 2;
+    lib_cw_tick();
+    assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
+    shift += 3;
+    lib_cw_tick();
+    assert(cwStale == 1);
+  }
+  assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+  static const char none[] = "{\"meta\":{}}";
+  pendCb(200, (const unsigned char *)none, sizeof none - 1, pendUd);
+  pendCb = NULL;
+  cwStale = 0;
+  shift += 590;
+  lib_cw_tick();
+  assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
 }
 /* a channel whose id is a whole address, with a place another app of the account kept (its video is the channel
    itself): it plays from Continue Watching as from its row, stays out when taken out, and what is kept has the real id
@@ -375,6 +529,11 @@ int main(void) {
     load_meta(id, "");
   }
   assert(caught() == 1); /* the kept answer */
+  const cJSON *l = cJSON_GetObjectItem(lib, "tt0000001");
+  assert(lib_series_known(l)); /* and My List does not ask for its list again, for six hours */
+  nowS = 6 * 3600 + 1;
+  assert(!lib_series_known(l));
+  nowS = 0;
   int reads = libReads;
   for (int i = 0; i < 100; i++)
     assert(caught() == 1);
@@ -385,11 +544,15 @@ int main(void) {
   cJSON *st = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt0000001"), "state");
   cJSON_DeleteItemFromArray(cJSON_GetObjectItem(st, "watchedEpisodes"), 1);
   serial++;
-  assert(caught() == 0);
+  assert(caught() == 0 && !lib_series_known(l));
   /* kept again, then its next episode airs: the kept answer no longer holds */
   cJSON_AddItemToArray(cJSON_GetObjectItem(st, "watchedEpisodes"), cJSON_CreateString("tt0000001:1:2"));
   serial++;
+  unsigned before = sb_meta_version();
+  const char *came[40];
   load_meta("tt0000001", videos);
+  assert(sb_meta_newer(before, "series", came, 40) == 1 && !strcmp(came[0], "tt0000001"));
+  assert(!sb_meta_newer(before, "movie", came, 40) && !sb_meta_newer(sb_meta_version(), "series", came, 40));
   assert(caught() == 1);
   for (int i = 2; i < 42; i++) {
     char id[16];
@@ -399,11 +562,17 @@ int main(void) {
   assert(caught() == 1);
   while (time(NULL) <= at)
     sleep(1);
-  assert(caught() == 0);
+  assert(caught() == 0 && !lib_series_known(l));
+  cJSON *none = cJSON_Parse("{\"_id\":\"tt0000077\",\"state\":{\"watched\":\"\"}}");
+  assert(lib_series_known(none)); /* no episode seen: no list says otherwise */
+  cJSON_Delete(none);
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
-  upcoming();
+  one_episode();
+  late_network();
+  long_history();
+  upcoming(); /* (leaves an ask without its answer) */
   puts("library watched badge passed");
   return 0;
 }
