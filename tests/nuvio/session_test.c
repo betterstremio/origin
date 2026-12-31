@@ -4,10 +4,23 @@
 #include "core/nuvio.h"
 #include "core/store.h"
 #include "core/stremio.h"
+#include "core/sync.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
+
+/* run.sh builds all of it with this clock */
+static time_t ahead;
+time_t time(time_t *out) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  if (out)
+    *out = tv.tv_sec + ahead;
+  return tv.tv_sec + ahead;
+}
 
 static int fails;
 #define CHECK(c)                                          \
@@ -78,6 +91,34 @@ void recs_account_changed(void) {}
 void sb_account_moved(void) {}
 const char *sb_auth_key(void) {
   return store_get("authKey", NULL);
+}
+
+static cJSON *lib;
+cJSON *lib_all(void) {
+  return lib;
+}
+cJSON *lib_get(const char *id) {
+  return cJSON_GetObjectItemCaseSensitive(lib, id);
+}
+unsigned lib_version(void) {
+  return 1;
+}
+void lib_commit(void) {}
+int iptv_is_id(const char *id) {
+  (void)id;
+  return 0;
+}
+static int playing;
+int player_open(void) {
+  return playing;
+}
+void sync_addons_again(void) {}
+static int metas; /* titles the addons were asked about: none of them knows any */
+void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
+  (void)type;
+  (void)id;
+  metas++;
+  cb(NULL, ud);
 }
 
 static int ok, answered;
@@ -208,6 +249,46 @@ static void two_accounts(void) {
   CHECK(!strcmp(store_get("recsLang2", ""), "ml") && cJSON_GetArraySize(store_node("nvHomeCats")) == 1);
 }
 
+/* titles no addon has a name for: asked about once, not at every sync */
+static int synced(void) {
+  int was = metas;
+  nv_sync_library(NULL, NULL);
+  answer("sync_pull_library", 200, "[]");
+  answer("sync_pull_watch_progress", 200, "[]");
+  answer("sync_pull_watched_items", 200, "[]");
+  for (int i = 0; i < 400; i++) {
+    nv_tick();
+    SDL_Delay(1);
+  }
+  while (nq) /* (what goes up) */
+    answer("", 200, "[]");
+  return metas - was;
+}
+static void no_names(void) {
+  sign_in("cid", 3600);
+  store_set("nvProfile", "1");
+  lib = cJSON_Parse("{\"tt1\":{\"_id\":\"tt1\",\"type\":\"movie\"},\"tt2\":{\"_id\":\"tt2\",\"type\":\"series\"},"
+                    "\"tt3\":{\"_id\":\"tt3\",\"type\":\"movie\",\"name\":\"Known\"},"
+                    "\"addon:0123456789abcdef0123456789abcdef0123456789abcdef-a\":"
+                    "{\"_id\":\"addon:0123456789abcdef0123456789abcdef0123456789abcdef-a\",\"type\":\"movie\"}}");
+  playing = 1;
+  CHECK(synced() == 0); /* (not beside a film) */
+  playing = 0;
+  CHECK(synced() == 3);
+  CHECK(synced() == 0);
+  nv_names_again();
+  CHECK(synced() == 3);
+}
+/* how often the library is asked for while nobody presses a key */
+static void left_alone(void) {
+  int far = 0;
+  CHECK(!sync_idle_due(&far, 239, 100, 0) && sync_idle_due(&far, 240, 100, 0));
+  CHECK(!sync_idle_due(&far, 240, 5, 0)); /* (in the middle of a move) */
+  CHECK(!sync_idle_due(&far, 240, 901, 0) && sync_idle_due(&far, 1800, 1900, 0));
+  CHECK(sync_idle_due(&far, 600, 0, 0) && !sync_idle_due(&far, 1, 1, 0)); /* somebody is back */
+  CHECK(!sync_idle_due(&far, 100, 901, 0) && !sync_idle_due(&far, 101, 0, 0) && sync_idle_due(&far, 240, 100, 0));
+  CHECK(!sync_idle_due(&far, 7200, 7000, 1) && sync_idle_due(&far, 7201, 7001, 0)); /* a film, and its end */
+}
 /* the sign-in page left open while the device sleeps: the session behind its code ends, and the page gets a new one */
 static char said[80];
 static void on_qr(int good, const char *err, void *ud) {
@@ -244,6 +325,17 @@ static void code_left_open(void) {
   CHECK(!strcmp(polled(200, PENDING), "pending"));
   CHECK(!strcmp(polled(403, NO), "expired")); /* (it had been good) */
   CHECK(!strcmp(polled(200, PENDING), "pending"));
+  CHECK(!strcmp(polled(403, "<html>Attention</html>"), "network")); /* (a filter's page) */
+  /* asleep again before the new code's first answer: it is replaced too, after a minute at the latest */
+  CHECK(!strcmp(polled(401, NO), "expired"));
+  code_shown("anon3", "U3");
+  CHECK(!strcmp(polled(401, NO), "network"));
+  ahead += 3600;
+  CHECK(!strcmp(polled(401, NO), "expired"));
+  code_shown("anon4", "U4");
+  CHECK(!strcmp(polled(401, NO), "network"));
+  ahead -= 7200; /* (the clock put right) */
+  CHECK(!strcmp(polled(401, NO), "expired"));
 }
 
 int main(int argc, char **argv) {
@@ -256,6 +348,8 @@ int main(int argc, char **argv) {
   two_accounts();
   code_left_open();
   CHECK(nq == 0);
+  no_names();
+  left_alone();
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails != 0;
 }

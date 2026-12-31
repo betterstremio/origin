@@ -601,6 +601,7 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   S.open = 1;
   S.closing = 0;
   S.zone = 0;
+  sheet.light = 1;
   app_overlay = &sheet;
   /* from closed: it slides in once with its glass baked; reopened mid-close: the slide just turns back */
   if (cur < 0.01f) {
@@ -619,8 +620,9 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   tween_to(&S.x, 0, 0.26f, EASE_CSS_EASEOUT);
   snprintf(S.title, sizeof S.title, "%s", title ? title : "");
   snprintf(S.ep, sizeof S.ep, "%s", epLabel ? epLabel : "");
-  /* minimised and reopened: keep the results (and the focus) instead of asking every addon again */
-  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < 600) {
+  /* minimised and reopened: keep the results (and the focus) instead of asking every addon again. A channel's or a
+     match's change by the minute (a link that has gone, one more as it begins): only for a moment */
+  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < (sb_live_play(type, id, vid) ? 60 : 600)) {
     for (int g = 0; g < S.ng; g++)
       S.groups[g].bestOk = 0; /* (what the TV plays or the settings may have changed since: scored again) */
     if (langs_refresh())
@@ -678,7 +680,7 @@ static void play(int i) {
     return;
   }
   if (S.kind[i] != R_PLAIN) /* the last played and the best rows: chosen by the app, a failure moves on by itself */
-    app_play_auto(s, S.type, S.id, S.vid, 0);
+    S.kind[i] == R_BEST ? app_play_best(s, S.type, S.id, S.vid) : app_play_auto(s, S.type, S.id, S.vid, 0);
   else {
     Stream c = *s;
     c.picked = 1;
@@ -1369,7 +1371,7 @@ static void draw(void) {
     if (is_ep_list()) {
       Item it = ep_item();
       int on = lib_is_marked_watched(&it), f = S.zone == 2;
-      const char *lb = T(on ? "Watched" : "Mark as watched"); /* its Watched pill */
+      const char *lb = on ? Tn("Watched", 1) : T("Mark as watched"); /* its Watched pill */
       float th = text_line_height(24), h = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22,
             px = rtl ? lx - ew - 20 - w : lx + ew + 20, py = y + th / 2 - h / 2, nx = f ? nudge_x(&S.nudge) : 0;
       hit_add(px, py, w, h, NULL, ep_act, 0, 0);

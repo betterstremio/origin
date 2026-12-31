@@ -55,7 +55,7 @@
 
 /* ---- what is on ---- */
 #define NSHOW 24
-#define NCACHE 64
+#define NCACHE 96
 typedef struct {
   char id[64];
   unsigned stamp, use;
@@ -101,6 +101,7 @@ static const Shows *shows_of(const Item *it, time_t now) {
     e = old;
     snprintf(e->id, sizeof e->id, "%s", it->id);
     e->stamp = ~st;
+    e->n = 0;
   }
   e->use = ++useClock;
   if (fillFrame != gfx_frame()) {
@@ -110,7 +111,16 @@ static const Shows *shows_of(const Item *it, time_t now) {
   if (e->stamp != st && (fresh || fills < 4)) { /* (a minute gone by: the page's cards in turn, not all in one frame) */
     fills++;
     e->stamp = st;
-    e->n = live_fill_shows(it, now, e->s, NSHOW);
+    if (iptv_is_id(it->id) || sb_meta_cached(it->type, it->id))
+      e->n = live_fill_shows(it, now, e->s, NSHOW);
+    else { /* (the details of few titles stay in memory: what they said of this channel is still true, less what ended)
+            */
+      int n = 0;
+      for (int i = 0; i < e->n; i++)
+        if (e->s[i].stop > now)
+          e->s[n++] = e->s[i];
+      e->n = n;
+    }
   }
   return e;
 }
