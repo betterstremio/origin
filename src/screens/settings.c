@@ -23,6 +23,7 @@
 #include "core/discord.h"
 #include "core/store.h"
 #include "core/lanstream.h"
+#include "core/p2p.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
 #include "core/video.h"
@@ -531,7 +532,7 @@ static Setting searchS[2]; /* where the results come from (with two sources or m
 static Setting langS[2];
 /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server, the Usenet provider, remove it;
    then the Live TV playlists, and the rows that add one, fetch them again) */
-static Setting keyS[9 + 2 * IPTV_MAX_LISTS + 4];
+static Setting keyS[10 + 2 * IPTV_MAX_LISTS + 4];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -1212,6 +1213,9 @@ static int keys_opts(void) {
   const char *server = store_get("lanStream", "");
   set_act(&keyS[n++], "__lanStream", "Streaming server",
           *server ? server : "Use a Stremio server on your local network for torrents");
+  if (*server && p2p_own_engine())
+    set_s(&keyS[n++], "lanStreamOwn", "Play without the server when it is away",
+          "Torrents then play on this device alone, and their peers see its address", OO, 2, "false");
   static char usenetDs[300]; /* the provider's host, never its sign-in */
   char host[160];
   int un = usenet_provider_label(host, sizeof host);
@@ -2988,10 +2992,10 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) || !strcmp(o->k, "lanStreamOwn") ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
-     does not say what it does) */
+     does not say what it does; torrents without the server: who then sees this device) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;

@@ -86,7 +86,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   ones), the DHT and other devices on your local network. Peers and trackers see your IP address and what is being
   downloaded, and Origin uploads pieces to other peers while it plays. If you set Settings > Keys > Streaming server,
   Origin asks that Stremio server on your local network for the video instead, over plain HTTP. The request holds the
-  torrent's hash, the file's number and any trackers the addon gave.
+  torrent's hash, the file's number and any trackers the addon gave. When that server does not answer, nothing plays,
+  unless you switch on "Play without the server when it is away": Origin then finds peers itself, as above.
 - **Usenet (NZB) streams.** When you play an NZB source from an addon, Origin downloads the NZB file from the address
   the addon gave and then the release's posts from your Usenet provider (Settings > Keys), or from the servers the addon
   named, signing in with that account. The provider sees your IP address and which posts are read. Nothing is uploaded.

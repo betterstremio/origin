@@ -1,0 +1,5 @@
+{
+ "The streaming server does not answer. The torrent plays without it": "Le serveur de streaming ne répond pas. Le torrent est lu sans lui",
+ "Play without the server when it is away": "Lire sans le serveur quand il est injoignable",
+ "Torrents then play on this device alone, and their peers see its address": "Les torrents sont alors lus par cet appareil seul, et les pairs voient son adresse"
+}
