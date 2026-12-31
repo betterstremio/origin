@@ -87,7 +87,7 @@ static void chips(float y) {
 }
 static void draw_page(void) {
   const ItemList *l = cat_items();
-  float bottom = phone_bottom(), y = phone_content_top(), W = SB_W - 2 * PH_M;
+  float bottom = phone_bottom(), y = phone_top_inset(), W = SB_W - 2 * PH_M; /* (no tabs over this page) */
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   text_draw(cat_title(), 60, y + PH_TOPBAR / 2 - text_line_height(20) / 2.0f, 20, 800, PH_TXT, -0.3f, SB_W - 76,
             ALIGN_LEFT);
