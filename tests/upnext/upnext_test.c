@@ -759,65 +759,6 @@ static void test_countdown(void) {
   tzset();
 }
 
-/* the title pages' seasons: "1:3 1:3b | 0:x" as the list gives them */
-static const char *seasons_of(const cJSON *videos) {
-  static char out[4096];
-  Season *l;
-  int n = sb_seasons_make(videos, &l);
-  out[0] = 0;
-  for (int i = 0; i < n; i++) {
-    size_t at = strlen(out);
-    snprintf(out + at, sizeof out - at, "%s%d:", i ? " | " : "", l[i].n);
-    for (int e = 0; e < l[i].neps; e++) {
-      at = strlen(out);
-      snprintf(out + at, sizeof out - at, " %s", js_str(l[i].eps[e], "id", ""));
-    }
-  }
-  sb_seasons_free(l, n);
-  return out;
-}
-static void test_seasons(void) {
-  cJSON *v = cJSON_Parse("[{\"id\":\"s\",\"season\":0,\"episode\":1},{\"id\":\"b2\",\"season\":2,\"episode\":2},"
-                         "{\"id\":\"b1\",\"season\":2,\"number\":1},{\"id\":\"a\",\"season\":1,\"episode\":1},"
-                         "{\"id\":\"none\"},{\"id\":\"b2again\",\"season\":2,\"episode\":2}]");
-  int s, e;
-  CHECK(!strcmp(seasons_of(v), "1: a | 2: b1 b2 b2again | 0: none s"), "seasons: %s", seasons_of(v));
-  CHECK(!sb_list_no_seasons(v), "a list with seasons");
-  sb_episode_numbers(v, cJSON_GetArrayItem(v, 2), &s, &e);
-  CHECK(s == 2 && e == 1, "its own numbers: %d %d", s, e);
-  cJSON_Delete(v);
-  /* names alone: season 1, as listed (qsort moves equal ones from about ten on) */
-  char want[1024] = "1:";
-  v = cJSON_CreateArray();
-  for (int i = 1; i <= 100; i++) {
-    char id[16];
-    snprintf(id, sizeof id, "p%d", i);
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "id", id);
-    cJSON_AddItemToArray(v, o);
-    snprintf(want + strlen(want), sizeof want - strlen(want), " %s", id);
-  }
-  CHECK(sb_list_no_seasons(v), "a list without seasons");
-  CHECK(!strcmp(seasons_of(v), want), "names alone: %s", seasons_of(v));
-  sb_episode_numbers(v, cJSON_GetArrayItem(v, 6), &s, &e);
-  CHECK(s == 1 && e == 7, "its place: %d %d", s, e);
-  cJSON_Delete(v);
-  /* more seasons than a page used to hold */
-  v = cJSON_CreateArray();
-  for (int i = 99; i >= 0; i--) {
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddNumberToObject(o, "season", i);
-    cJSON_AddItemToArray(v, o);
-  }
-  Season *l;
-  int n = sb_seasons_make(v, &l);
-  CHECK(n == 100 && l[0].n == 1 && l[98].n == 99 && l[99].n == 0, "a hundred seasons: %d", n);
-  sb_seasons_free(l, n);
-  cJSON_Delete(v);
-  CHECK(!sb_seasons_make(NULL, &l) && !l && !sb_list_no_seasons(NULL), "no list");
-  sb_seasons_free(l, 0);
-}
-
 int main(void) {
   static const char *const TBA[] = { "{\"name\":\"TBA\"}",     "{\"title\":\"TBA\"}",
                                      "{\"title\":\" tba 4\"}", "{\"name\":\"Pilot\",\"title\":\"TBA\"}",
@@ -845,7 +786,6 @@ int main(void) {
   test_many_titles();
   test_soon();
   test_countdown();
-  test_seasons();
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails != 0;
 }

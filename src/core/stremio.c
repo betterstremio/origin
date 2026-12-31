@@ -2239,12 +2239,7 @@ typedef struct {
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
-  int answered; /* one of them did, with details or without */
 } MetaReq;
-static int metaSilent;
-int sb_meta_unanswered(void) {
-  return metaSilent;
-}
 static void meta_try(MetaReq *r);
 /* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
    examples answer with) */
@@ -2253,7 +2248,6 @@ static int meta_real(const cJSON *m) {
 }
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
 static void meta_done(MetaReq *r, cJSON *m) {
-  metaSilent = !m && r->nb && !r->answered;
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
   free(r);
@@ -2271,7 +2265,6 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   if (meta_moved(r))
     return;
   cJSON *j = st == 200 ? net_json(b) : NULL;
-  r->answered |= j || st == 404; /* (an error of the server's own, or a login page of the network, is no answer) */
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
   if (!meta_real(m)) {
@@ -2359,7 +2352,6 @@ static void iptv_prime(const char *type, const char *id) {
 }
 /* the addons that describe this id (above), each asked in turn until one answers */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
-  metaSilent = 0;
   if (iptv_is_id(id)) {
     iptv_prime(type, id);
     cb(sb_meta_cached(type, id), ud);
@@ -3327,13 +3319,11 @@ int lib_seen(const cJSON *l) {
 /* an episode that counts for "seen them all": a real season's, not out later (a future date or TBA; one with no date
    counts, as the title page shows it playable). The same rule for the check and for marking a series watched, so the
    two always agree */
-/* a missing season is left out with the specials, unless no video of the list has one: they are its season 1 then
-   (none: sb_list_no_seasons) */
-static int ep_counts(const cJSON *v, int none) {
-  return js_num(v, "season", none) != 0;
-}
-static int ep_aired(const cJSON *v, int none) {
-  return ep_counts(v, none) && !sb_video_unreleased(v);
+static int ep_aired(const cJSON *v) {
+  /* a missing season is left out here too (not only season 0): it is not a special, but it does not count for "seen
+     them all" either, and that is kept as it was */
+  return cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "season")) && !sb_video_special(v) &&
+         !sb_video_unreleased(v);
 }
 int lib_series_watched(const cJSON *l, const cJSON *videos) {
   const cJSON *s = js_obj(l, "state");
@@ -3347,10 +3337,10 @@ int lib_series_watched(const cJSON *l, const cJSON *videos) {
     return 0;
   lib_ep_watched_map(l, videos, flags);
   /* every aired episode watched */
-  int k = 0, n = 0, none = sb_list_no_seasons(videos);
+  int k = 0, n = 0;
   const cJSON *v;
   cJSON_ArrayForEach(v, videos) {
-    if (ep_aired(v, none)) {
+    if (ep_aired(v)) {
       n++;
       if (!flags[k]) {
         n = 0;
@@ -3382,9 +3372,11 @@ int sb_series_ended(const cJSON *meta) {
   if (!meta)
     return -1;
   const cJSON *v;
-  int tba = 0, none = sb_list_no_seasons(js_arr(meta, "videos"));
+  int tba = 0;
   cJSON_ArrayForEach(v, js_arr(meta, "videos")) {
-    if (!ep_counts(v, none) || !sb_video_unreleased(v))
+    /* a missing season is skipped as well as season 0 (kept as it was; see ep_aired) */
+    if (!cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "season")) || sb_video_special(v) ||
+        !sb_video_unreleased(v))
       continue;
     time_t at;
     if (!sb_video_is_tba(v) || (sb_video_release_at(v, &at) && at > time(NULL)))
@@ -3524,11 +3516,12 @@ static WMemo *lib_item_memo_at(const Item *it, const cJSON *node, int known) {
          kept answer is looked at again at once). Specials count for nothing; a TBA with a date counts, as in the
          ended check */
       time_t now0 = time(NULL);
-      int none = sb_list_no_seasons(js_arr(m, "videos"));
       const cJSON *v;
       cJSON_ArrayForEach(v, js_arr(m, "videos")) {
         time_t at;
-        if (ep_counts(v, none) && sb_video_release_at(v, &at) && at > now0 && (!nextAir || (long long)at < nextAir))
+        /* js_num with 0: a missing season is skipped here as well as season 0 (not sb_video_special on purpose) */
+        if (js_num(v, "season", 0) && sb_video_release_at(v, &at) && at > now0 &&
+            (!nextAir || (long long)at < nextAir))
           nextAir = (long long)at;
       }
       if (lib_series_watched(l, js_arr(m, "videos"))) {
@@ -3584,10 +3577,12 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
       cJSON_AddNumberToObject(s, "flaggedWatched", 0);
     }
   }
-  int none = sb_list_no_seasons(videos);
   const cJSON *v;
   cJSON_ArrayForEach(v, videos) {
-    if (!ep_counts(v, none) || (on && !ep_aired(v, none)))
+    /* a missing season is skipped as well as season 0 (not sb_video_special on purpose) */
+    if (!js_num(v, "season", 0))
+      continue;
+    if (on && !ep_aired(v))
       continue;
     ids[n++] = js_str(v, "id", "");
   }

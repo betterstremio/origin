@@ -102,23 +102,19 @@ unsigned net_file(const char *path, NetCb cb, void *ud) {
   return net_get(path, cb, ud);
 }
 static char got[64];
-static int calls, silent;
+static int calls;
 static void on_got(cJSON *m, void *ud) {
   (void)ud;
   const cJSON *n = cJSON_GetObjectItem(m, "name");
   snprintf(got, sizeof got, "%s", !m ? "none" : cJSON_IsString(n) ? n->valuestring : "empty");
-  silent = sb_meta_unanswered();
   calls++;
 }
-static void answer_st(const char *from, int st, const char *body) {
+static void answer(const char *from, const char *body) {
   assert(strstr(pendUrl, from));
   NetCb cb = pendCb;
   pendCb = NULL;
   pendUrl[0] = 0;
-  cb(st, (const unsigned char *)body, strlen(body), pendUd);
-}
-static void answer(const char *from, const char *body) {
-  answer_st(from, 200, body);
+  cb(200, (const unsigned char *)body, strlen(body), pendUd);
 }
 #define EMPTY "{\"meta\":{}}"
 #define FILM "{\"meta\":{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"A film\"}}"
@@ -138,17 +134,6 @@ int main(void) {
   answer("one.test", EMPTY);
   answer("cinemeta", EMPTY);
   assert(calls == 2 && !strcmp(got, "none") && !pendCb && !sb_meta_cached("movie", "tt2"));
-  assert(!silent);
-  /* no connection, or a server that is down: nobody answered; one that says 404 did */
-  sb_meta("movie", "tt4", on_got, NULL);
-  answer_st("one.test", 0, "");
-  answer_st("cinemeta", 502, "");
-  assert(calls == 3 && !strcmp(got, "none") && silent);
-  sb_meta("movie", "tt5", on_got, NULL);
-  answer_st("one.test", 404, "");
-  answer_st("cinemeta", 0, "");
-  assert(calls == 4 && !strcmp(got, "none") && !silent);
-  calls = 2;
   /* an empty answer an older build kept on the disk: not shown, the addons are asked */
   fromDisk = 1;
   sb_meta("movie", "tt3", on_got, NULL);

@@ -32,20 +32,6 @@ int sb_video_release_at(const cJSON *v, time_t *out);
    specials (season 0) after the last season, then those without both numbers by release date. An id listed twice has
    one place. *count: how many places. The caller frees it; NULL: no memory */
 int *sb_video_order(const cJSON *videos, int *count);
-
-/* the title pages' reading of a list: its seasons in order, the specials (season 0, and what has no season among others
-   that do) last; in each, its episodes by number, those with the same number or none as the addon lists them. Where no
-   video has a season (a course, a collection: names alone) they are all season 1 */
-typedef struct {
-  int n; /* 0: the specials */
-  const cJSON **eps;
-  int neps;
-} Season;
-int sb_seasons_make(const cJSON *videos, Season **out); /* how many; 0 (and NULL) for none, or no memory */
-void sb_seasons_free(Season *list, int n);
-int sb_list_no_seasons(const cJSON *videos); /* 1: it has videos, and none with a season */
-/* the numbers to show for a video of the list: its own, else season 1 as above and its place among its season's */
-void sb_episode_numbers(const cJSON *videos, const cJSON *v, int *season, int *episode);
 /* the bitfield string for videos[i] watched as flags[i]; the caller frees it. NULL: no memory */
 char *sb_watched_bits(const cJSON *videos, const int *flags);
 /* flags[i] (zeroed here) for videos[i]: watched per the library item's bitfield, "nvEps" and "watchedEpisodes" */
