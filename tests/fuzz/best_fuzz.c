@@ -109,6 +109,7 @@ int main(int argc, char **argv) {
     o.res = rnd() % 4 * 720;
     o.qmask = rnd() % 16;
     o.stype = rnd() % 3;
+    o.maxGB = rnd() % 3 * 10;
     best_pick_l(p, n, dur, tc, mb, &r, &L);
     best_pick_o(p, n, dur, tc, mb, &r, &L, &o);
     for (int k = 0; k < n; k++) {

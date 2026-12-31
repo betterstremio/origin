@@ -66,6 +66,14 @@ unsigned touch_cutoff_get(void); /* 0: none */
 int touch_cutoff_stale(unsigned stamp);
 void touch_cutoff_retire(unsigned seen);
 void touch_tick(void); /* the long press's clock (from app_tick) */
+/* A mouse or a keyboard joined to the phone or tablet. All three answer 1 when there was something to move:
+     a wheel's notches (or a trackpad's parts of one; dy > 0 is up, dx > 0 is right) move the innermost scroller there,
+     dp move the page in the middle of the screen (down is positive), or a part of what it shows (pages), or to an end;
+     a right button does what a long press there does */
+int touch_wheel(float x, float y, float dx, float dy);
+int touch_scroll(float dp, float pages);
+int touch_scroll_end(int last);
+void touch_menu_at(float x, float y);
 int touch_busy(void); /* a finger is down, or a scroller moves: frames must be drawn */
 void touch_note_moving(void); /* a scroller drawn this frame moves */
 /* the target a resting finger is on (for its pressed look), 0 when none or once the finger has moved off */

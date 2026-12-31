@@ -18,6 +18,7 @@ static int memN;
 typedef struct {
   char name[128], id[16], img[600];
   int state; /* 0 asking, 1 err, 2 found (maybe no photo), 3 settled */
+  int lost; /* settled without IMDb's answer */
 } P;
 static struct {
   P p[MAXN];
@@ -438,6 +439,7 @@ static void stage_free(void) {
   for (int i = 0; i < F.n; i++)
     if (F.p[i].state == 1) { /* (not kept: nobody said there is no photo, the next visit asks again) */
       F.p[i].state = 3;
+      F.p[i].lost = 1;
       if (F.cb)
         F.cb(i, F.p[i].id, "", F.ud);
     }
@@ -454,6 +456,16 @@ void faces_tick(void) {
       F.p[i].img[0] = 0;
     }
   round_start();
+}
+int faces_person(int i, char *id, int cap) {
+  if (i < 0 || i >= F.n)
+    return FACE_LOST;
+  const P *p = &F.p[i];
+  if (p->id[0]) {
+    snprintf(id, (size_t)cap, "%s", p->id);
+    return FACE_KNOWN;
+  }
+  return !p->state ? FACE_ASKING : p->state == 1 || p->lost ? FACE_LOST : FACE_NONE;
 }
 void faces_cancel(void) {
   F.gen++;

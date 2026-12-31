@@ -16,6 +16,11 @@ mkdir -p "$OUT"
   "$ROOT/src/core/subs_charset.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" \
   $(sdl2-config --libs) -lz -lm -lpthread -o "$OUT/subs_parse_test"
 "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) \
+  "$ROOT/tests/subs/list_test.c" "$ROOT/tests/subs/load_stubs.c" "$ROOT/src/core/subs.c" \
+  "$ROOT/src/core/subs_charset.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" \
+  $(sdl2-config --libs) -lz -lm -lpthread -o "$OUT/subs_list_test"
+"$OUT/subs_list_test"
+"${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) \
   "$ROOT/tests/subs/longurl_test.c" "$ROOT/tests/subs/load_stubs.c" "$ROOT/src/core/subs.c" \
   "$ROOT/src/core/subs_charset.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" \
   $(sdl2-config --libs) -lz -lm -lpthread -o "$OUT/subs_longurl_test"

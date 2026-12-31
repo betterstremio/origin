@@ -1282,6 +1282,8 @@ int main(int argc, char **argv) {
             continue;
         }
 #endif
+        if (form_touch() && app_touch_key(e.key.keysym.sym, e.key.keysym.mod, e.type == SDL_KEYDOWN))
+          continue; /* a keyboard joined to a tablet: it scrolls the page */
         if (e.type == SDL_KEYDOWN && profiles_pin_up() && !SDL_IsTextInputActive()) {
           /* a remote's number keys (a keyboard that types sends its digits as text) */
           SDL_Keycode ks = e.key.keysym.sym;
@@ -1408,10 +1410,8 @@ int main(int argc, char **argv) {
         else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT && mouseFinger) {
           mouseFinger = 0;
           touch_up(x, y);
-        } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) {
-          app_key(K_BACK, 1, 0);
-          app_key(K_BACK, 0, 0);
-        }
+        } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT)
+          app_touch_menu(x, y); /* the card's menu, as a long press; not Back: a stray one would leave the page */
       } else if (script && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP ||
                             e.type == SDL_MOUSEWHEEL)) {
       } /* a scripted run: the real mouse stays out */
@@ -1468,6 +1468,14 @@ int main(int argc, char **argv) {
         if (e.button.button == SDL_BUTTON_LEFT)
           app_pointer_button(e.type == SDL_MOUSEBUTTONDOWN, x, y);
       } else if (e.type == SDL_MOUSEWHEEL) {
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+        if (form_touch()) { /* a mouse or a trackpad joined to a tablet: the page under it scrolls */
+          float tx, ty;
+          to_layout(win, e.wheel.mouseX, e.wheel.mouseY, &tx, &ty);
+          if (app_touch_wheel(e.wheel.preciseX, e.wheel.preciseY, tx, ty, (SDL_GetModState() & KMOD_SHIFT) != 0))
+            continue;
+        }
+#endif
 #if SB_WINDOWED
         float wx = e.wheel.preciseX, wy = e.wheel.preciseY;
 #if !SB_WHEEL_SYSTEM_DIRECTION
@@ -1548,6 +1556,26 @@ int main(int argc, char **argv) {
         desktop_rate(win);
 #endif
     }
+#if SB_WINDOWED
+    { /* the events of the time away were dropped: a screen unplugged then may have changed the window's size (or its
+         density), and the monitor's rate */
+      static int wasAway;
+      int away = app_away(), gw, gh;
+      if (wasAway && !away) {
+        GL_SIZE(win, &gw, &gh);
+        if (gw > 0 && gh > 0 && (gw != dw || gh != dh)) {
+          fprintf(stderr, "[win] resized while away: drawable %dx%d, drawing %dx%d\n", gw, gh, dw, dh);
+          dw = gw;
+          dh = gh;
+          gfx_resize(dw, dh);
+          applog_display(dw, dh, memMb);
+          form_safe_refresh();
+        }
+        desktop_rate(win);
+      }
+      wasAway = away;
+    }
+#endif
     if (!app_away())
       touch_cutoff_retire(cutoffSeen); /* the queue is read: later touches are new, whatever the clock says */
 #if SB_REMOTE_PAD
@@ -1594,7 +1622,7 @@ int main(int argc, char **argv) {
       app_away_set(0); /* SAM can answer before focus loss; SDL focus is the final webOS backstop */
     sync_away_tick();
 #endif
-    if (app_away()) {
+    if (app_away() && !app_away_ticks()) {
 #if SB_WATCH_NEXT
       watchnext_tick(1); /* (the film's last place: SDL stops this thread soon) */
 #endif
@@ -1642,7 +1670,7 @@ int main(int argc, char **argv) {
 #if SB_WINDOWED
     if (plat_text_input() && !SDL_IsTextInputActive())
       SDL_StartTextInput(); /* (the sign-in page stops it when a field closes) */
-    if (!curHid && player_open() && SDL_GetTicks() - ptrMovedAt > 2500) {
+    if (!curHid && !app_away() && player_open() && SDL_GetTicks() - ptrMovedAt > 2500) {
       curHid = 1;
       SDL_ShowCursor(SDL_DISABLE);
       app_pointer_system(0);
@@ -1813,7 +1841,7 @@ int main(int argc, char **argv) {
        nothing pressed for 1.5 s; a window once it has been left alone for DEEP_IDLE_S, 30 s (on battery
        DEEP_IDLE_BATTERY_S, 10 s: the idle rate above) with no slide coming and no screensaver. Both with no film, or a
        paused one left alone, and no notice on the screen. A TV and a scripted run draw every frame */
-    int covered = 0;
+    int covered = app_away_ticks(); /* (a minimised or hidden desktop window with a film: as a covered one) */
     if (!script && !shot && !stress_on()) {
       static Uint32 lastDraw;
       static unsigned seen, moves;
@@ -1822,7 +1850,7 @@ int main(int argc, char **argv) {
       /* a Mac window nobody can see (covered, on another Space, the display asleep) draws nothing at all, but still
          ticks (below, about 13 times a second): the film plays on and is heard, its place is saved, the next episode
          starts, a P2P stream is paced and a Watch Together room is followed; one frame as soon as some of it shows */
-      if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) && plat_window_occluded(win)) {
+      if (!covered && !(SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) && plat_window_occluded(win)) {
         static Uint32 hidLog;
         if (!hidLog || SDL_GetTicks() - hidLog >= 60000) {
           hidLog = SDL_GetTicks() | 1;
