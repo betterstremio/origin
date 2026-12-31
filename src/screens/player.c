@@ -12794,17 +12794,19 @@ void player_desk_text(const char *t) {
   (void)t;
 #endif
 }
-/* a label's width, kept for each place in the row until its words or the language change */
+/* a label's width, kept for each place in the row until its words, their size or the language change */
 static float ph_lw(int slot, const char *lb) {
   static struct {
     char lb[48];
-    float w;
+    float w, px;
     unsigned gen;
   } c[PH_ACTS + PH_ROWS];
-  if (c[slot].gen != i18n_gen() || strcmp(c[slot].lb, lb)) {
+  float px = ph_px(13);
+  if (c[slot].gen != i18n_gen() || c[slot].px != px || strcmp(c[slot].lb, lb)) {
     c[slot].gen = i18n_gen();
+    c[slot].px = px;
     snprintf(c[slot].lb, sizeof c[slot].lb, "%s", lb);
-    c[slot].w = text_width(lb, ph_px(13), 500, 0);
+    c[slot].w = text_width(lb, px, 500, 0);
   }
   return c[slot].w;
 }

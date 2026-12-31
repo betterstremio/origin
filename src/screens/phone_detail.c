@@ -47,6 +47,8 @@ static struct {
   const cJSON *const *vids;
   int nvids;
   Scroller page, seasons;
+  float placeW, placePart; /* the window's width when last drawn, and how much of the episode under the bar is gone */
+  int placeEp; /* that episode, -1: the page is not down to them */
   int descOpen, locDone, failed;
   int seasonDownload, unwatchedOnly, downloadQuality;
   TmdbWait tw;
@@ -512,6 +514,7 @@ static void enter(const void *pp) {
   memset(&D.tw, 0, sizeof D.tw);
   D.seasonDownload = D.unwatchedOnly = D.downloadQuality = 0;
   scroller_set(&D.page, 0);
+  D.placeW = 0;
   scroller_set(&D.seasons, 0);
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   if (D.p.openStreams) {
@@ -698,8 +701,24 @@ static float episodes_draw(float y, float bottom) {
   }
   float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16, rowH = th + 16 + 44;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  /* the window has another width (a tablet turned): the episodes have another height, and the one under the bar stays
+     there. Not on the player's canvas, as in scroller_limits */
+  float line = phone_top_inset() + PH_TOPBAR, turnTo = -1;
+  int real = gfx_touch_dp() > 0, turned = real && D.placeW > 0 && fabsf(D.placeW - SB_W) > 0.5f, was = D.placeEp;
+  if (real) {
+    D.placeW = SB_W;
+    if (!turned)
+      D.placeEp = -1;
+  }
   for (int e = 0; e < s->neps; e++) {
     const cJSON *v = s->eps[e];
+    float h = *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;
+    if (turned && e == was)
+      turnTo = y + D.page.off + D.placePart * h - line;
+    else if (real && !turned && D.placeEp < 0 && y <= line && y + h > line) {
+      D.placeEp = e;
+      D.placePart = (line - y) / h;
+    }
     if (y + rowH > 0 && y < bottom) {
       int pr = touch_pressed(NULL, ep_tap, D.si, e);
       if (pr)
@@ -747,8 +766,10 @@ static float episodes_draw(float y, float bottom) {
         text_draw_wrapped(ov, CL, y + th + 8, CW, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
       hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
     }
-    y += *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;
+    y += h;
   }
+  if (turnTo >= 0)
+    scroller_set(&D.page, turnTo);
   return y;
 }
 /* a channel has no backdrop: its tile, as the rows draw it (logo on the plate, the name in the band) */
