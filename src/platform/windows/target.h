@@ -53,4 +53,5 @@ const char *win_font_dir(void); /* (plat_win.c: where Windows keeps its fonts) *
 #define SB_FONT_DIR win_font_dir()
 #define SB_FONTS_EXACT 1
 #define SB_FONT_TABLE "fonts_win.h" /* the exact list of system fonts to use, by file name */
+#define SB_HAS_VOICES 1 /* Settings > Audio > Clearer voices: this player folds surround down to stereo itself */
 #endif
