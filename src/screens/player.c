@@ -540,12 +540,25 @@ static struct {
   int httpSt, sizeAns, canNext;
   double errAt;
   int heldOn; /* loaded again while paused: it is held once its picture is there */
+  int wasPaused; /* paused when its picture was last there (after an error the player's state no longer says it) */
   int cutOff; /* handled as an error: 1 its server went away twice at the same place, 2 it ended with nothing played */
   /* pictured: this source's picture has run at least once (a failure after it is not a stream that "didn't play");
      autoNextAt: an auto-picked stream that failed tries the next one by itself then */
   int pictured;
   double autoNextAt;
   int notice; /* this stream was found to be a notice clip, and left for the next one if there is one */
+  /* it had played and its server is not there now, most often as the network is gone: asked every LINE_ASK_S while the
+     failure is on the screen, and the film goes on from lineFrom when it answers (lineSt). goesOn: this stream was
+     playing before and was asked for again, at that second. lineOver: waited for in vain, or refused */
+  double lineFrom, lineAt, lineT0, goesOn;
+  int lineAll; /* nothing at all answers, as the line on the screen says it: OK asks again, another source is no help */
+  unsigned lineReq, lineTok;
+  int lineSt, lineAsked, lineOver;
+  /* its own questions fail too, so a server that is gone alone soon looks like no network at all: somebody else is
+     asked as well. lineElse: 1 that one answered, 0 not known yet */
+  double lineElseAt;
+  int lineElse, lineElseReq;
+  unsigned lineElseTok;
   int lastVw, lastVh;
   float layoutW, layoutH;
   PicRect picture; /* what shows of the picture, on the screen */
@@ -908,6 +921,7 @@ static SleepTimer sleepT;
 static StillThere stillT;
 static double stillIn; /* the last thing done from elsewhere: another device, the media keys, the party */
 static int sleepMissed; /* it went off while the film was paused */
+static void line_end(void);
 void player_away_save(int leaving) {
   if (!P.open || P.closing)
     return;
@@ -915,7 +929,9 @@ void player_away_save(int leaving) {
   if (!leaving && sleep_tick(&sleepT, now_()) == SLEEP_NOW) {
     P.prompt.autoN = P.prompt.ask = 0; /* (no next episode by itself on the return) */
     P.endGoAt = 0;
-    if (s != VID_PAUSED) {
+    if (P.lineFrom > 0) /* (it would start by itself when the connection is back, with nobody there) */
+      line_end();
+    else if (s != VID_PAUSED) {
       video_pause();
       save_progress(1);
     } else
@@ -1088,6 +1104,13 @@ static int one_source(void) { /* a playlist's channel is one address: there is n
    reason, not "No stream suits this TV" */
 static char failSaid[300], failedWhy[300];
 static unsigned failedSess;
+#define LINE_ASK_S 8
+#define LINE_GIVE_UP_S 1800
+#define LINE_ELSE_S 20
+static void line_lost(void);
+static int line_all(void);
+static const char *line_text(void);
+static void play_again(double at);
 static int had_played(void);
 static void fail(const char *t) {
   if (t != failSaid)
@@ -1103,7 +1126,11 @@ static void fail(const char *t) {
     best_skip_link(&P.st); /* OK asks for a fresh link to the same file first */
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
-  int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
+  line_lost();
+  P.lineAll = P.lineFrom > 0 && line_all();
+  if (P.lineFrom > 0)
+    t = line_text();
+  int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES && P.lineFrom <= 0 && !P.lineOver;
   if (P.isTrailer && !P.pictured && !net_link_down())
     autoGo = trailer_refused(P.url) && detail_trailer_more(P.id); /* (the title's next one, by itself) */
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
@@ -1116,6 +1143,7 @@ static void fail(const char *t) {
   else
     snprintf(s, sizeof s, "%s  ·  %s", t,
              autoGo                        ? T("Trying the next stream…  ·  Back: close")
+             : P.lineAll                   ? T("OK: try again  ·  Back: close")
              : P.canNext                   ? T("OK: try the next stream  ·  Back: close")
              : P.st.url[0] && one_source() ? T("OK: try again  ·  Back: close")
                                            : T("Press Back to close"));
@@ -1448,13 +1476,141 @@ static struct {
   double at;
   char url[256];
 } earlyEnd;
-/* this stream's picture has run: in this load, or in the one before it, when it was asked for again as it had ended
-   early (mpv says that of a link that has run out, and only the second load fails), or the last time, when it is the
-   one Resume remembers: a debrid link of yesterday has run out, and the file is as good as it was */
+/* this stream's picture has run: in this load; in one before it, when it was asked for again: by the viewer or as the
+   connection was back (goesOn), or as it had ended early (mpv says that of a link that has run out, and only the
+   second load fails); or the last time, when it is the one Resume remembers: a debrid link of yesterday has run out,
+   and the file is as good as it was */
 static int had_played(void) {
-  return P.pictured || fromMemory ||
+  return P.pictured || P.goesOn > 0 || fromMemory ||
          (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
           !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
+}
+/* fail() with the server's answer known. Only for a film that had played, here or before it was asked again (goesOn):
+   one just opened, or the next source, that finds nobody has not lost a line. A server that answers well was away for a
+   moment only: the film is asked for again at once, unless it stopped at this same place before (that is the file) */
+static int blip_new(double at) {
+  static char vid[80];
+  static double was;
+  if (!P.pictured || P.httpSt >= 400 || (!strcmp(vid, P.vid) && fabs(at - was) < EARLY_END_SAME_SEC))
+    return 0;
+  snprintf(vid, sizeof vid, "%s", P.vid);
+  was = at;
+  return 1;
+}
+static void line_lost(void) {
+  double at = P.pictured ? (P.loadAt > 0 ? P.loadAt : P.lastPos) : P.goesOn;
+  if (!P.lineAsked || !resume_sane(at) || P.isP2p || P.isTrailer || P.downloadKey || live_channel() ||
+      strncmp(P.st.url, "http", 4) || (P.httpSt > 0 && !blip_new(at)))
+    return;
+  P.lineFrom = at;
+  P.lineElse = P.lineElseReq = 0;
+  P.lineElseAt = 0;
+  P.lineT0 = now_();
+  P.lineAt = P.lineT0 + (P.httpSt > 0 ? 1 : LINE_ASK_S);
+}
+static void on_line(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)body;
+  (void)len;
+  if (!P.open || P.lineFrom <= 0 || (unsigned)(uintptr_t)ud != P.lineTok || st < 0)
+    return;
+  P.lineReq = 0;
+  P.lineSt = st;
+  P.lineAt = now_() + LINE_ASK_S;
+}
+static void on_line_else(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)body;
+  (void)len;
+  if (!P.open || P.lineFrom <= 0 || (unsigned)(uintptr_t)ud != P.lineElseTok)
+    return;
+  P.lineElseReq = 0;
+  P.lineElse = st > 0;
+  P.lineElseAt = now_() + LINE_ELSE_S;
+}
+static int line_all(void) { /* nobody answers, as far as is known */
+  return net_link_down() && !P.lineElse;
+}
+static const char *line_text(void) { /* (it is waited for in both cases) */
+  return P.lineElse ? T("The stream’s server didn’t answer") : T("No connection. Playback goes on when it is back");
+}
+static void line_else_tick(void) {
+  static unsigned tok;
+  if (P.lineElseReq || now_() < P.lineElseAt || (!P.lineElse && !net_link_down()))
+    return;
+  P.lineElseTok = ++tok;
+  P.lineElseReq = net_get_bg(CINEMETA "/manifest.json", 8000, on_line_else, (void *)(uintptr_t)P.lineElseTok) != 0;
+  if (!P.lineElseReq)
+    P.lineElseAt = now_() + LINE_ELSE_S;
+}
+/* no longer waited for: the failure says why, and "Try again" is the viewer's */
+static void line_end(void) {
+  P.lineFrom = 0;
+  P.lineAsked = 0;
+  P.lineOver = 1;
+  if (!P.sizeTok) /* (the 4 s ran out: this answer is the one fail_reason() reads) */
+    P.sizeTok = 1;
+  fail(fail_reason());
+}
+/* the keys of the line follow what is known: the first failure can come before it is clear that nothing answers */
+static void line_say(void) {
+  int all = line_all();
+  if (all == P.lineAll)
+    return;
+  P.lineAll = all;
+  if (form_touch()) { /* (its buttons say the rest) */
+    set_status(line_text());
+    return;
+  }
+  char s[400];
+  snprintf(s, sizeof s, "%s  ·  %s", line_text(),
+           all         ? T("OK: try again  ·  Back: close")
+           : P.canNext ? T("OK: try the next stream  ·  Back: close")
+                       : T("Press Back to close"));
+  set_status(s);
+}
+/* OK while nothing answers: asked again now, and still waited for (the next source would only fail as well, and the
+   waiting would be over) */
+static int line_now(void) {
+  if (!P.failed || P.lineFrom <= 0 || !P.lineAll)
+    return 0;
+  P.lineT0 = now_();
+  if (!P.lineReq)
+    P.lineAt = P.lineT0;
+  toast(T("Trying again…"), 1500, NULL);
+  return 1;
+}
+/* 1: the film was asked for again */
+static int line_tick(void) {
+  if (!P.failed || P.closing || P.lineFrom <= 0)
+    return 0;
+  line_else_tick();
+  line_say();
+  int st = P.lineSt;
+  P.lineSt = 0;
+  if (st > 0 && st < 400) {
+    fprintf(stderr, "[player] the stream's server answers again: on from %.0f s\n", P.lineFrom);
+    play_again(P.lineFrom);
+    return 1;
+  }
+  /* (busy, or a server that is only starting again: asked on) */
+  int refused = st >= 400 && st < 500 && st != 408 && st != 429;
+  if (refused || (!P.lineReq && now_() - P.lineT0 >= LINE_GIVE_UP_S)) {
+    fprintf(stderr, "[player] no longer waiting for the stream's server (%d)\n", st);
+    P.httpSt = refused ? st : 0;
+    line_end();
+    return 0;
+  }
+  if (!P.lineReq && now_() >= P.lineAt) {
+    static unsigned tok;
+    char u[SB_URL_MAX];
+    snprintf(u, sizeof u, "%s", P.st.url);
+    if (P.st.hdrs[0] || P.st.rhdrs[0]) /* (asked with the headers it needs) */
+      hproxy_url(P.st.url, P.st.hdrs, P.st.rhdrs, u, sizeof u);
+    P.lineTok = ++tok;
+    P.lineReq = net_size(u, on_line, (void *)(uintptr_t)P.lineTok);
+    if (!P.lineReq)
+      P.lineAt = now_() + LINE_ASK_S;
+  }
+  return 0;
 }
 static double ended_early(void) {
   double d = dur(), at = fmax(video_time(), P.lastPos), cutAt;
@@ -5297,12 +5453,16 @@ static int ph_rate_sync(void);
 /* this stream again from its link, at a place */
 static void play_again(double at) {
   Stream again = P.st;
+  if (at <= 0 && P.goesOn > 0)
+    at = P.goesOn; /* (asked for again before, and no picture came: still the same place) */
+  double on = P.pictured || P.goesOn > 0 ? at : 0;
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
   double delay = P.subDelay; /* (the same file, and the same subtitle by core/trackmem.h) */
-  int held = P.live && paused();
+  int held = (P.live && paused()) || P.wasPaused;
   play_stream(&again, vid, resume_sane(at) ? at : 0);
-  P.heldOn = held;
+  P.heldOn = P.wasPaused = held;
+  P.goesOn = on;
   P.subDelay = delay;
 }
 static int can_play(const Stream *s) {
@@ -7386,6 +7546,8 @@ void player_key(int k, int down) {
     channel_go(k == K_CH_UP ? 1 : -1);
     return;
   }
+  if (k == K_OK && line_now())
+    return;
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
     return;
@@ -7790,7 +7952,7 @@ static void on_size(int st, const unsigned char *body, size_t len, void *ud) {
   if (st <= 0)
     return;
   double b = atof((const char *)body);
-  if (b <= 0)
+  if (b <= 0 || P.isHls) /* (that is the playlist's own) */
     return;
   set_size(b);
 }
@@ -7815,17 +7977,18 @@ static int status_from_reader(void) {
   return 1;
 }
 static void ask_status(void) {
-  if (P.sizeTok || (P.isHls && (SB_WEBOS || !P.liveCh)) || P.isTrailer || P.isP2p || strncmp(P.url, "http", 4))
+  if (P.sizeTok || (P.isHls && SB_WEBOS && !P.pictured) || P.isTrailer || P.isP2p || strncmp(P.url, "http", 4))
     return;
   static unsigned szTok;
   P.sizeTok = ++szTok; /* (what fail_reason() reads as "an http stream whose answer was asked for") */
-  if (!status_from_reader())
+  P.lineAsked = 1;
+  if (P.pictured || !status_from_reader()) /* (of one that played, that answer is from its start) */
     P.sizeReq = net_size(P.url, on_size, (void *)(uintptr_t)P.sizeTok);
 }
 static void status_wait(void) {
   if (!P.sizeTok || P.sizeAns)
     return;
-  if (status_from_reader()) {
+  if (!P.pictured && status_from_reader()) {
     if (P.sizeReq)
       net_cancel(P.sizeReq);
     P.sizeReq = 0;
@@ -10054,7 +10217,9 @@ static void sleep_timer_tick(void) {
   if (what == SLEEP_NOW && P.open && !P.closing) {
     P.prompt.autoN = P.prompt.ask = 0; /* (no next episode by itself over a paused film) */
     P.endGoAt = 0;
-    if (!paused()) {
+    if (P.lineFrom > 0) /* (it would start by itself when the connection is back, with nobody there) */
+      line_end();
+    else if (!paused()) {
       video_pause();
       save_progress(1);
       toast(T("Paused by the sleep timer"), 6000, NULL);
@@ -10124,6 +10289,8 @@ void player_tick(float dt) {
   conv_watch(); /* (a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
+  if (line_tick())
+    return;
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
     if (P.isTrailer) {
       P.autoNextAt = 0;
@@ -10188,6 +10355,8 @@ void player_tick(float dt) {
       start_video();
   }
   VidState vs = video_state();
+  if (P.live && (vs == VID_PLAYING || vs == VID_PAUSED))
+    P.wasPaused = vs == VID_PAUSED;
   if (P.started && !P.failed && !P.pictured && P.cutOff != 2 && video_live()) {
     P.pictured = 1;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */

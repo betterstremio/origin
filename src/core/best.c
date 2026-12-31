@@ -3213,6 +3213,8 @@ void best_skip_link(const Stream *s) {
   if (!s || !s->url[0])
     return;
   unsigned long long f = file_key(s), once = f ^ 0x5bd1e9955bd1e995ull; /* (its first break, kept beside the rest) */
+  if (f && skipped_lately(once) && skipped_lately(url_hash(s->url)))
+    return; /* (the same dead link asked once more, by "Try again": the file's fresh link is still to be tried) */
   if (!f || skipped_lately(once)) {
     best_skip(s);
     return;
