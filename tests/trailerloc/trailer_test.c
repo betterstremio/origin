@@ -269,6 +269,18 @@ int main(void) {
   run(3, 1);
   check("no other trailer at all", "unavailable");
   YOUTUBE("the title's own", "shutbshutb1", 0);
+  wanted = "pob";
+  find(DIRECT(""), "tt1000020");
+  run(3, 1);
+  check("nothing found anywhere: the addon's English address", "http://a/en.mp4");
+  dead = "goneagonea1";
+  for (int i = 0; i < 2; i++) { /* (the second time it is known at once that the other one is gone) */
+    find(
+        "{\"trailers\":[{\"source\":\"goneagonea1\"}],\"trailerStreams\":[{\"url\":\"http://a/en.mp4\",\"lang\":\"en\"}]}",
+        "kitsu:2");
+    run(3, 1);
+    check("YouTube's is gone: the addon's English address", "http://a/en.mp4");
+  }
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
   return fails != 0;
 }
