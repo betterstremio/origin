@@ -479,10 +479,11 @@ public final class SbPlayer {
     // the device's or the app's FFmpeg one, is decoded here: decodeHere), and decoded sound of more than two channels is
     // mixed down to two before the AudioTrack (SbVideo.Stereo, on both sinks). Set by the C side at each load; the sinks
     // read it as each sound output is made, so a change applies from the next film
-    static volatile boolean stereo;
-    public static void setStereo(boolean on) {
-        if (on != stereo) xlog("Stereo sound " + (on ? "on" : "off"));
+    static volatile boolean stereo, voices;   // (voices: Clearer voices, which are made in the stereo mix)
+    public static void setStereo(boolean on, boolean clear) {
+        if (on != stereo || clear != voices) xlog("Stereo sound " + (on ? clear ? "on, voices up" : "on" : "off"));
         stereo = on;
+        voices = clear;
     }
 
     // ---- the TV's refresh rate following the film (Settings > Playback, off by default; TVs only) ----
