@@ -16,6 +16,9 @@ typedef struct {
   int drag, settling;
   float settleT;
 } Scroller;
+/* a page drawn under a film that goes: it is there to be seen, and its rows keep their places (the screen may still be
+   turned as the film had it, and shorter rows would be pulled back) */
+void scroller_still(int on);
 void scroller_limits(Scroller *s, float min, float max); /* each frame, from the content's size (max < min: min) */
 void scroller_tick(Scroller *s, float dt); /* the fling and the spring back: each frame it is drawn */
 int scroller_moving(const Scroller *s);
