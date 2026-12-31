@@ -273,6 +273,7 @@ typedef struct {
   int *pidx;
   long long *skey;
   int n, cap;
+  double longest; /* seconds the longest line lasts */
   AssHdr *hdr;
   int state;
   int total, done;
@@ -929,15 +930,17 @@ static int parse_head(Info *i, cu8 *b, long n) {
 
 /* ---- Cues ---- */
 typedef struct {
+  int trk;
+  long long cl;
+  long rel;
+  long long dur;
+} CuePlace;
+typedef struct {
   Ctx c;
   long long time;
-  struct {
-    int trk;
-    long long cl;
-    long rel;
-    long long dur;
-  } p[8];
-  int np;
+  CuePlace
+      *p; /* one point's places: every track's lines that start then, as many as there are (ffmpeg writes them so) */
+  int np, capp;
   Point *pts;
   int npts, cap;
   ClusterT *cls;
@@ -972,12 +975,18 @@ static int each_cp(void *c_, unsigned id, long d, long long sz, long at) {
     return 0;
   if (id == ID_CUETIME)
     q->time = (long long)read_uint(q->c.b, d, sz);
-  else if (id == ID_CUETRACKPOS && q->np < 8) {
-    q->np++;
-    q->p[q->np - 1].trk = 0;
-    q->p[q->np - 1].cl = -1;
-    q->p[q->np - 1].rel = -1;
-    q->p[q->np - 1].dur = -1;
+  else if (id == ID_CUETRACKPOS) {
+    if (q->np == q->capp) {
+      int cap = q->capp ? q->capp * 2 : 16;
+      CuePlace *g = realloc(q->p, (size_t)cap * sizeof *g);
+      if (!g) {
+        q->oom = 1;
+        return 1; /* (no memory: the walk stops, and load_cues drops the index) */
+      }
+      q->p = g;
+      q->capp = cap;
+    }
+    q->p[q->np++] = (CuePlace){ 0, -1, -1, -1 };
     each(q->c.b, q->c.n, d, d + (long)sz, each_ctp, q);
   }
   return 0;
@@ -1089,6 +1098,7 @@ static int load_cues(MkvSession *s) {
   q.c.info = i;
   q.want = want;
   each(b, n, d, d + (long)sz, each_cues, &q);
+  free(q.p);
   free(b);
   if (q.oom) {
     free(q.pts);
@@ -1423,14 +1433,29 @@ static int text_line(const char *payload, double s, double e, Line *out) {
         continue;
       }
     }
-    if (payload[i] == '<') {
+    size_t tm = payload[i] == '<' ? strspn(payload + i + 1, "0123456789:.") : 0; /* WebVTT's "<00:00:01.500>" */
+    if (payload[i] == '<' && (isalpha((unsigned char)payload[i + 1]) || payload[i + 1] == '/' ||
+                              (tm > 4 && payload[i + 1 + tm] == '>'))) { /* ("a < b" is text, "I <3 you" too) */
       const char *z = strchr(payload + i, '>');
       if (z) {
         i = (size_t)(z - payload) + 1;
         continue;
       }
     }
-    body[o++] = payload[i++];
+    static const struct {
+      const char *name;
+      char c;
+    } ENT[] = { { "&amp;", '&' },  { "&lt;", '<' },   { "&gt;", '>' },
+                { "&quot;", '"' }, { "&#39;", '\'' }, { "&nbsp;", ' ' } };
+    size_t w = 0;
+    for (size_t k = 0; payload[i] == '&' && k < sizeof ENT / sizeof *ENT && !w; k++)
+      if (!strncasecmp(payload + i, ENT[k].name, strlen(ENT[k].name))) {
+        w = strlen(ENT[k].name);
+        body[o++] = ENT[k].c;
+      }
+    if (!w)
+      body[o++] = payload[i++];
+    i += w;
   }
   body[o] = 0;
   char *a = body;
@@ -1637,6 +1662,8 @@ static void ts_add(TState *t, Line *ln, int pidx, long long skey, char *raw) {
   memmove(t->pidx + a + 1, t->pidx + a, (t->n - a) * sizeof *t->pidx);
   memmove(t->skey + a + 1, t->skey + a, (t->n - a) * sizeof *t->skey);
   t->l[a] = *ln;
+  if (ln->e - ln->s > t->longest)
+    t->longest = ln->e - ln->s;
   t->pidx[a] = pidx;
   t->skey[a] = skey;
   if (t->rawOn) {
@@ -1702,7 +1729,7 @@ static void add_line(MkvSession *s, int i, const Block *blk) {
   Line ln;
   char *raw = NULL;
   int ok = t && blk->payload && make_line(s, t, blk, p->t, p->d, &ln, &raw);
-  mark_done(s, i, ok);
+  mark_done(s, i, blk->payload != NULL); /* (a line with no words was read as well) */
   if (ok)
     ts_add(t, &ln, i, 0, raw);
   else
@@ -1801,12 +1828,22 @@ static int pick(MkvSession *s, int *urgent) {
     else
       z = m;
   }
-  int i;
-  for (i = a; i < s->nall && s->all[i].t <= hi; i++)
+  /* what still shows, then what comes, and last the lines before the playhead that are over: after a jump into a busy
+     opening, seconds of them would keep the ones to show now waiting */
+  int i, over = -1;
+  *urgent = 1;
+  for (i = a; i < s->nall && s->all[i].t <= now; i++)
     if (!s->status[i]) {
-      *urgent = 1;
-      return i;
+      if (s->all[i].t + (s->all[i].d >= 0 ? s->all[i].d : 3) > now)
+        return i;
+      if (over < 0)
+        over = i;
     }
+  for (; i < s->nall && s->all[i].t <= hi; i++)
+    if (!s->status[i])
+      return i;
+  if (over >= 0)
+    return over;
   *urgent = 0;
   if (s->p2p || s->sel < 0)
     return -1;
@@ -1826,7 +1863,7 @@ static int group(MkvSession *s, int i, int *g) {
   int n = 0;
   g[n++] = i;
   Point *p0 = &s->all[i];
-  for (int dir = -1; dir <= 1; dir += 2)
+  for (int dir = 1; dir >= -1; dir -= 2) /* (what comes next first: a busy film fills the group with one side) */
     for (int j = i + dir; j >= 0 && j < s->nall && n < 96; j += dir) {
       Point *p = &s->all[j];
       if (fabs(p->t - p0->t) > 30)
@@ -3258,6 +3295,7 @@ int mkv_chapters(MkvSession *s, MkvChapter *out, int max) {
   unlock(s);
   return r;
 }
+#define LINES_AT 16 /* the most mkv_lines_at gives */
 int mkv_lines_at(MkvSession *s, int n, double t, MkvLine *out, int max, char *buf, int cap) {
   if (!s)
     return 0;
@@ -3273,11 +3311,39 @@ int mkv_lines_at(MkvSession *s, int n, double t, MkvLine *out, int max, char *bu
       else
         z = m;
     } /* the first line starting after t */
-    int from = a - 1, look = 0;
-    for (int i = from; i >= 0 && look < 64 && k < max; i--, look++) {
+    /* Every line that still shows, however many started since: a sign that moves is a line for each frame of the film.
+       When there are more than max, the ones with no place of their own (the dialogue) go first. A line drawn in two
+       layers, a glow and its words, is one line here */
+    int ix[LINES_AT], nd = 0, np = 0, place[LINES_AT];
+    if (max > LINES_AT)
+      max = LINES_AT;
+    for (int i = a - 1; i >= 0 && nd < max && x->l[i].s + x->longest > t; i--) {
       Line *l = &x->l[i];
       if (l->e <= t || l->hidden)
         continue;
+      if (l->x >= 0 && l->y >= 0) {
+        if (np < max)
+          place[np++] = i;
+        continue;
+      }
+      int j = 0;
+      while (j < nd && (x->l[ix[j]].an != l->an || strcmp(x->l[ix[j]].t, l->t)))
+        j++;
+      if (j == nd)
+        ix[nd++] = i;
+      else if (l->layer > x->l[ix[j]].layer)
+        ix[j] = i;
+    }
+    for (int i = 0; i < np && nd < max; i++)
+      ix[nd++] = place[i];
+    for (int i = 1; i < nd; i++) /* the newest first, as they are taken below */
+      for (int j = i; j > 0 && ix[j] > ix[j - 1]; j--) {
+        int v = ix[j];
+        ix[j] = ix[j - 1];
+        ix[j - 1] = v;
+      }
+    for (int i = 0; i < nd; i++) {
+      Line *l = &x->l[ix[i]];
       int len = (int)strlen(l->t) + 1;
       if (used + len > cap)
         break;

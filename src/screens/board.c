@@ -38,6 +38,7 @@
 #include "core/net.h"
 #include "core/recs.h"
 #include "core/recs_core.h"
+#include "core/isodate.h"
 #include "core/json.h"
 #include "core/pace.h"
 #include "platform/plat.h"
@@ -668,20 +669,7 @@ static void board_cw_row(Board *b) {
 /* Shows / Movies: Continue Watching of one kind (LIB_CW_SERIES or LIB_CW_MOVIES), every title in progress, no count
    limit (the library only; 0 requests); the anime tab, when on, takes its own out */
 static double mtime_ms(const cJSON *v) {
-  if (cJSON_IsNumber(v))
-    return v->valuedouble;
-  if (cJSON_IsString(v) && v->valuestring) {
-    struct tm tm;
-    int ms = 0;
-    memset(&tm, 0, sizeof tm);
-    if (sscanf(v->valuestring, "%d-%d-%dT%d:%d:%d.%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min,
-               &tm.tm_sec, &ms) >= 6) {
-      tm.tm_year -= 1900;
-      tm.tm_mon -= 1;
-      return (double)timegm(&tm) * 1000 + ms;
-    }
-  }
-  return 0;
+  return sb_iso_ms(v);
 }
 typedef struct {
   const cJSON *it;
@@ -4367,6 +4355,8 @@ static void home_wheel_area(int row, int unused) {
 }
 
 int board_wheel_row(float x, float y) {
+  if (cur() && live_list(cur()))
+    return livelist_wheel_row(y);
   const Hit *hit = hit_at(x, y);
   return cur() && hit &&
                  (hit->focus == card_focus || hit->act == row_page || hit->act == home_wheel_area)
@@ -4376,6 +4366,10 @@ int board_wheel_row(float x, float y) {
 
 void board_wheel_step(int ri, int dir) {
   Board *b = cur();
+  if (b && ri >= 0 && live_list(b)) {
+    livelist_wheel_step(ri, dir);
+    return;
+  }
   if (!b || ri < 0 || ri >= b->n || b->rows[ri].hidden)
     return;
   Row *r = &b->rows[ri];
@@ -5230,6 +5224,11 @@ void board_invalidate_all(void) {
 }
 void board_catalogue_stale(void) {
   boards[B_CATALOGUE].built = 0;
+}
+/* one's own collections: a title put in or taken out, another name, one deleted */
+void board_collections_changed(void) {
+  boards[0].built = boards[B_CATALOGUE].built = 0;
+  app_refresh_boards();
 }
 /* the addons came or went, or one was switched on or off: every page made of their catalogues */
 void board_addons_changed(void) {

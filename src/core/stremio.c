@@ -11,6 +11,7 @@
 #include <strings.h>
 #include "core/net.h"
 #include "core/store.h"
+#include "core/isodate.h"
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
@@ -18,6 +19,7 @@
 #include "core/nuvio.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
+#include "core/services.h"
 #include "core/nuvio_home.h"
 #include "core/homerows.h"
 #include "core/best.h"
@@ -67,20 +69,7 @@ static void now_iso(char *out, size_t cap) {
   iso_at(out, cap, time(NULL));
 }
 static double tms(const cJSON *v) { /* _mtime as epoch ms or ISO text */
-  if (cJSON_IsNumber(v))
-    return v->valuedouble;
-  if (cJSON_IsString(v) && v->valuestring) {
-    struct tm tm;
-    memset(&tm, 0, sizeof tm);
-    int ms = 0;
-    if (sscanf(v->valuestring, "%d-%d-%dT%d:%d:%d.%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min,
-               &tm.tm_sec, &ms) >= 6) {
-      tm.tm_year -= 1900;
-      tm.tm_mon -= 1;
-      return (double)timegm(&tm) * 1000 + ms;
-    }
-  }
-  return 0;
+  return sb_iso_ms(v);
 }
 int sb_is_imdb(const char *id) {
   return id && id[0] == 't' && id[1] == 't';
@@ -284,9 +273,10 @@ cJSON *sb_addons_account(void) {
   cJSON *a = store_node("addons");
   return cJSON_IsArray(a) ? a : NULL;
 }
-/* the account's addons, and (Anime tab on) the Anime Kitsu addon after them: kept on this device only */
+/* the account's addons, then the streaming services ticked in Settings and (Anime tab on) the Anime Kitsu addon: those
+   two are kept on this device only */
 cJSON *sb_addons(void) {
-  return anime_addons_merge(sb_addons_account());
+  return anime_addons_merge(services_merge(sb_addons_account()));
 }
 /* an addon can be switched off on this TV only (Settings > Addons): a local choice, never synced back to the
    account. Off, it gives no rows, metadata or streams here */
@@ -558,7 +548,8 @@ typedef struct {
 } DefsWalk;
 static void defs_one(CatRef *ref, void *ud) {
   DefsWalk *w = ud;
-  w->seen++;
+  if (!services_is(js_str(ref->ad, "transportUrl", ""))) /* (their rows come on top of the account's own) */
+    w->seen++;
   if (w->chosen) {
     if (home_takes(&w->say, ref) && w->max > 0) {
       int pos = w->nb;
@@ -834,7 +825,7 @@ int sb_films_wanted(void) {
 }
 static int home_defs(CatalogDef *out, int max, int limit) {
   int eligible, n = board_defs(out, max < limit ? max : limit, 0, ROWS_HOME, &eligible);
-  if (!n && !eligible) {
+  if (!eligible && (!n || !*sb_home_addon(ROWS_HOME))) { /* (n: the streaming services' rows, on top of these) */
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
                                { "Top Rated · Movies", "movie", CINEMETA "/catalog/movie/imdbRating", "cin_m_ir" },
@@ -1746,8 +1737,49 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   free(r->cachedJson);
   free(r);
 }
+/* a streaming service's row (core/services.c): its titles come from TMDB, not from an address */
+typedef struct {
+  char type[16];
+  int noAnime, page;
+  void (*cb)(ItemList *, int, void *);
+  void *ud;
+} ServiceReq;
+static void on_service(const cJSON *metas, int counted, int more, void *ud) {
+  ServiceReq *r = ud;
+  if (r->page && !metas) { /* no answer: NULL, so that the row and the grid ask again, as for an addon */
+    r->cb(NULL, -1, r->ud);
+    free(r);
+    return;
+  }
+  ItemList *l = list_from_metas(metas, r->type, SERVICES_PAGE);
+  if (l) {
+    l->total = metas ? counted : -1; /* (with those left out: the next page starts after them) */
+    if (r->noAnime)
+      exclude_anime(l);
+  }
+  r->cb(l, r->page ? more : 0, r->ud);
+  free(r);
+}
+static void service_rows(const char *url, const char *type, int noAnime, int page, void (*cb)(ItemList *, int, void *),
+                         void *ud) {
+  ServiceReq *r = calloc(1, sizeof *r);
+  if (!r) {
+    cb(NULL, page ? -1 : 0, ud);
+    return;
+  }
+  copy_str(r->type, sizeof r->type, type);
+  r->noAnime = noAnime;
+  r->page = page;
+  r->cb = cb;
+  r->ud = ud;
+  services_catalog(url, on_service, r);
+}
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
+  if (services_is(url)) {
+    service_rows(url, type, noAnime, 0, cb, ud);
+    return;
+  }
   if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
     iptv_catalog(url, 0, n, 1, cb, ud);
     return;
@@ -1803,6 +1835,10 @@ void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb
    net_cancel */
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, void (*cb)(ItemList *, int, void *),
                            void *ud) {
+  if (services_is(url)) {
+    service_rows(url, type, 0, 0, cb, ud);
+    return 0;
+  }
   CatReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
@@ -1855,6 +1891,10 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   addon_extra_add(ex, sizeof ex, "skip", sk);
   snprintf(t, sizeof t, "/%s.json", ex);
   addon_join(url, sizeof url, d->path, t);
+  if (services_is(url)) {
+    service_rows(url, d->type, d->noAnime, 1, cb, ud);
+    return;
+  }
   PageReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, -1, ud);
@@ -4283,7 +4323,9 @@ int sb_stream_subs(const Stream *s, SubEntry **out) {
     }
   return 0;
 }
-static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent": "x"} -> "User-Agent: x\n" */
+/* {"User-Agent": "x"} -> "User-Agent: x\n". One that does not fit is left out, and said: the stream will likely be
+   refused, and nothing else would tell why */
+static void hdr_lines(const cJSON *o, char *out, size_t cap, const char *addon) {
   out[0] = 0;
   size_t l = 0;
   const cJSON *h;
@@ -4293,8 +4335,13 @@ static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent":
         continue; /* no header smuggling */
       int k = snprintf(out + l, cap - l, "%s: %s\n", h->string, h->valuestring);
       if (k < 0 || (size_t)k >= cap - l) {
+        static time_t said; /* (an answer may hold hundreds of such streams) */
         out[l] = 0;
-        break;
+        if (time(NULL) - said >= 5)
+          fprintf(stderr, "[streams] %s: the header \"%.40s\" (%d bytes) does not fit in the %d kept, left out\n",
+                  addon, h->string, k, (int)cap);
+        said = time(NULL);
+        continue;
       }
       l += (size_t)k;
     }
@@ -4439,8 +4486,8 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
   const cJSON *ph = js_obj(bh, "proxyHeaders");
   if (sb_stream_is_debrid_link(o)) {
-    hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs);
-    hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs);
+    hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs, addon);
+    hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs, addon);
   }
   const cJSON *subs = js_arr(s, "subtitles");
   o->nsubs = subs ? cJSON_GetArraySize(subs) : 0;

@@ -9,6 +9,7 @@
    properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/store.h"
 #include "core/refill.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
@@ -17,6 +18,9 @@
 #include <mpv/render_gl.h>
 #include <SDL2/SDL.h>
 #include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include "platform/fields.h"
+#endif
 #if TARGET_OS_OSX
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
@@ -118,6 +122,9 @@ static struct {
   int on;
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
+#if TARGET_OS_OSX
+static char fieldsAt[1300]; /* the shader that mends interlaced pictures; empty: none could be written */
+#endif
 static int pauseWanted;
 static double rateWanted = 1, audioDelay; /* audioDelay: seconds */
 
@@ -142,7 +149,8 @@ enum {
   P_DW,
   P_DH,
   P_SEEKABLE,
-  P_AID
+  P_AID,
+  P_FIELDS
 };
 enum { R_LOAD = 1, R_OTHER };
 
@@ -152,7 +160,10 @@ enum { R_LOAD = 1, R_OTHER };
    fold-down is normalised so it never clips (this FFmpeg has no limiter filter for Windows' louder way). The device is
    asked at mpv's start and again on a thread at each video start (headphones plugged in, AirPods). */
 static atomic_int mixCh; /* the default output device's channels; 0 unknown */
-static int afOn = -1; /* the normalised fold-down as last set: -1 never */
+static int afOn = -1; /* the normalised fold-down as last set: -1 never, 2 with clearer voices */
+/* Settings > Audio > Clearer voices: the centre, where the voices are, 4.5 dB up in the mix and the surrounds 3 dB
+   down. The normalised mix takes back what that adds, so nothing clips */
+#define FOLD_VOICES "clev=1.189,slev=0.5"
 #if TARGET_OS_OSX
 static int device_channels(void) {
   AudioObjectPropertyAddress a = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
@@ -191,12 +202,17 @@ static void *ask_device(void *a) {
 static void set_str(const char *k, const char *v);
 static void apply_fold_down(void) { /* (drawing thread) */
   int ch = atomic_load(&mixCh), want = ch == 2 && !getenv("SB_NO_FOLD");
+  if (want && !strcmp(store_get("audioVoices", "false"), "true"))
+    want = 2;
   if (want == afOn || !ch)
     return;
   afOn = want;
   set_str("audio-normalize-downmix", want ? "yes" : "no");
+  set_str("audio-swresample-o", want == 2 ? FOLD_VOICES : "");
   fprintf(stderr, "[video] sound device plays %d channels: %s\n", ch,
-          want ? "surround folded to stereo without clipping" : "mpv's own mapping");
+          want == 2 ? "surround folded to stereo without clipping, voices up"
+          : want    ? "surround folded to stereo without clipping"
+                    : "mpv's own mapping");
 }
 
 /* what mpv may hold of a film, ahead of the picture and behind it (short of memory: video_memory_short) */
@@ -290,6 +306,10 @@ static void *loader(void *a) {
   char cache[1200];
   snprintf(cache, sizeof cache, "%s/mpv-shaders", plat_data_dir());
   mkdir(cache, 0755);
+#if TARGET_OS_OSX
+  if (!fields_file(cache, fieldsAt, sizeof fieldsAt))
+    fieldsAt[0] = 0;
+#endif
   /* nothing of mpv's own: no config files, scripts, keys, on-screen controls or window (the app does all that) */
   opt(h, "config", "no");
   opt(h, "terminal", "no"); /* (this libmpv has no scripts, youtube-dl or on-screen controller to turn off) */
@@ -430,6 +450,9 @@ static int ready(void) {
               { P_TRACKS, "track-list", MPV_FORMAT_NODE },
               { P_HWDEC, "hwdec-current", MPV_FORMAT_STRING },
               { P_DROP, "frame-drop-count", MPV_FORMAT_INT64 },
+#if TARGET_OS_OSX
+              { P_FIELDS, "video-frame-info/interlaced", MPV_FORMAT_FLAG },
+#endif
 #if SB_PIP
               { P_DW, "video-params/dw", MPV_FORMAT_INT64 },
               { P_DH, "video-params/dh", MPV_FORMAT_INT64 },
@@ -462,6 +485,19 @@ static void set_dbl(const char *k, double v) {
   if (H)
     M.set_property_async(H, R_OTHER, k, MPV_FORMAT_DOUBLE, &v);
 }
+#if TARGET_OS_OSX
+/* on from the first interlaced picture until the next video (a channel mixes them with whole ones) */
+static void mend_fields(int on) {
+  static int is;
+  if (on == is || !fieldsAt[0] || !H)
+    return;
+  is = on;
+  const char *a[] = { "change-list", "glsl-shaders", on ? "append" : "clr", on ? fieldsAt : "", NULL };
+  cmd(R_OTHER, a);
+  if (on)
+    fprintf(stderr, "[video] interlaced: its lines are mended\n");
+}
+#endif
 static void reset_state(void) {
   memset(&S, 0, sizeof S);
   S.reported = S.from = -1;
@@ -579,6 +615,9 @@ static void start_load(const char *u, double at) {
     return;
   }
   pending = 0;
+#if TARGET_OS_OSX
+  mend_fields(0);
+#endif
 #if SB_APPLE_MEM_WARNING
   if (resting) { /* (another film from afar while the app is in the back) */
     resting = 0;
@@ -1295,6 +1334,12 @@ static void on_prop(mpv_event_property *p, int id) {
     }
     break;
   }
+#if TARGET_OS_OSX
+  case P_FIELDS:
+    if (f)
+      mend_fields(1);
+    break;
+#endif
   case P_HWDEC:
     if (s[0] && strcmp(s, S.hwdec)) {
       snprintf(S.hwdec, sizeof S.hwdec, "%s", s);
