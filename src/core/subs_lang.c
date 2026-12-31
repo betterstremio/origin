@@ -170,6 +170,12 @@ int subs_lang_match(const char *a, const char *b) {
   char x[4], y[4];
   return !strcmp(canonical(a,x),canonical(b,y));
 }
+/* no language at all, or a code that says so: undetermined, uncoded, or nothing spoken */
+int subs_lang_none(const char *c) {
+  if (!c || !*c)
+    return 1;
+  return strcspn(c, "-_") == 3 && (!strncasecmp(c, "und", 3) || !strncasecmp(c, "mis", 3) || !strncasecmp(c, "zxx", 3));
+}
 /* The second selection pass only. Grouping and per-language caps always use the exact key. */
 const char *subs_lang_fallback(const char *wanted) {
   /* the same language to a viewer, under the two codes files and add-ons use for it */

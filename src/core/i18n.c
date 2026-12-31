@@ -424,3 +424,18 @@ int i18n_lang_count(void) {
 const char *i18n_lang_code(int i) {
   return i >= 0 && i < i18n_lang_count() ? languages[i].code : "en";
 }
+const char *i18n_lang_said(const char *name) {
+  static const char *const small[] = { "es", "fr", "it", "pt", "pt-BR" };
+  static char out[3][64];
+  static int at;
+  const char *s = T(name);
+  for (size_t i = 0; i < sizeof small / sizeof *small; i++)
+    if (!strcmp(lang, small[i])) {
+      char *o = out[at = (at + 1) % 3];
+      snprintf(o, sizeof out[0], "%s", s);
+      if (o[0] >= 'A' && o[0] <= 'Z')
+        o[0] |= 32;
+      return o;
+    }
+  return s;
+}
