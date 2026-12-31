@@ -371,6 +371,7 @@ static int prepare_language_picker(const Setting *o, int all) {
   languagePicker.nopts = n;
   return 1;
 }
+static const Opt TOOMUCH[] = { { "ask", "Ask" }, { "lower", "Lower the quality" } };
 static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "20", "20s" }, { "30", "30s" } };
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
@@ -408,6 +409,7 @@ static const Opt TRAILL[] = { { "auto", "Same as audio language" },
                               { "jpn", "Japanese" },
                               { "kor", "Korean" },
                               { "chi", "Chinese" } }; /* Trailer language: TMDB's trailers in these (trailer.c) */
+static Setting lowBase; /* When a source does not play here */
 static Setting trailBase; /* its row: not in playBase, whose size another row changes too */
 static const Opt STILLO[] = { { "0", "Off" }, { "3", "3 episodes" }, { "4", "4 episodes" }, { "6", "6 episodes" } };
 static Setting stillBase; /* (the same) */
@@ -529,7 +531,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[22], playS[24]; /* (and the Trailer row) */
+static Setting playBase[22], playS[25]; /* (and the rows for the trailers and for a source that does not play) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
@@ -1284,7 +1286,8 @@ static int keys_opts(void) {
     set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
   const char *server = store_get("lanStream", "");
   set_act(&keyS[n++], "__lanStream", "Streaming server",
-          *server ? server : "Use a Stremio server on your local network for torrents");
+          *server ? server
+                  : "Use a Stremio server on your local network for torrents, and to play a source in lower quality");
   static char usenetDs[300]; /* the provider's host, never its sign-in */
   char host[160];
   int un = usenet_provider_label(host, sizeof host);
@@ -1882,6 +1885,8 @@ static void play_layout(void) {
     if (i == 1 && strcmp(store_get("bingeWatch", "true"), "false"))
       playS[n++] = stillBase; /* right under the next episode's switch while it is on */
     if (i == 1)
+      playS[n++] = lowBase;
+    if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && !form_touch())
       playS[n++] = playBase[21]; /* the sleep timer's button (a phone has it in the player's menu) */
@@ -2144,6 +2149,10 @@ static void build(void) {
         "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
+  set_s(&lowBase, "tooMuch", "If a source is too much for this device",
+        "Lower the quality: the same source plays from a lower quality it has, or made smaller by your Stremio server "
+        "(Keys > Streaming server). Another source in your language that fits goes first",
+        TOOMUCH, 2, "ask");
   set_s(&stillBase, "stillWatching", "Ask if you are still watching",
         "After this many episodes in a row with no button pressed, the next one waits for you", STILLO, 4, "0");
   stillBase.sub = 1;

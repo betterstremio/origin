@@ -264,5 +264,11 @@ int best_skipped(const Stream *s); /* best_skip() was told of it within that hal
    first time, and a fresh link to the same file may be chosen; broken again, as best_skip */
 void best_skip_link(const Stream *s);
 
+/* a stream that failed for what this device can play, not for its server or the connection */
+void best_too_much(const Stream *s);
+/* the best stream of the last choice for vid that only this device's limits kept out: above its screen's resolution, or
+   told to best_too_much. In the wanted audio language when one is set. 0: there was none */
+int best_over(const char *vid, Stream *out);
+
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

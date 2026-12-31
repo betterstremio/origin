@@ -1,0 +1,21 @@
+{
+  "The lower quality didn’t play either": "Neanche la qualità inferiore si è potuta riprodurre",
+  "Trying a lower quality…": "Provo una qualità inferiore…",
+  "Play in lower quality": "Riproduci in qualità inferiore",
+  "Play the original quality": "Riproduci in qualità originale",
+  "Play a smaller source ({n}p)": "Riproduci una sorgente più leggera ({n}p)",
+  "Your Stremio server didn’t answer. Is it on?": "Il tuo server Stremio non ha risposto. È acceso?",
+  "Your Stremio server couldn’t convert this source": "Il tuo server Stremio non ha potuto convertire questa sorgente",
+  "Asking your Stremio server…": "Richiesta al tuo server Stremio…",
+  "Your Stremio server is preparing it…": "Il tuo server Stremio la sta preparando…",
+  "The sources in {lang} are too much for this device": "Le sorgenti in {lang} sono troppo per questo dispositivo",
+  "The sources are too much for this device": "Le sorgenti sono troppo per questo dispositivo",
+  "Looking for a smaller source…": "Cerco una sorgente più leggera…",
+  "No other source in {lang}.": "Nessun’altra sorgente in {lang}.",
+  "A Stremio server on a computer at home can make it smaller as it plays: add it in Settings > Keys > Streaming server": "Un server Stremio su un computer di casa può ridurne la qualità durante la riproduzione: aggiungilo in Impostazioni > Chiavi > Server di streaming",
+  "If a source is too much for this device": "Se una sorgente è troppo per questo dispositivo",
+  "Lower the quality: the same source plays from a lower quality it has, or made smaller by your Stremio server (Keys > Streaming server). Another source in your language that fits goes first": "Riduci la qualità: la stessa sorgente viene riprodotta in una qualità inferiore che già offre, o convertita dal tuo server Stremio (Chiavi > Server di streaming). Un’altra sorgente adatta nella tua lingua ha la precedenza",
+  "Ask": "Chiedi",
+  "Lower the quality": "Riduci la qualità",
+  "Use a Stremio server on your local network for torrents, and to play a source in lower quality": "Usa un server Stremio della tua rete locale per i torrent e per riprodurre una sorgente in qualità inferiore"
+}

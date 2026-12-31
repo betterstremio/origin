@@ -1,9 +1,9 @@
 /* The Mac preview has no TV pipeline: playback is simulated (a clock that runs) so the player's
-   screens can be worked on. For testing: a URL with "fail" in it errors 1.2 s after loading, one with "hang" in it
-   never starts and gives no error; SB_VID_SIZE=1920x1080
-   sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START where the first load
-   starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
-   can be watched. */
+   screens can be worked on. For testing: a URL with "fail" in it errors 1.2 s after loading (one that a
+   Stremio server converts, /hlsv2/, when it has "failconv"), one with "hang" in it never starts and gives no error;
+   SB_VID_SIZE=1920x1080 sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START
+   where the first load starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
+   can be watched. SB_VID_CUT=40: the first one that plays ends after 40 s, as from a server that stops sending. */
 #include "core/video.h"
 #include "core/logurl.h"
 #include <SDL2/SDL.h>
@@ -39,7 +39,7 @@ void video_load(const char *u) {
   liveT0 = SDL_GetTicks() / 1000.0;
   pos = 0;
   live = 0;
-  fails = strstr(u, "fail") != NULL;
+  fails = strstr(u, strstr(u, "/hlsv2/") ? "failconv" : "fail") != NULL;
   hangs = strstr(u, "hang") != NULL;
   char logHost[160];
   fprintf(stderr, "[video] load %s\n", log_url(u, logHost, sizeof logHost));
@@ -236,6 +236,11 @@ void video_pump(void) {
     pos = now - t0;
     if (pos >= dur) {
       pos = dur;
+      st = VID_ENDED;
+    }
+    static int cut;
+    if (!cut && getenv("SB_VID_CUT") && pos >= atof(getenv("SB_VID_CUT"))) {
+      cut = 1;
       st = VID_ENDED;
     }
   }

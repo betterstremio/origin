@@ -4,7 +4,10 @@
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
+#include "core/hlsrw.h"
 #include "core/loadwatch.h"
+#include "core/lanstream.h"
+#include "core/lowq.h"
 #include "core/noticeclip.h"
 #include "core/creditprompt.h"
 #include "core/livewin.h"
@@ -540,6 +543,22 @@ static struct {
      autoNextAt: an auto-picked stream that failed tries the next one by itself then */
   int pictured;
   double autoNextAt;
+  struct { /* "Play in lower quality" (core/lowq.h) and the failure page's buttons */
+    int on, width; /* what this load is: LOW_LIST, LOW_SERVER (its width), 0 the source as it is */
+    long bw, nextBw; /* LOW_LIST: the list is cut at bw; nextBw: a lower quality in the source's list, 0 none known */
+    int nextH;
+    char list[200]; /* the list, read for its qualities: its local address; asking since askAt while it comes */
+    int asking;
+    double askAt;
+    int dev; /* it failed for what this device can play, as far as one can tell (fail_reason) */
+    int page; /* the page is about the wanted language's source, not one that has just failed */
+    int noServer; /* the server did not make it: 1 no answer, 2 it cannot */
+    int byItself; /* it goes on in lower quality by itself */
+    int found, foundH; /* another source for the page: 0 not looked for, 1 being, 2 one in the wanted language, 3 one in
+                          another, 4 none; its picture's height */
+    int foc, touched; /* a remote's focus (PSB_*); a key was pressed on the page */
+    double changedAt;
+  } low;
   int notice; /* this stream was found to be a notice clip, and left for the next one if there is one */
   int lastVw, lastVh;
   float layoutW, layoutH;
@@ -1057,6 +1076,17 @@ static int one_source(void) { /* a playlist's channel is one address: there is n
    reason, not "No stream suits this TV" */
 static char failSaid[300], failedWhy[300];
 static unsigned failedSess;
+/* the source of this video in the best of the languages that failed for being too much for this device: what "Play in
+   lower quality" is for once the search for another has emptied P */
+static struct {
+  int has, tried, tier, nextH; /* tried: its lower quality was started */
+  long nextBw;
+  char vid[80], lang[4], why[300];
+  Stream st;
+} LOW;
+static Stream lowOther; /* the other source the failure page offers (P.low.found) */
+static int low_note(int autoGo);
+static int low_page(void);
 static int had_played(void);
 static void fail(const char *t) {
   if (t != failSaid)
@@ -1068,19 +1098,22 @@ static void fail(const char *t) {
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer && !one_source() && !P.downloadKey;
   if (P.canNext && sb_live_play(P.type, P.id, P.vid))
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
-  else if (P.canNext && had_played())
+  else if (P.canNext && !P.low.page && had_played())
     best_skip_link(&P.st); /* OK asks for a fresh link to the same file first */
-  else if (P.canNext)
+  else if (P.canNext && !P.low.page && !P.low.noServer) /* (a server that is off says nothing of the source) */
     best_skip(&P.st); /* OK picks the best of the others */
-  int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
+  int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES && !P.low.page;
   if (P.isTrailer && !P.pictured && !net_link_down())
     autoGo = trailer_refused(P.url) && detail_trailer_more(P.id); /* (the title's next one, by itself) */
-  P.autoNextAt = autoGo ? now_() + 1.5 : 0;
+  int low = low_note(autoGo);
+  P.autoNextAt = autoGo || low ? now_() + 1.5 : 0;
   if (autoGo && !P.isTrailer)
     fprintf(stderr, "[player] auto-picked stream failed: the next one by itself (%d of %d)\n", autoTries + 1,
             AUTO_TRIES);
   char s[400];
-  if (form_touch()) /* a phone has buttons for these (ps_draw): the line says only what happened */
+  if (low && !autoGo)
+    snprintf(s, sizeof s, "%s", T("Trying a lower quality…"));
+  else if (form_touch() || low_page()) /* there are buttons for these (ps_draw): the line says only what happened */
     snprintf(s, sizeof s, "%s", autoGo ? T("Trying the next stream…") : t);
   else
     snprintf(s, sizeof s, "%s  ·  %s", t,
@@ -1102,6 +1135,10 @@ static int tv_code(const char *tv, int lo, int hi) {
 }
 static const char *fail_reason(void) {
   const char *tv = video_error();
+  if (P.low.on) {
+    P.low.dev = 1;
+    return T("The lower quality didn’t play either");
+  }
   char lab[1100];
   snprintf(lab, sizeof lab, "%s %s", P.sname, P.st.filename);
   for (char *c = lab; *c; c++)
@@ -1132,6 +1169,7 @@ static const char *fail_reason(void) {
     return T("Not enough peers yet");
   if (strstr(tv, "Network") || tv_code(tv, 300, 399))
     return T("The connection to the stream dropped");
+  P.low.dev = 1; /* (from here on it is what the device can play, or nobody says why) */
   int hevc = has_word(lab, "x265") || has_word(lab, "h265") || strstr(lab, "h.265") || strstr(lab, "h 265") ||
              has_word(lab, "hevc"),
       ten = strstr(lab, "10bit") || strstr(lab, "10 bit") || strstr(lab, "10-bit") || has_word(lab, "hdr") ||
@@ -5218,8 +5256,11 @@ static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
-/* this stream again from its link, at a place */
+static int low_again(double at);
+/* this stream again from its link, at a place; in lower quality when it was (as it is it may be too much for the TV) */
 static void play_again(double at) {
+  if (low_again(resume_sane(at) ? at : 0))
+    return;
   Stream again = P.st;
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
@@ -5614,6 +5655,11 @@ static void srcs_free(void) {
   SR.idx = -1;
 }
 static void src_rows(void);
+/* rows of their own under the source that plays (SRow.k): it in lower quality, and as it is again */
+enum { SRC_LOWER = 20, SRC_WHOLE };
+static int low_can(void);
+static void low_look(void);
+static void low_start(int kind);
 static int src_same_addon(unsigned long long key, const char *name) {
   if (P.st.addonKey && key)
     return P.st.addonKey == key;
@@ -5797,7 +5843,8 @@ static SRow *sr_add(int k, int g, int i) {
   return x;
 }
 static int src_focusable(int i) {
-  return i >= 0 && i < SR.n && (SR.r[i].k == 5 || (SR.r[i].k == 3 && P.srcs.g[SR.r[i].g].open));
+  return i >= 0 && i < SR.n &&
+         (SR.r[i].k == 5 || ((SR.r[i].k == 3 || SR.r[i].k >= SRC_LOWER) && P.srcs.g[SR.r[i].g].open));
 } /* (a folding list's rows are only drawn) */
 static void src_rows(void) {
   int fk = -1, fg = -1, fi = -1;
@@ -5840,6 +5887,12 @@ static void src_rows(void) {
         if (P.srcs.g[g].items[i].url[0]) {
           sr_add(3, g, i);
           any = 1;
+          if (g == SR.playingGroup && i == SR.playingItem && P.tray.kind == 2 && !P.altPicking) {
+            if (low_can())
+              sr_add(SRC_LOWER, g, i);
+            if (P.low.on)
+              sr_add(SRC_WHOLE, g, i);
+          }
         }
       if (!any)
         sr_add(0, g, 0);
@@ -5977,6 +6030,12 @@ static void src_choose(int i) {
   Stream s = P.srcs.g[r.g].items[r.i];
   if (P.altPicking) {
     alt_choose(&s);
+    return;
+  }
+  if (r.k == SRC_LOWER) {
+    autoPick = autoFromStart = 0;
+    if (low_can())
+      low_start(low_can());
     return;
   }
   s.picked = 1;
@@ -6502,6 +6561,8 @@ static void tray_data(void) {
     P.tray.ntabs = 0;
     P.tray.tab = 0;
     srcs_begin(t.kind == 5 ? P.tray.epvid : P.vid);
+    if (t.kind == 2)
+      low_look();
     src_rows();
     int group = t.kind == 2 ? src_playing_group() : -1;
     src_ask(group >= 0 ? group : 0);
@@ -7265,6 +7326,9 @@ static void ss_exit(void) {
   P.lastAct = now_();
 }
 static void try_next(void);
+static int low_key(int k);
+static int ps_at(float x, float y);
+static void ps_act(int id);
 static void channel_again(void);
 static void episode_step(int dir);
 void player_key(int k, int down) {
@@ -7285,6 +7349,8 @@ void player_key(int k, int down) {
     channel_go(k == K_CH_UP ? 1 : -1);
     return;
   }
+  if (low_page() && low_key(k))
+    return;
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
     return;
@@ -8436,6 +8502,7 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
   }
   start_video();
 }
+static int low_instead(const Stream *s, const BestRate *r);
 /* "Play the best stream automatically": the title art comes up at once with one quiet line about the wait, Back
    cancels, and the pick plays through the normal path */
 static void on_best_status(const char *t, void *ud) {
@@ -8452,6 +8519,8 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
   bestTok = 0;
+  if (low_instead(s, r))
+    return;
   if (!s) {
     if (r && r->sum[0]) {
       /* "Show the list": no stream in the wanted language: straight to the sources of this title / episode (as after
@@ -8498,6 +8567,8 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
 static void next_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!s && !r && P.open && !P.closing && (unsigned)(uintptr_t)ud == bestSess) {
     bestTok = 0;
+    if (low_instead(NULL, NULL))
+      return;
     snprintf(closeVid, sizeof closeVid, "%s", P.vid);
     close_player(1, 0);
     return;
@@ -8558,6 +8629,7 @@ static void open_title(const char *type, const char *id, int local) {
     snprintf(pageLogo, sizeof pageLogo, "%s", u ? u : "");
     snprintf(pageLogoId, sizeof pageLogoId, "%s", id);
   }
+  LOW.has = 0;
   metaTok++; /* (details still on their way for the last title are not this one's) */
   if (P.open && strcmp(P.id, id)) {
     P.name[0] = P.poster[0] = P.bg[0] = P.logo[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
@@ -8662,6 +8734,7 @@ static void channel_again(void) {
   snprintf(vid, sizeof vid, "%s", P.vid);
   play_stream(&again, vid, 0);
 }
+static void low_keep(void);
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out). One that broke
    while it played: the same file under a new link first */
 static void try_next(void) {
@@ -8677,6 +8750,7 @@ static void try_next(void) {
   P.autoNextAt = 0;
   if (autoPick)
     autoTries++; /* (OK during the wait counts as the try the wait was for) */
+  low_keep();
   prepare(P.vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
@@ -8737,6 +8811,330 @@ static void notice_moves_on(void) {
   fprintf(stderr, "[player] the stream is a notice clip of %.0f s\n", dur());
   sb_forget_stream(P.id, P.vid); /* (Resume would play it again) */
   next_source();
+}
+/* ---- "Play in lower quality" (core/lowq.h): the source that is too much for this device, from a lower quality in its
+   own list or made smaller by the viewer's Stremio server ---- */
+static unsigned lowTok; /* the list being read is this load's (P starts over with each) */
+static int low_res(const char *label) {
+  const char *r = best_res_of(label);
+  return !strcmp(r, "4K") ? 2160 : atoi(r);
+}
+static int low_by_itself(void) {
+  return !strcmp(store_get("tooMuch", "ask"), "lower");
+}
+/* a film or an episode with an address (not in Kids mode, which keeps to the stream chosen for it) */
+static int low_fits(void) {
+  return P.st.url[0] && !kids_active() && !P.isTrailer && strcmp(P.type, "other") && !P.downloadKey && !live_channel();
+}
+/* how it can be played in lower quality now: LOW_LIST, LOW_SERVER or LOW_NONE */
+static int low_can(void) {
+  if (P.low.nextBw > 0)
+    return LOW_LIST;
+  char host[32];
+  if (!low_fits() || P.low.noServer == 2 || (P.low.on == LOW_SERVER && P.low.width <= 1280 && !P.low.noServer) ||
+      !lowq_takes(P.st.url) || !lan_endpoint(store_get("lanStream", ""), host, sizeof host))
+    return LOW_NONE;
+  return LOW_SERVER;
+}
+static void on_low_list(int st, const unsigned char *body, size_t len, void *ud) {
+  if (!P.open || (unsigned)(uintptr_t)ud != lowTok || !P.low.asking)
+    return;
+  P.low.asking = 0;
+  P.low.changedAt = now_();
+  int panel = best_caps() && best_caps()->maxRes ? best_caps()->maxRes : 1080;
+  if (st == 200)
+    P.low.nextBw = lowq_list_lower((const char *)body, len, P.low.bw, panel < 1080 ? panel : 1080, &P.low.nextH);
+  if (P.low.on == LOW_LIST)
+    hproxy_low(P.low.list, P.low.bw); /* (reading it whole gave the player the whole one too) */
+  if (P.low.nextBw)
+    fprintf(stderr, "[player] the list has a lower quality: %d p, %ld kbit/s\n", P.low.nextH, P.low.nextBw / 1000);
+  if (P.mode == 2 && src_tray())
+    src_rows();
+}
+/* a list's qualities, read once a load, when they are of use: at a failure, or when the Sources open */
+static void low_look(void) {
+  if (P.low.list[0] || P.isTrailer || kids_active() || live_channel() || strncmp(P.st.url, "http", 4) ||
+      !strstr(P.st.url, ".m3u8"))
+    return;
+  if (!hproxy_url(P.st.url, P.st.hdrs, P.st.rhdrs, P.low.list, sizeof P.low.list) ||
+      !strstr(P.low.list, "://127.0.0.1:"))
+    return;
+  P.low.asking = 1;
+  P.low.askAt = now_();
+  net_get_timeout(P.low.list, 6000, on_low_list, (void *)(uintptr_t)++lowTok);
+}
+static void low_no_server(int why) {
+  P.low.noServer = why;
+  P.low.dev = 1;
+  fail(why == 1 ? T("Your Stremio server didn’t answer. Is it on?")
+                : T("Your Stremio server couldn’t convert this source"));
+}
+/* the viewer's server has the film's list ready (it has read the file's head by then), or says it cannot */
+static void on_low_ready(int st, const unsigned char *body, size_t len, void *ud) {
+  if (!P.open || P.closing || P.failed || (unsigned)(uintptr_t)ud != p2pTok)
+    return;
+  if (st == 200 && hls_is_playlist((const char *)body, len)) {
+    set_status("");
+    start_video();
+    return;
+  }
+  fprintf(stderr, "[player] the streaming server's answer for the converted film: %d\n", st);
+  low_no_server(st > 0 ? 2 : 1);
+}
+static void on_low_hello(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)len;
+  if (!P.open || P.closing || P.failed || (unsigned)(uintptr_t)ud != p2pTok)
+    return;
+  const char *server = store_get("lanStream", "");
+  static char media[SB_URL_MAX];
+  char id[33];
+  unsigned char k[16];
+  if (st != 200 || !lowq_is_server((const char *)body)) { /* (it is told nothing of the film) */
+    fprintf(stderr, "[player] no Stremio server at the streaming server's address: %d\n", st);
+    low_no_server(1);
+    return;
+  }
+  if (!plat_random(k, sizeof k))
+    for (size_t i = 0; i < sizeof k; i++)
+      k[i] = (unsigned char)rand();
+  for (size_t i = 0; i < sizeof k; i++)
+    snprintf(id + 2 * i, 3, "%02x", k[i]);
+  if (!lowq_server_media(server, P.st.url, P.st.hdrs, P.st.rhdrs, media, sizeof media) ||
+      !lowq_server_url(server, id, media, P.low.width, P.url, sizeof P.url)) {
+    low_no_server(2);
+    return;
+  }
+  char logHost[160];
+  fprintf(stderr, "[player] lower quality: %d wide, through %s\n", P.low.width,
+          log_url(P.url, logHost, sizeof logHost));
+  set_status(T("Your Stremio server is preparing it…"));
+  net_get_timeout(P.url, 45000, on_low_ready, ud);
+}
+/* the same source in lower quality, from a place: the list up to bw, or this wide from the viewer's server; name: what
+   the page calls the quality */
+static void low_load(int kind, double at, long bw, int width, const char *name) {
+  Stream s = P.st;
+  char nm[sizeof P.sname];
+  snprintf(nm, sizeof nm, "%s", name);
+  if (LOW.has && !strcmp(LOW.vid, P.vid))
+    LOW.tried = 1;
+  prepare(P.vid, at, 1);
+  P.st = s;
+  snprintf(P.saddon, sizeof P.saddon, "%s", s.addon);
+  snprintf(P.sname, sizeof P.sname, "%s", nm);
+  P.low.on = kind;
+  if (kind == LOW_LIST) {
+    P.low.bw = bw;
+    if (!hproxy_url(s.url, s.hdrs, s.rhdrs, P.url, sizeof P.url)) {
+      fail(T("The lower quality didn’t play either"));
+      return;
+    }
+    hproxy_low(P.url, bw);
+    fprintf(stderr, "[player] lower quality: the list up to %ld kbit/s\n", bw / 1000);
+    start_video();
+    return;
+  }
+  P.low.width = width;
+  set_status(T("Asking your Stremio server…"));
+  char host[32] = "", u[80];
+  lan_endpoint(store_get("lanStream", ""), host, sizeof host);
+  snprintf(u, sizeof u, "http://%s/settings", host);
+  net_get_timeout(u, 6000, on_low_hello, (void *)(uintptr_t)p2pTok); /* (prepare counted it: this load's) */
+}
+static void low_start(int kind) {
+  char name[sizeof P.sname];
+  int panel = best_caps() ? best_caps()->maxRes : 0,
+      width =
+          lowq_width(P.low.on == LOW_SERVER && !P.low.noServer ? P.low.width : 0, low_res(P.sname), panel, P.failed);
+  if (kind == LOW_SERVER)
+    snprintf(name, sizeof name, "%s AAC", width > 1280 ? "1080p" : "720p");
+  else if (P.low.nextH)
+    snprintf(name, sizeof name, "%dp", P.low.nextH);
+  else
+    snprintf(name, sizeof name, "%s", P.sname);
+  if (kind != LOW_NONE)
+    low_load(kind, place_now(), P.low.nextBw, width, name);
+}
+/* what plays, or failed, in lower quality once more in that quality; 0 for a source as it is, and for one the server
+   cannot convert */
+static int low_again(double at) {
+  if (!P.low.on || P.low.noServer == 2)
+    return 0;
+  low_load(P.low.on, at, P.low.bw, P.low.width, P.sname);
+  return 1;
+}
+/* the failure page has buttons on a TV too: the source failed for what the device can play */
+static int low_page(void) {
+  return P.failed && P.low.dev && !P.autoNextAt && low_fits() && !one_source();
+}
+static void low_langs(BestLangs *l) {
+  audiolang_langs(P.type, P.vid, l);
+}
+/* s is in the language of one of that tier. A name that tells of none is most likely English */
+static int low_same(const Stream *s, const BestLangs *l, int tier) {
+  int t = best_lang_tier(s, l);
+  return !l->pri[0] || t <= tier || (t == 2 && !strcmp(l->pri, "eng"));
+}
+/* another source for the page's first button: found while the page is up */
+static void on_low_other(const Stream *s, const BestRate *r, void *ud) {
+  if (!P.open || P.closing || !P.failed || P.low.found != 1 || (unsigned)(uintptr_t)ud != bestSess)
+    return;
+  bestTok = 0;
+  BestLangs l;
+  low_langs(&l);
+  P.low.found = !s ? 4 : low_same(s, &l, LOW.has ? LOW.tier : 2) ? 2 : 3;
+  P.low.changedAt = now_();
+  if (s) {
+    lowOther = *s;
+    P.low.foundH = r ? r->res : 0;
+  }
+}
+static void low_search(void) {
+  if (P.low.found)
+    return;
+  best_drop();
+  P.low.found = 1;
+  bestSess++;
+  bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), NULL, on_low_other, (void *)(uintptr_t)bestSess);
+}
+static void low_other(void) {
+  Stream c = lowOther;
+  double at = place_now();
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
+  play_stream(&c, P.vid, at);
+}
+/* fail() tells of each failure. autoGo: another source follows by itself. 1: a lower quality of this one does */
+static int low_note(int autoGo) {
+  if (!P.low.dev || !low_fits() || P.low.page)
+    return 0;
+  if (!P.pictured && !P.low.noServer)
+    best_too_much(&P.st);
+  BestLangs l;
+  low_langs(&l);
+  int tier = best_lang_tier(&P.st, &l);
+  if (!P.low.on && !(LOW.has && !strcmp(LOW.vid, P.vid) && LOW.tier <= tier)) {
+    LOW.has = 1;
+    LOW.tried = LOW.nextH = 0;
+    LOW.nextBw = 0;
+    LOW.tier = tier;
+    LOW.st = P.st;
+    snprintf(LOW.vid, sizeof LOW.vid, "%s", P.vid);
+    snprintf(LOW.lang, sizeof LOW.lang, "%s", tier == 0 ? l.pri : "");
+    snprintf(LOW.why, sizeof LOW.why, "%s", failSaid);
+  }
+  low_look();
+  P.low.byItself = low_by_itself() && !P.pictured && !P.low.noServer && (P.low.asking || low_can());
+  P.low.found = 0;
+  if (!P.low.byItself && !autoGo && !had_played()) /* (one that broke off: a fresh link to the same file first) */
+    low_search();
+  return P.low.byItself;
+}
+/* the moment after a failure is over: 1 when it is dealt with here, 0 when the next source is to be tried */
+static int low_go(void) {
+  if (P.low.asking && now_() - P.low.askAt < 6) { /* (whether its list has a lower quality is known in a moment) */
+    P.autoNextAt = now_() + 0.2;
+    return 1;
+  }
+  int more = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES, kind = P.low.byItself ? low_can() : 0;
+  if (kind == LOW_LIST || (kind && !more)) {
+    low_start(kind);
+    return 1;
+  }
+  if (more || !P.low.byItself)
+    return 0; /* (a smaller one in the same language comes before a conversion: low_instead) */
+  P.autoNextAt = 0; /* nothing makes it smaller after all */
+  P.low.byItself = 0;
+  set_status(failSaid);
+  low_search();
+  return 1;
+}
+static void low_keep(void) { /* what is known of the failed source, before the search for another empties P */
+  if (LOW.has && !strcmp(LOW.st.url, P.st.url)) {
+    LOW.nextBw = P.low.nextBw;
+    LOW.nextH = P.low.nextH;
+  }
+}
+/* The search ended with s (NULL: with none). When the wanted language is only in a source that is too much for this
+   device, that one in lower quality comes before one in another language, or the page asks. 0: go on with s */
+static int low_instead(const Stream *s, const BestRate *r) {
+  if (kids_active() || live_channel() || !strcmp(P.type, "other"))
+    return 0;
+  BestLangs l;
+  low_langs(&l);
+  int mine = LOW.has && !strcmp(LOW.vid, P.vid);
+  if (mine && LOW.tried) {
+    if (s)
+      return 0;
+    LOW.nextBw = 0; /* (its list was gone through) */
+    if (failSaid[0])
+      snprintf(LOW.why, sizeof LOW.why, "%s", failSaid);
+  }
+  if (!mine) { /* nothing has failed yet: the choice itself left it out */
+    static Stream o;
+    if (!best_over(P.vid, &o) || (s && low_same(s, &l, best_lang_tier(&o, &l))))
+      return 0;
+    LOW.has = 1;
+    LOW.tried = LOW.nextH = 0;
+    LOW.nextBw = 0;
+    LOW.tier = best_lang_tier(&o, &l);
+    LOW.st = o;
+    snprintf(LOW.vid, sizeof LOW.vid, "%s", P.vid);
+    snprintf(LOW.lang, sizeof LOW.lang, "%s", LOW.tier == 0 ? l.pri : "");
+    const char *nm = LOW.lang[0] ? subs_lang_name(LOW.lang) : NULL;
+    snprintf(LOW.why, sizeof LOW.why, "%s",
+             nm ? T1("The sources in {lang} are too much for this device", "lang", T(nm))
+                : T("The sources are too much for this device"));
+  }
+  int other = !s ? 0 : low_same(s, &l, LOW.tier) ? 2 : 1;
+  char info[700];
+  P.st = LOW.st;
+  sb_stream_info(&P.st, info, sizeof info);
+  snprintf(P.sname, sizeof P.sname, "%s", info);
+  P.low.nextBw = LOW.nextBw;
+  P.low.nextH = LOW.nextH;
+  LowqStep step = lowq_step(other, low_can(), low_by_itself() && !LOW.tried);
+  if (step == LOWQ_OTHER || (!s && !low_can() && r && r->sum[0])) { /* (none in the language: its list, as was set) */
+    memset(&P.st, 0, sizeof P.st);
+    P.sname[0] = 0;
+    P.low.nextBw = 0;
+    return 0;
+  }
+  if (step == LOWQ_LOWER) {
+    fprintf(stderr, "[player] too much for this device, and no other in its language: in lower quality\n");
+    P.failed = 1; /* (what is asked of the server is what a failure asks) */
+    low_start(low_can());
+    return 1;
+  }
+  P.low.dev = 1;
+  P.low.page = mine ? 1 : 2;
+  P.low.found = s ? 3 : 4;
+  if (s) {
+    lowOther = *s;
+    P.low.foundH = r ? r->res : 0;
+  }
+  autoPick = 0; /* (the page asks) */
+  static char why[sizeof LOW.why];
+  snprintf(why, sizeof why, "%s", LOW.why);
+  fail(why);
+  return 1;
+}
+/* what would help, under the reason on the failure page: "" nothing to add */
+static const char *low_line(void) {
+  static char b[400];
+  b[0] = 0;
+  if (P.low.found == 1)
+    return T("Looking for a smaller source…");
+  if (P.low.found < 3)
+    return b;
+  const char *nm = LOW.has && LOW.lang[0] && P.low.page != 2 ? subs_lang_name(LOW.lang) : NULL;
+  if (nm)
+    snprintf(b, sizeof b, "%s", T1("No other source in {lang}.", "lang", T(nm)));
+  if (!low_can() && !P.low.asking && !P.low.on && !store_get("lanStream", "")[0] && lowq_takes(P.st.url))
+    snprintf(b + strlen(b), sizeof b - strlen(b), "%s%s", b[0] ? " " : "",
+             T("A Stremio server on a computer at home can make it smaller as it plays: add it in Settings > Keys > "
+               "Streaming server"));
+  return b;
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
@@ -9973,6 +10371,8 @@ void player_tick(float dt) {
   sync_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
+    if (low_go())
+      return;
     if (P.isTrailer) {
       P.autoNextAt = 0;
       detail_trailer_again(1);
@@ -10580,10 +10980,11 @@ static GLuint logo_fit(float mw, float mh, float *w, float *h) {
 static const char *trailer_name(void) {
   return P.trName[0] ? P.trName : T("Trailer");
 }
+static const char *low_line(void);
 /* ---- a phone's loading and failure screens: a Back chevron always, and when a stream failed (or loading takes long)
    buttons in place of the TV's key hints: try the next source, choose another one from the list, try this one again.
    draw_art lays them out and keeps the rectangles; ph_start_touch reads them ---- */
-enum { PSB_NONE, PSB_NEXT, PSB_SRC, PSB_RETRY, PSB_BACK };
+enum { PSB_NONE, PSB_NEXT, PSB_SRC, PSB_RETRY, PSB_BACK, PSB_LOW };
 static struct {
   struct {
     float x, y, w, h;
@@ -10596,6 +10997,20 @@ static int ps_wanted(int *ids) {
   if (P.failed) {
     if (P.autoNextAt)
       return 0; /* the app is already trying the next one */
+    if (low_page()) {
+      int low = low_can(), next = P.low.found != 4;
+      if (next && P.low.found != 3)
+        ids[n++] = PSB_NEXT; /* (one in the wanted language, or still being looked for) */
+      if (low)
+        ids[n++] = PSB_LOW;
+      if (next && P.low.found == 3)
+        ids[n++] = PSB_NEXT;
+      if (src)
+        ids[n++] = PSB_SRC;
+      if (form_touch() && !P.low.page)
+        ids[n++] = PSB_RETRY;
+      return n;
+    }
     if (P.canNext)
       ids[n++] = PSB_NEXT;
     if (src)
@@ -10606,13 +11021,26 @@ static int ps_wanted(int *ids) {
     ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
   return n;
 }
+static float ps_d(void) { /* layout units per unit of the buttons' measures: a phone's dp, a TV's from the sofa */
+  return form_touch() ? tdp() : 1.6f;
+}
 static const char *ps_label(int id) {
+  int was = low_res(P.sname);
+  if (id == PSB_NEXT && P.low.found == 2 && P.low.foundH && P.low.foundH < was) {
+    static char b[160];
+    char h[8];
+    snprintf(h, sizeof h, "%d", P.low.foundH);
+    snprintf(b, sizeof b, "%s", T1("Play a smaller source ({n}p)", "n", h));
+    return b;
+  }
+  if (id == PSB_LOW)
+    return T("Play in lower quality");
   return id == PSB_NEXT ? T("Try the next source") : id == PSB_SRC ? T("Choose another source") : T("Try again");
 }
 /* the buttons' widths, and whether they go in a column: a row that does not fit between the screen's sides (less its
    margins and insets) stacks, every button as wide as the widest, none wider than the space */
 static int ps_measure(const int *ids, int n, float *ws, float *avail) {
-  float d = tdp(), st, sb, sl, sr, sum = 0, mx = 0;
+  float d = ps_d(), st, sb, sl, sr, sum = 0, mx = 0;
   form_safe(&st, &sb, &sl, &sr);
   *avail = SB_W - 2 * (16 * d + fmaxf(sl, sr));
   for (int i = 0; i < n; i++) {
@@ -10634,14 +11062,14 @@ static float ps_height(void) {
   int ids[4], n = ps_wanted(ids);
   if (!n)
     return 0;
-  float d = tdp(), ws[4], avail;
+  float d = ps_d(), ws[4], avail;
   int stack = ps_measure(ids, n, ws, &avail);
   return 24 * d + 48 * d * (stack ? n : 1) + (stack ? 12 * d * (n - 1) : 0);
 }
 static void ps_layout(float y) {
   int ids[4];
   PS.n = ps_wanted(ids);
-  float d = tdp(), W = SB_W, ws[4], avail, gap = 12 * d;
+  float d = ps_d(), W = SB_W, ws[4], avail, gap = 12 * d;
   int stack = ps_measure(ids, PS.n, ws, &avail);
   float sum = 0;
   for (int i = 0; i < PS.n; i++)
@@ -10656,20 +11084,44 @@ static void ps_layout(float y) {
     x += ws[i] + gap;
   }
 }
+static int ps_focus(void) { /* the button a remote is on: the page's first until a key moves it */
+  for (int i = 0; i < PS.n && P.low.touched; i++)
+    if (PS.b[i].id == P.low.foc)
+      return P.low.foc;
+  return PS.n ? PS.b[0].id : PSB_NONE;
+}
+#define NOTE_ROWS 3
+static int note_px(void) {
+  return form_touch() ? (int)(14 * tdp() + 0.5f) : 24;
+}
+static float note_w(void) {
+  return fminf(SB_W - 32 * ps_d(), 1200);
+}
+static float note_height(void) { /* what would help, over the buttons (with the gap above it) */
+  const char *t = low_page() ? low_line() : "";
+  return t[0] ? 14 + text_wrap_count(t, note_w(), NOTE_ROWS, note_px(), 400, 0) * note_px() * 1.4f : 0;
+}
 static void ps_draw(void) {
-  float d = tdp(), st = 0, sb = 0, sl = 0, sr = 0;
+  float d = ps_d(), st = 0, sb = 0, sl = 0, sr = 0;
   form_safe(&st, &sb, &sl, &sr);
-  PS.back.x = fmaxf(40 * d, sl) - 12 * d;
-  PS.back.y = st + 8 * d;
-  PS.back.w = PS.back.h = 48 * d;
-  PS.back.id = PSB_BACK;
-  gfx_circle(PS.back.x + 24 * d, PS.back.y + 24 * d, 20 * d, PS.down == PSB_BACK ? WHITE_A(70) : BLACK_A(110));
-  icon_draw("ph_back", PS.back.x + 12 * d, PS.back.y + 12 * d, 24 * d, WHITE_A(255));
+  if (form_touch()) {
+    PS.back.x = fmaxf(40 * d, sl) - 12 * d;
+    PS.back.y = st + 8 * d;
+    PS.back.w = PS.back.h = 48 * d;
+    PS.back.id = PSB_BACK;
+    gfx_circle(PS.back.x + 24 * d, PS.back.y + 24 * d, 20 * d, PS.down == PSB_BACK ? WHITE_A(70) : BLACK_A(110));
+    icon_draw("ph_back", PS.back.x + 12 * d, PS.back.y + 12 * d, 24 * d, WHITE_A(255));
+  }
+  int foc = form_touch() ? PSB_NONE : ps_focus();
   for (int i = 0; i < PS.n; i++) {
-    int id = PS.b[i].id, pr = PS.down == id, first = i == 0 && id == PSB_NEXT;
+    int id = PS.b[i].id, pr = PS.down == id,
+        first = foc ? id == foc : i == 0 && (id == PSB_NEXT || id == PSB_LOW); /* a TV: the one in focus */
     gfx_rrect(PS.b[i].x, PS.b[i].y, PS.b[i].w, PS.b[i].h, PS.b[i].h / 2,
               first ? (pr ? WHITE_A(200) : WHITE_A(255)) : (pr ? WHITE_A(70) : WHITE_A(46)));
-    const char *lb = ps_label(id), *ic = id == PSB_NEXT ? "p_next" : id == PSB_SRC ? "p_src" : "restart";
+    const char *lb = ps_label(id), *ic = id == PSB_NEXT  ? "p_next"
+                                         : id == PSB_LOW ? "p_asp"
+                                         : id == PSB_SRC ? "p_src"
+                                                         : "restart";
     uint32_t fg = first ? RGB(18, 18, 20) : WHITE_A(255);
     float room = PS.b[i].w - 64 * d + 1; /* (a label longer than its button is cut with an ellipsis) */
     float tw = fminf(text_width(lb, (int)(15 * d + 0.5f), 700, 0), room);
@@ -10726,7 +11178,8 @@ static void draw_art(void) {
     int stPx = form_touch() ? (int)fmaxf(25, 15 * tdp() + 0.5f) : 25; /* a phone: as its buttons below */
     float L24 = text_line_height(24), L25 = text_line_height(stPx);
     PS.n = 0;
-    float psH = form_touch() && !ss ? ps_height() : 0;
+    float psH = (form_touch() || low_page()) && !ss ? ps_height() : 0, nH = ss ? 0 : note_height();
+    psH += nH;
     float tot = lh + (tag && !ss ? 28 + L24 : 0) + (ln ? 49 : 0) + (ss ? 0 : 20 + fmaxf(34, L25)) + psH,
           y = SB_H / 2 - tot / 2;
     float o = 1;
@@ -10786,13 +11239,16 @@ static void draw_art(void) {
         stPx = (int)fmaxf(25, stPx * (SB_W - 200) / stW);
       xline_draw(&stX[0], stLn, SB_W / 2, y, stPx, P.failed ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168), SB_W - 200,
                  ALIGN_CENTER);
-      if (psH)
-        ps_layout(y + fmaxf(34, L25) + 24 * tdp());
+      if (nH > 0)
+        text_draw_wrapped(low_line(), SB_W / 2, y + fmaxf(34, L25) + 14, note_w(), NOTE_ROWS, note_px(), 400,
+                          WHITE_A(199), 0, ALIGN_CENTER, note_px() * 1.4f);
+      if (psH > nH)
+        ps_layout(y + fmaxf(34, L25) + nH + 24 * ps_d());
     }
     if (bk < 1)
       gfx_opacity_pop();
   }
-  if (form_touch() && !P.live && !P.closing && !P.ssOn)
+  if ((form_touch() || low_page()) && !P.live && !P.closing && !P.ssOn)
     ps_draw();
   gfx_opacity_pop();
 }
@@ -12068,6 +12524,14 @@ static void draw_srcs(float ix, float top, float W) {
                 ALIGN_LEFT);
       SRC_NEXT
     }
+    if (r->k >= SRC_LOWER) {
+      if (!f)
+        gfx_rrect(0, y, RW, h, 20, WHITE_A(11));
+      icon_draw(r->k == SRC_LOWER ? "p_asp" : "restart", 22, y + (h - 24) / 2, 24, WHITE_A(255));
+      text_draw(r->k == SRC_LOWER ? T("Play in lower quality") : T("Play the original quality"), 22 + 24 + 14,
+                y + (h - LD) / 2, SD_PX, 600, WHITE_A(255), 0, RW - 82, ALIGN_LEFT);
+      SRC_NEXT
+    }
     const Stream *st = &P.srcs.g[r->g].items[r->i];
     int on = r->g == SR.playingGroup && r->i == SR.playingItem;
     if (!f)
@@ -12939,6 +13403,16 @@ void player_ptr(int type, float x, float y) {
     return;
   }
 #endif
+  if (P.open && !P.closing && low_page() && !form_touch()) { /* the failure page's buttons */
+    int id = ps_at(x, y);
+    if (id && type != 2) {
+      P.low.foc = id;
+      P.low.touched = 1;
+      if (type == 1)
+        ps_act(id);
+    }
+    return;
+  }
   if (!P.open || P.closing || !P.live)
     return; /* the art is up (resolving): nothing to point at */
   const OsdGeom og = osd_geom();
@@ -14214,7 +14688,13 @@ static void ps_act(int id) {
   if (id == PSB_BACK) {
     close_player(0, 0);
   } else if (id == PSB_NEXT) {
-    try_next();
+    if (P.low.found >= 2)
+      low_other();
+    else
+      try_next();
+  } else if (id == PSB_LOW) {
+    autoPick = 0; /* (it was asked for: a failure asks again) */
+    low_start(low_can());
   } else if (id == PSB_RETRY) {
     /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
        the library's */
@@ -14222,6 +14702,9 @@ static void ps_act(int id) {
       detail_trailer_again(0); /* (looked for again; one that broke midway goes on from there) */
     else
       play_again(P.loadAt > 0 ? P.loadAt : P.lastPos);
+  } else if (id == PSB_SRC && !form_touch()) {
+    snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+    close_player(1, 0);
   } else if (id == PSB_SRC) { /* the title's list of sources, over the page the player was opened from */
     char type[16], pid[64], vid[80], name[256];
     snprintf(type, sizeof type, "%s", P.type);
@@ -14233,6 +14716,24 @@ static void ps_act(int id) {
     phone_streams_open_for(type, pid, vid, name, videos);
     cJSON_Delete((cJSON *)videos);
   }
+}
+/* a remote on the failure page: Left and Right (Up and Down when the buttons are in a column) go over them, OK presses
+   one. 0: not a key of the page's (Back closes the player as ever) */
+static int low_key(int k) {
+  if (form_touch() || !PS.n || (k != K_LEFT && k != K_RIGHT && k != K_UP && k != K_DOWN && k != K_OK))
+    return 0;
+  int foc = ps_focus(), i = 0;
+  while (i < PS.n - 1 && PS.b[i].id != foc)
+    i++;
+  if (k == K_OK) {
+    if (now_() - P.low.changedAt > 0.4) /* (the buttons have just changed: the press was for what stood there) */
+      ps_act(foc);
+    return 1;
+  }
+  i += k == K_LEFT || k == K_UP ? -1 : 1;
+  P.low.foc = i >= 0 && i < PS.n ? PS.b[i].id : foc;
+  P.low.touched = 1;
+  return 1;
 }
 static int ps_at(float x, float y) {
   if (x >= PS.back.x && x <= PS.back.x + PS.back.w && y >= PS.back.y && y <= PS.back.y + PS.back.h)

@@ -8,6 +8,9 @@
 #define SB_HDRS_MAX 2048 /* a stream's own request headers in all: a signed token alone may take a kilobyte */
 /* the local address for url with reqHdrs / respHdrs ("Name: value" lines); 0 when the proxy cannot start (then url) */
 int hproxy_url(const char *url, const char *reqHdrs, const char *respHdrs, char *out, size_t cap);
+/* the stream behind a local address of hproxy_url: from now on its list of qualities (an HLS master list) comes without
+   those above bw bits a second; 0, and each new hproxy_url of that stream: whole again */
+void hproxy_low(const char *local, long bw);
 /* the player left its stream: the cookies the servers set for it go (its address stays good and starts with none) */
 void hproxy_player_closed(void);
 /* "http://127.0.0.1:<port>", the proxy started (Usenet streams are served under its /n/: core/usenet.c); 0 when it

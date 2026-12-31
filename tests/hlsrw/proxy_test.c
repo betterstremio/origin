@@ -63,6 +63,8 @@ static void verdict(const char *what, int ok) {
 static int srcPort;
 static volatile int awayAsked, awayLogin;
 static const char LIST[] = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg0.ts\n#EXT-X-ENDLIST\n";
+static const char MASTER[] = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=3840x2160\nuhd.m3u8\n"
+                             "#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\nfhd.m3u8\n";
 static const char SEG[] = "the bytes of a segment";
 /* what the source was last asked: how many Cookie lines, the first one's value, and the head as it came */
 static int nCookie;
@@ -132,7 +134,10 @@ static void *source_main(void *a) {
       close(fd);
       continue;
     }
-    const char *body = strstr(req, "/v/list.m3u8") ? LIST : strstr(req, "/v/seg0.ts") ? SEG : "";
+    const char *body = strstr(req, "/v/list.m3u8")     ? LIST
+                       : strstr(req, "/v/master.m3u8") ? MASTER
+                       : strstr(req, "/v/seg0.ts")     ? SEG
+                                                       : "";
     long n = (long)strlen(body), from = 0, to = n - 1;
     const char *rg = strcasestr(req, "range: bytes=");
     if (rg)
@@ -324,6 +329,18 @@ int main(void) {
   hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
   verdict("a part of a playlist is passed on as it is",
           ask(local, "bytes=0-9", ans, sizeof ans) == 206 && strstr(ans, "\r\n\r\n#EXTM3U\n#E") && !strstr(ans, "/u/"));
+  /* "Play in lower quality" (hproxy_low): the best quality is no longer in the list the player gets */
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/v/master.m3u8", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  verdict("a list of qualities comes whole",
+          ask(local, NULL, ans, sizeof ans) == 200 && strstr(ans, "9000000") && strstr(ans, "4000000"));
+  hproxy_low(local, 4000000);
+  verdict("in lower quality, without the one above it, its length its own",
+          ask(local, "bytes=0-", ans, sizeof ans) == 200 && !strstr(ans, "9000000") && strstr(ans, "4000000") &&
+              rewritten(ans, seg, sizeof seg));
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  verdict("and whole again when the stream is played anew",
+          ask(local, NULL, ans, sizeof ans) == 200 && strstr(ans, "9000000"));
   cookies(sp);
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;

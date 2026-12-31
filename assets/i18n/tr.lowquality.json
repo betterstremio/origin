@@ -1,0 +1,21 @@
+{
+  "The lower quality didn’t play either": "Düşük kalite de oynatılamadı",
+  "Trying a lower quality…": "Daha düşük kalite deneniyor…",
+  "Play in lower quality": "Daha düşük kalitede oynat",
+  "Play the original quality": "Orijinal kalitede oynat",
+  "Play a smaller source ({n}p)": "Daha hafif bir kaynak oynat ({n}p)",
+  "Your Stremio server didn’t answer. Is it on?": "Stremio sunucun yanıt vermedi. Açık mı?",
+  "Your Stremio server couldn’t convert this source": "Stremio sunucun bu kaynağı dönüştüremedi",
+  "Asking your Stremio server…": "Stremio sunucuna soruluyor…",
+  "Your Stremio server is preparing it…": "Stremio sunucun hazırlıyor…",
+  "The sources in {lang} are too much for this device": "{lang} dilindeki kaynaklar bu cihaz için fazla ağır",
+  "The sources are too much for this device": "Kaynaklar bu cihaz için fazla ağır",
+  "Looking for a smaller source…": "Daha hafif bir kaynak aranıyor…",
+  "No other source in {lang}.": "{lang} dilinde başka kaynak yok.",
+  "A Stremio server on a computer at home can make it smaller as it plays: add it in Settings > Keys > Streaming server": "Evdeki bir bilgisayarda çalışan Stremio sunucusu, oynatırken kaliteyi düşürebilir: Ayarlar > Anahtarlar > Yayın sunucusu bölümünden ekle",
+  "If a source is too much for this device": "Bir kaynak bu cihaz için fazla ağırsa",
+  "Lower the quality: the same source plays from a lower quality it has, or made smaller by your Stremio server (Keys > Streaming server). Another source in your language that fits goes first": "Kaliteyi düşür: aynı kaynak, sunduğu daha düşük bir kalitede ya da Stremio sunucun (Anahtarlar > Yayın sunucusu) tarafından küçültülerek oynatılır. Dilindeki uygun başka bir kaynak önce gelir",
+  "Ask": "Sor",
+  "Lower the quality": "Kaliteyi düşür",
+  "Use a Stremio server on your local network for torrents, and to play a source in lower quality": "Torrentler ve bir kaynağı daha düşük kalitede oynatmak için yerel ağındaki bir Stremio sunucusunu kullan"
+}

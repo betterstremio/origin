@@ -1,0 +1,21 @@
+{
+  "The lower quality didn’t play either": "لم تعمل الجودة الأقل أيضًا",
+  "Trying a lower quality…": "جارٍ تجربة جودة أقل…",
+  "Play in lower quality": "التشغيل بجودة أقل",
+  "Play the original quality": "التشغيل بالجودة الأصلية",
+  "Play a smaller source ({n}p)": "تشغيل مصدر أخف ({n}p)",
+  "Your Stremio server didn’t answer. Is it on?": "لم يستجب خادم Stremio لديك. هل هو قيد التشغيل؟",
+  "Your Stremio server couldn’t convert this source": "تعذّر على خادم Stremio لديك تحويل هذا المصدر",
+  "Asking your Stremio server…": "جارٍ سؤال خادم Stremio لديك…",
+  "Your Stremio server is preparing it…": "خادم Stremio لديك يجهّزه…",
+  "The sources in {lang} are too much for this device": "المصادر باللغة {lang} أثقل من قدرة هذا الجهاز",
+  "The sources are too much for this device": "المصادر أثقل من قدرة هذا الجهاز",
+  "Looking for a smaller source…": "جارٍ البحث عن مصدر أخف…",
+  "No other source in {lang}.": "لا يوجد مصدر آخر باللغة {lang}.",
+  "A Stremio server on a computer at home can make it smaller as it plays: add it in Settings > Keys > Streaming server": "يمكن لخادم Stremio على حاسوب في المنزل خفض جودته أثناء التشغيل: أضفه من الإعدادات > المفاتيح > خادم البث",
+  "If a source is too much for this device": "إذا كان المصدر أثقل من قدرة هذا الجهاز",
+  "Lower the quality: the same source plays from a lower quality it has, or made smaller by your Stremio server (Keys > Streaming server). Another source in your language that fits goes first": "خفض الجودة: يعمل المصدر نفسه بجودة أقل متوفرة فيه، أو بعد أن يصغّره خادم Stremio لديك (المفاتيح > خادم البث). ويأتي أولًا أي مصدر آخر مناسب بلغتك",
+  "Ask": "السؤال",
+  "Lower the quality": "خفض الجودة",
+  "Use a Stremio server on your local network for torrents, and to play a source in lower quality": "استخدام خادم Stremio على شبكتك المحلية للتورنت، ولتشغيل مصدر بجودة أقل"
+}

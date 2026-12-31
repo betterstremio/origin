@@ -1,5 +1,6 @@
 #include "core/hproxy.h"
 #include "core/hlsrw.h"
+#include "core/lowq.h"
 #include "core/convstat.h"
 #include "core/net.h"
 #include "core/rdpar.h"
@@ -36,6 +37,7 @@
 typedef struct {
   unsigned id;
   char url[4096], req[SB_HDRS_MAX], resp[256];
+  long low; /* hproxy_low: its list of qualities is given without those above this bit rate (0: whole) */
   NetJar *jar; /* what the stream's servers set (a request holds a reference of its own); NULL until one is made */
 } Ent;
 static Ent ents[NENT];
@@ -251,6 +253,8 @@ static void pl_send(Conn *c) { /* the playlist, whole, its addresses local */
     c->body = plain;
     c->bn = n;
   }
+  if (c->e->low > 0 && hls_is_playlist(c->body, c->bn))
+    c->bn = lowq_list_cut(c->body, c->bn, c->e->low);
   char *pl = hls_is_playlist(c->body, c->bn) ? hls_rewrite(c->body, c->bn, c->base, port, c->id, &n) : NULL;
   if (!pl) {
     pl_flush(c);
@@ -1551,6 +1555,7 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
     snprintf(e->req, sizeof e->req, "%s", req ? req : "");
     snprintf(e->resp, sizeof e->resp, "%s", resp ? resp : "");
   }
+  e->low = 0;
   /* the file's name stays at the end: players and the subtitle reader guess the container from it */
   const char *q = strchr(url, '?'), *sl = url;
   for (const char *p = url; *p && (!q || p < q); p++)
@@ -1562,4 +1567,15 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
   snprintf(out, cap, "http://127.0.0.1:%d/s/%u/%.*s", port, e->id, (int)nl, sl);
   pthread_mutex_unlock(&mu);
   return 1;
+}
+void hproxy_low(const char *local, long bw) {
+  unsigned id;
+  const char *p = strstr(local, "/s/");
+  if (!p || sscanf(p, "/s/%u", &id) != 1)
+    return;
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < NENT; i++)
+    if (ents[i].id == id)
+      ents[i].low = bw;
+  pthread_mutex_unlock(&mu);
 }

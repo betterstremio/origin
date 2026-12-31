@@ -1,0 +1,21 @@
+{
+  "The lower quality didn’t play either": "De lagere kwaliteit speelde ook niet af",
+  "Trying a lower quality…": "Lagere kwaliteit proberen…",
+  "Play in lower quality": "In lagere kwaliteit afspelen",
+  "Play the original quality": "In originele kwaliteit afspelen",
+  "Play a smaller source ({n}p)": "Een kleinere bron afspelen ({n}p)",
+  "Your Stremio server didn’t answer. Is it on?": "Je Stremio-server gaf geen antwoord. Staat hij aan?",
+  "Your Stremio server couldn’t convert this source": "Je Stremio-server kon deze bron niet omzetten",
+  "Asking your Stremio server…": "Je Stremio-server wordt gevraagd…",
+  "Your Stremio server is preparing it…": "Je Stremio-server maakt hem klaar…",
+  "The sources in {lang} are too much for this device": "De bronnen in het {lang} zijn te zwaar voor dit apparaat",
+  "The sources are too much for this device": "De bronnen zijn te zwaar voor dit apparaat",
+  "Looking for a smaller source…": "Een kleinere bron zoeken…",
+  "No other source in {lang}.": "Geen andere bron in het {lang}.",
+  "A Stremio server on a computer at home can make it smaller as it plays: add it in Settings > Keys > Streaming server": "Een Stremio-server op een computer thuis kan hem tijdens het afspelen verkleinen: voeg hem toe in Instellingen > Sleutels > Streamingserver",
+  "If a source is too much for this device": "Als een bron te zwaar is voor dit apparaat",
+  "Lower the quality: the same source plays from a lower quality it has, or made smaller by your Stremio server (Keys > Streaming server). Another source in your language that fits goes first": "Kwaliteit verlagen: dezelfde bron speelt af in een lagere kwaliteit die hij heeft, of verkleind door je Stremio-server (Sleutels > Streamingserver). Een andere passende bron in je taal gaat voor",
+  "Ask": "Vragen",
+  "Lower the quality": "Kwaliteit verlagen",
+  "Use a Stremio server on your local network for torrents, and to play a source in lower quality": "Een Stremio-server in je lokale netwerk gebruiken voor torrents en om een bron in lagere kwaliteit af te spelen"
+}

@@ -2792,6 +2792,71 @@ static int likely_kept(void) {
   curOrd = wasOrd;
   return keep;
 }
+/* "Play in lower quality" (core/lowq.h): the streams that are too much for this device are not candidates, yet the best
+   of them may be the only one in the wanted language */
+#define HEAVY_MAX 32
+static unsigned long long heavy[HEAVY_MAX];
+static int nHeavy;
+static struct {
+  int has;
+  char vid[80];
+  Stream s;
+} over;
+void best_too_much(const Stream *s) {
+  if (s && s->url[0])
+    heavy[nHeavy++ % HEAVY_MAX] = file_key(s) ? file_key(s) : url_hash(s->url);
+}
+static int was_heavy(const Stream *s) {
+  unsigned long long k = file_key(s) ? file_key(s) : url_hash(s->url);
+  for (int i = 0; i < nHeavy && i < HEAVY_MAX; i++)
+    if (heavy[i] == k)
+      return 1;
+  return 0;
+}
+int best_over(const char *vid, Stream *out) {
+  if (!over.has || strcmp(over.vid, vid))
+    return 0;
+  *out = over.s;
+  return 1;
+}
+static void over_find(void) {
+  static const TvCaps ANY = { .maxRes = 4320, .hdr = 1, .dv = 1, .av1 = 1, .dts = 1, .truehd = 1 };
+  const TvCaps *c = best_caps() ? best_caps() : &FALLBACK;
+  const BestLangs *wasLangs = curLangs;
+  const BestOrder *wasOrd = curOrd;
+  BestOrder all = F.ord;
+  BestRate top, r;
+  double mbps = best_net_mbps();
+  int lang = F.langs.pri[0] && best_lang_known(F.langs.pri), at = -1;
+  all.res = 0; /* (the viewer's own ceiling is about what plays) */
+  memset(&top, 0, sizeof top);
+  curLangs = &F.langs;
+  for (int i = 0; i < F.n && F.all; i++) {
+    const Stream *s = &F.all[i];
+    if (!s->url[0] || sb_stream_is_limit(s) || was_passed(s) ||
+        (is_p2p(s) && (stype_no_p2p(&F.ord) || !p2p_available())))
+      continue;
+    curOrd = &F.ord;
+    if (!was_heavy(s) && (was_skipped(s) || rate(s, c, mbps, F.dur, &r, NULL)))
+      continue; /* (it plays here, or something else is wrong with it) */
+    curOrd = &all;
+    if (!was_heavy(s) && rate(s, c, mbps, F.dur, &r, NULL))
+      continue; /* (only the viewer's own ceiling left it out) */
+    if (!rate(s, &ANY, mbps, F.dur, &r, NULL) || (lang && r.tier != 0))
+      continue;
+    if (at < 0 || better_by(&r, &top, &all)) {
+      top = r;
+      at = i;
+    }
+  }
+  curLangs = wasLangs;
+  curOrd = wasOrd;
+  over.has = at >= 0;
+  if (at >= 0) {
+    over.s = F.all[at];
+    snprintf(over.vid, sizeof over.vid, "%s", F.vid);
+  }
+}
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
@@ -2894,6 +2959,7 @@ static void decide(int force) {
     BestDoneCb cb = F.cb;
     void *ud = F.ud;
     fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n);
+    over_find();
     flow_end();
     if (cb)
       cb(NULL, NULL, ud);
@@ -2913,6 +2979,7 @@ static void decide(int force) {
       BestDoneCb cb = F.cb;
       void *ud = F.ud;
       fprintf(stderr, "[best] no stream in %s (%d streams): the list\n", F.langs.pri, F.n);
+      over_find();
       flow_end();
       if (cb)
         cb(NULL, &none, ud);
@@ -2927,6 +2994,9 @@ static void decide(int force) {
     info[160] = 0;
   fprintf(stderr, "[best] %s | %s\n", r.sum, info);
   Stream pick = *b;
+  over.has = 0;
+  if (r.tier > 0)
+    over_find(); /* (what plays is not in the wanted language) */
   if (F.status)
     F.status(r.sum, F.ud);
   r.s = &pick;
