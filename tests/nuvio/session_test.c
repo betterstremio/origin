@@ -89,19 +89,12 @@ void sb_account_moved(void) {}
 const char *T(const char *s) {
   return s;
 }
-cJSON *lib_all(void) {
-  return store_node("lib");
-}
-unsigned lib_version(void) {
-  return 0;
-}
 unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud) {
   return net_post_hdr_t(url, "", "", "", timeoutMs, cb, ud);
 }
 cJSON *sb_addons_account(void) {
   return store_node("addons");
 }
-void sync_addons_again(void) {}
 void sync_home_changed(void) {}
 int tmdb_builtin(void) {
   return 1;
