@@ -738,6 +738,9 @@ static void audio_langs(char *out, size_t cap);
 #endif
 static void pl_buffer(void) {
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
+#if SB_FROM_START
+  video_from_start(!live_channel() && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")));
+#endif
 #if SB_MPV
   video_has_end(!P.isHls && !live_channel() && says_length() &&
                 (!strcmp(P.type, "movie") || !strcmp(P.type, "series")));

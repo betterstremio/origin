@@ -420,6 +420,7 @@ void video_audio_langs(const char *csv) {
 }
 static int hasEnd; /* video_has_end */
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
+static int fromStart; /* video_from_start */
 static void start_load(const char *u, double at) {
   reset_state();
   S.active = 1;
@@ -449,6 +450,8 @@ static void start_load(const char *u, double at) {
   if (hasEnd)
     snprintf(o + strlen(o), sizeof o - strlen(o), ",stream-lavf-o=%%%d%%%s", (int)strlen(NET_AGAIN("0")),
              NET_AGAIN("0"));
+  if (fromStart) /* (FFmpeg begins three pieces from the end of a list that does not say it is whole) */
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",demuxer-lavf-o=live_start_index=0");
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%s",
              bufAhead, bufAhead, bufAhead > 300 ? "2GiB" : "1GiB");
@@ -477,6 +480,9 @@ static void start_load(const char *u, double at) {
   const char *a[] = { "loadfile", lu, "replace", "-1", o, NULL };
   S.pendingStarts++;
   cmd(R_LOAD, a);
+}
+void video_from_start(int yes) {
+  fromStart = yes;
 }
 void video_has_end(int yes) {
   hasEnd = yes;

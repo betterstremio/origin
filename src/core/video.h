@@ -12,6 +12,11 @@ int video_init(const char *appId);
 void video_load(const char *url); /* starts loading and playing */
 /* how far the next loads read ahead, in seconds (0: the player's standard); only a desktop's player takes it (#44) */
 void video_buffer_ahead(int secs);
+#if SB_FROM_START
+/* what the next loads play is a film or an episode: a list of pieces that is still being made (a home server that
+   converts it) begins at its first piece, where a live channel begins near the newest */
+void video_from_start(int yes);
+#endif
 #if SB_MPV
 void video_has_end(int yes); /* what the next loads play is a film or an episode, not a stream that goes on */
 #endif

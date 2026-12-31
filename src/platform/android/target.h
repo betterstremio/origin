@@ -1,6 +1,7 @@
 /* What the Android package has and how it behaves. The shared code reads these instead of asking which OS it is on;
    tools/build.sh includes this file in every source file. */
 #ifndef SB_TARGET_H
+#define SB_FROM_START 1 /* video_from_start (core/video.h) */
 #define SB_TARGET_H
 #define SB_NOWPLAYING 1
 #define SB_PIP_APP 1 /* a phone's Picture in Picture: a film goes on in a small window (plat_pip_*) */

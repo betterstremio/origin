@@ -400,6 +400,11 @@ public final class SbPlayer {
                     audioOff = true; keepMs = -1; long pos = player.getCurrentPosition();   // (no sound: nothing to keep)
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
                     player.seekTo(pos); player.prepare(); player.play(); refresh(); return; }
+                // a list that is still being made, begun at its first piece or paused for long: the place is no longer in it. Near its
+                // newest, as a channel plays
+                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && player != null) {
+                    Log.w(TAG, "player: the place has left the list: on near its newest");
+                    player.seekToDefaultPosition(); player.prepare(); refresh(); return; }
                 if (retrySeek(e)) return;
                 String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Throwable c = e.getCause(); if (c != null && c.getMessage() != null) m += " (" + c.getMessage() + ")";
@@ -564,7 +569,8 @@ public final class SbPlayer {
                 fail("Codec: this kind of stream is not supported");
                 return;
             }
-            player.setMediaSource(src, startMs > 0 ? startMs : C.TIME_UNSET);
+            // (a film from a list that is still being made begins at its first piece; a live one, startSec < 0, near its newest)
+            player.setMediaSource(src, startMs > 0 ? startMs : startSec < 0 ? C.TIME_UNSET : 0);
             // a fade left from the last video (a preview's sound coming up or going, frozen while the app was away) must
             // not carry on over this one: it held a film silent for seconds
             if (volAnim != null) { volAnim.cancel(); volAnim = null; }

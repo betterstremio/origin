@@ -2,6 +2,7 @@
    through SDL. Sideloaded (an unsigned IPA that Xcode or a sideloading tool signs for the user's own Apple ID): no
    App Store build, so an update is only announced. tvOS 15 or later. */
 #ifndef SB_TARGET_H
+#define SB_FROM_START 1 /* video_from_start (core/video.h) */
 #define SB_TARGET_H
 #define SB_APPLE_MEM_WARNING 1
 #define SB_STATE_MIRROR 1 /* the sign-in and settings are also kept in the app's preferences: Caches can be emptied */
