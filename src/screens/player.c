@@ -3648,7 +3648,16 @@ static int hls_video_refused(const char *why, int videoErr) {
          (tv_code(why, 201, 201) || (P.dts.dv == 5 ? strcasestr(why, "video codec or format not supported") != NULL
                                                    : (strstr(why, "Codec") || strstr(why, "codec"))));
 }
-static DvsFails dv7Fails; /* (kept from film to film) */
+/* The last converted profile 7 film with no picture (core/dvstream.h), kept over a restart: a TV that gives no reason
+   would wait at one such film in every evening otherwise */
+static DvsFails dv7Fails;
+static void dv7_fails_get(void) {
+  snprintf(dv7Fails.id, sizeof dv7Fails.id, "%s", store_get("dv7Failed", ""));
+}
+static void dv7_fails_put(void) {
+  if (strcmp(store_get("dv7Failed", ""), dv7Fails.id))
+    store_set("dv7Failed", dv7Fails.id);
+}
 static void dts_conv_failed(const char *why, int videoErr) {
   if (P.r81.on) { /* (#81: no retry, no original stream) */
     r81_fail(why);
@@ -3657,9 +3666,11 @@ static void dts_conv_failed(const char *why, int videoErr) {
   fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, log_player_message(why));
   double at = audio_position();
   if (P.dts.dv == 7) {
+    dv7_fails_get();
     if (dvs_refused(&dv7Fails, P.vid[0] ? P.vid : P.id, P.dts.played, hls_video_refused(why, videoErr),
                     best_learned("dv81Hls") == 1))
       best_learn("dv81Hls", 0);
+    dv7_fails_put();
   }
   /* (profile 5 only when the TV refused the picture before any: a sound refused, another error or a timeout is this
      film's trouble, not the TV's) */
@@ -9674,8 +9685,10 @@ void player_tick(float dt) {
   }
   if (P.dts.conv == 2 && video_live())
     P.dts.played = 1; /* (each frame: a picture that ran, however briefly, says the TV plays it) */
-  if (P.dts.conv == 2 && P.dts.dv == 7 && P.dts.played)
+  if (P.dts.conv == 2 && P.dts.dv == 7 && P.dts.played) { /* (each frame: written once) */
     dvs_played(&dv7Fails);
+    dv7_fails_put();
+  }
   if (P.dts.conv == 2 && !P.failed && !P.r81.on && !P.dts.fellBack &&
       sw_tick(&P.dts.sw, now_(), vs == VID_BUFFERING,
               P.seekT >= 0 || paused() || video_settling() || !video_live() || !P.live) &&

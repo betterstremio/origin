@@ -20,7 +20,7 @@ static inline int dvs_sound(int kind, int copyable, int allowed) {
    picture's format before showing any; and, on a TV that gives no reason, when two films in a row showed none. A TV
    that has shown one as Dolby Vision once is not doubted again. */
 typedef struct {
-  char id[96]; /* the last film that showed no picture ("" none) */
+  char id[96]; /* the last film that showed no picture ("" none): the player keeps it over a restart */
 } DvsFails;
 static inline void dvs_played(DvsFails *f) {
   f->id[0] = 0;
