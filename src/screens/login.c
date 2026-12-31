@@ -588,6 +588,8 @@ static void tick(float dt) {
         snprintf(L.pass, sizeof L.pass, "%s", b);
         if (!form_touch())
           L.zone = 2; /* Done: on to Sign in, as the drawn keyboard's Done goes */
+        else if (L.email[0] && L.pass[0])
+          ph_signin(0, 0); /* (a phone: it signs in, as the keyboard's Done does where the page has its own field) */
       }
       memset(b, 0, sizeof b);
     }
