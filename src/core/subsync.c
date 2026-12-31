@@ -748,131 +748,31 @@ static void cand_add(SubSync *j, const SyncRef *r) {
   memset(&j->c[j->nc], 0, sizeof j->c[0]);
   j->c[j->nc++].r = *r;
 }
-/* the file's name in words: lower case, letters and digits; the usual containers and languages left out */
-static int name_words(const char *s, char w[][24], int max) {
-  static const char *skip[] = { "mkv", "mp4", "avi", "srt",     "sub", "ass", "ssa", "vtt", "www",
-                                "com", "org", "eng", "english", "en",  "the", "and", NULL };
-  int n = 0;
-  char cur[24];
-  int l = 0;
-  for (const char *p = s;; p++) {
-    unsigned char c = (unsigned char)*p;
-    int al = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-    if (al) {
-      if (l < 23)
-        cur[l++] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
-      continue;
-    }
-    if (l >= 2 || (l == 1 && cur[0] >= '0' && cur[0] <= '9')) {
-      cur[l] = 0;
-      int sk = 0;
-      for (int k = 0; skip[k]; k++)
-        if (!strcmp(skip[k], cur))
-          sk = 1;
-      for (int k = 0; k < n && !sk; k++)
-        if (!strcmp(w[k], cur))
-          sk = 1;
-      if (!sk && n < max)
-        snprintf(w[n++], 24, "%s", cur);
-    }
-    l = 0;
-    if (!c)
-      break;
-  }
-  return n;
-}
-static int ep_tag(char w[][24], int n, int *se, int *ep) {
-  for (int i = 0; i < n; i++)
-    if (sscanf(w[i], "s%de%d", se, ep) == 2)
-      return 1;
-  return 0;
-}
-static int has_cd(char w[][24], int n) {
-  for (int i = 0; i < n; i++)
-    if ((w[i][0] == 'c' && w[i][1] == 'd' && w[i][2] >= '1' && w[i][2] <= '9' && !w[i][3]))
-      return 1;
-  return 0;
-}
-/* how well a subtitle's file name matches the stream's: the share of the stream's words it has, its release group
-   counting extra; another episode or one disc of several: no match */
-static float name_score(const char *file, const char *rel) {
-  if (!file[0] || !rel[0])
-    return 0;
-  char a[48][24], b[48][24];
-  int na = name_words(file, a, 48), nb = name_words(rel, b, 48);
-  if (!na || !nb)
-    return 0;
-  int s1, e1, s2, e2;
-  if (ep_tag(a, na, &s1, &e1) && ep_tag(b, nb, &s2, &e2) && (s1 != s2 || e1 != e2))
-    return 0;
-  if (has_cd(b, nb) && !has_cd(a, na))
-    return 0;
-  int common = 0;
-  for (int i = 0; i < na; i++)
-    for (int k = 0; k < nb; k++)
-      if (!strcmp(a[i], b[k])) {
-        common++;
-        break;
-      }
-  const char *dash = strrchr(file, '-');
-  float bonus = 0;
-  if (dash) {
-    char g[2][24];
-    if (name_words(dash + 1, g, 2) >= 1)
-      for (int k = 0; k < nb; k++)
-        if (!strcmp(g[0], b[k]))
-          bonus = .25f;
-  }
-  float sc = (float)common / na + bonus;
-  return sc > 1 ? 1 : sc;
-}
 static int cmp_cand(const void *a, const void *b) {
   float x = ((const RefCand *)a)->score, y = ((const RefCand *)b)->score;
   return x < y ? 1 : x > y ? -1 : 0;
-}
-/* the kind of release a name says: 1 Blu-ray, 2 web, 3 DVD, 4 a recording in the cinema (CAM, TS, screener), 0 unknown
- */
-static int rel_kind(const char *name) {
-  char w[48][24];
-  int n = name_words(name, w, 48), k = 0;
-  for (int i = 0; i < n; i++) {
-    const char *x = w[i];
-    if (!strcmp(x, "cam") || !strcmp(x, "hdcam") || !strcmp(x, "camrip") || !strcmp(x, "ts") || !strcmp(x, "hdts") ||
-        !strcmp(x, "telesync") || !strcmp(x, "tc") || !strcmp(x, "telecine") || !strcmp(x, "scr") ||
-        !strcmp(x, "dvdscr") || !strcmp(x, "screener") || !strcmp(x, "r5"))
-      return 4;
-    if (!k && (!strcmp(x, "bluray") || !strcmp(x, "bdrip") || !strcmp(x, "brrip") || !strcmp(x, "bdremux") ||
-               !strcmp(x, "remux") || !strcmp(x, "bd") || !strcmp(x, "uhd")))
-      k = 1;
-    if (!k && (!strcmp(x, "web") || !strcmp(x, "webrip") || !strcmp(x, "webdl") || !strcmp(x, "amzn") ||
-               !strcmp(x, "nf") || !strcmp(x, "dsnp") || !strcmp(x, "hmax") || !strcmp(x, "atvp")))
-      k = 2;
-    if (!k && (!strcmp(x, "dvdrip") || !strcmp(x, "dvd") || !strcmp(x, "dvd5") || !strcmp(x, "dvd9")))
-      k = 3;
-  }
-  return k;
 }
 /* best first: found by the hash, carried by the stream, a close file name; then any other subtitle of this video (a
    few of them agreeing is as good), the same kind of release as the stream's first, the language of the subtitle being
    synced a little before others (the same words can vote), a release several languages were made for before a lone
    one. Cinema recordings and single discs of a split film never, unless the stream is one */
 static void rank(SubSync *j) {
-  int vk = rel_kind(j->q.filename);
-  char vw[48][24];
-  int nv = name_words(j->q.filename, vw, 48), vcd = has_cd(vw, nv);
+  int vk = subs_rel_kind(j->q.filename);
+  char vw[48][SUBS_WORD];
+  int nv = subs_rel_words(j->q.filename, vw, 48), vcd = subs_rel_cd(vw, nv);
   for (int i = 0; i < j->nc; i++) {
     RefCand *c = &j->c[i];
-    float ns = name_score(j->q.filename, c->r.rel);
-    int rk = rel_kind(c->r.rel);
-    char w[48][24];
-    int nw = name_words(c->r.rel, w, 48);
-    if ((rk == 4 && vk != 4) || (has_cd(w, nw) && !vcd)) {
+    float ns = subs_rel_score(j->q.filename, c->r.rel);
+    int rk = subs_rel_kind(c->r.rel);
+    char w[48][SUBS_WORD];
+    int nw = subs_rel_words(c->r.rel, w, 48);
+    if ((rk == 4 && vk != 4) || (subs_rel_cd(w, nw) && !vcd)) {
       c->score = -1;
       continue;
     }
     int sib = 0;
     for (int k = 0; k < j->nc; k++)
-      if (k != i && c->r.rel[0] && name_score(c->r.rel, j->c[k].r.rel) >= .8f)
+      if (k != i && c->r.rel[0] && subs_rel_score(c->r.rel, j->c[k].r.rel) >= .8f)
         sib++;
     c->score = c->r.hm     ? 5 + ns
                : c->r.own  ? 4 + ns

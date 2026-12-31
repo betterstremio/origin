@@ -2509,6 +2509,16 @@ static int hashable(const char *u) {
 static int builtin_subs_on(void) {
   return strcmp(store_get("subsOpenSubtitles", "true"), "false") != 0;
 }
+/* what the source says of its release: the file's name, else its words in the list */
+static void sub_release(char *out, size_t cap) {
+  char file[256];
+  snprintf(file, sizeof file, "%s", P.st.filename);
+  subs_filename_from_url(P.st.url[0] ? P.st.url : P.url, file, sizeof file);
+  if (file[0])
+    snprintf(out, cap, "%s", file);
+  else
+    snprintf(out, cap, "%.140s %.140s", P.st.name, P.st.title);
+}
 static void fill_sub_query(SubQuery *q) {
   memset(q, 0, sizeof *q);
   snprintf(q->type, sizeof q->type, "%s", P.type);
@@ -2519,6 +2529,7 @@ static void fill_sub_query(SubQuery *q) {
   snprintf(q->hash, sizeof q->hash, "%s", P.st.hash);
   q->size = P.st.size > 0 ? P.st.size : P.size;
   q->hashable = hashable(P.url);
+  sub_release(q->release, sizeof q->release);
   q->skipOpenSubtitles = !builtin_subs_on();
 }
 static char artName[256], artPoster[512], artBg[512],
@@ -2564,7 +2575,9 @@ static void load_ext_subs(int n) {
   P.extLoading = 1;
   P.extTry = n;
   P.subReq = ++subtitleRequest;
-  subs_list(P.type, P.vid, on_subs, (void *)(uintptr_t)P.subReq);
+  char release[300];
+  sub_release(release, sizeof release);
+  subs_list(P.type, P.vid, release, on_subs, (void *)(uintptr_t)P.subReq);
 }
 static void load_addon_subs(int n) {
   if (!P.type[0] || !P.vid[0] || P.isTrailer || live_tv() || getenv("SB_PLAY_SUBS"))
@@ -5894,6 +5907,7 @@ static void tray_data(void) {
           snprintf(x->lb, 200, "%s %d", T(P.ext[i].name), P.ext[i].n); /* the page's two spaces show as one */
         else
           snprintf(x->lb, 200, "%s", T(P.ext[i].name));
+        snprintf(x->sub, sizeof x->sub, "%s", P.ext[i].made);
         x->on = i == onExt;
         x->spin = x->on && SL.wait;
         x->ls = 1;
@@ -6011,7 +6025,8 @@ static void tray_data(void) {
           snprintf(x->lb, 200, "%s %d", T(e->name), e->n);
         else
           snprintf(x->lb, 200, "%s", T(e->name));
-        snprintf(x->sub, 120, "%s", P.browseProvider ? T(e->name) : e->addon);
+        snprintf(x->sub, 120, "%s%s%s", e->made, e->made[0] ? " \xc2\xb7 " : "",
+                 P.browseProvider ? T(e->name) : e->addon);
         x->on = i == onAdx;
         x->spin = x->on && SL.wait;
         x->ls = 2;

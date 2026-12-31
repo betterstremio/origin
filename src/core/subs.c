@@ -673,11 +673,39 @@ void subs_os_hash(SubQuery *q) {
   net_range_free(r);
 }
 
+/* all that an entry says of its release */
+static void rel_text(const struct cJSON *s, char *out, size_t cap) {
+  snprintf(out, cap, "%.255s %.255s %.40s %.40s",
+           js_str(s, "subtitleFileName", js_str(s, "releaseName", js_str(s, "release", ""))),
+           js_str(s, "movieReleaseName", ""), js_str(s, "releaseFormat", ""), js_str(s, "releaseOther", ""));
+}
+/* the same in short: the kind of release and who made it */
+static void rel_short(SubEntry *e, const struct cJSON *s) {
+  static const char *const kinds[] = { "", "Blu-ray", "WEB", "DVD", "CAM", "TV" };
+  char all[700], group[20] = "";
+  rel_text(s, all, sizeof all);
+  const char *kind = kinds[subs_rel_kind(all)], *from = js_str(s, "releaseGroup", ""), *dash = strrchr(e->rel, '-');
+  if (dash && ((!strncasecmp(dash, "-hi", 3) && !isalnum((unsigned char)dash[3])) || !strncasecmp(dash, "-sdh", 4)))
+    for (dash--; dash > e->rel && *dash != '-'; dash--) {
+    }
+  if (!*from || !strcasestr(e->rel, from)) /* (the service's own guess can be another's) */
+    from = dash && dash > e->rel ? dash + 1 : "";
+  from += strspn(from, "[({ ");
+  size_t n = strcspn(from, " .[(])}_-");
+  if (*kind && n > 1 && n < 16)
+    snprintf(group, sizeof group, "%.*s", (int)n, from);
+  if (!strcasecmp(group, "dl") ||
+      (group[0] >= '0' && group[0] <= '9' && strspn(group, "0123456789pi") == strlen(group)) || subs_rel_kind(group) ||
+      !strcasecmp(group, "forced"))
+    group[0] = 0;
+  snprintf(e->made, sizeof e->made, "%s%s%s", kind, *kind && group[0] ? " " : "", group);
+}
 /* what an entry says of the file it was made for: its name, and whether the video's hash found it ("m": "h" on
    OpenSubtitles' answers; other addons' own words for it) */
 void subs_entry_facts(SubEntry *e, const struct cJSON *s) {
   const char *rel = js_str(s, "subtitleFileName", js_str(s, "releaseName", js_str(s, "release", "")));
   snprintf(e->rel, sizeof e->rel, "%s", rel);
+  rel_short(e, s);
   const char *m = js_str(s, "m", "");
   const cJSON *hm = cJSON_GetObjectItemCaseSensitive(s, "hashMatch");
   const char *mb = js_str(s, "matchedBy", "");
@@ -686,6 +714,220 @@ void subs_entry_facts(SubEntry *e, const struct cJSON *s) {
   const cJSON *fm = cJSON_GetObjectItemCaseSensitive(s, "fpsMilli");
   double fp = cJSON_IsNumber(fm) ? fm->valuedouble : cJSON_IsString(fm) ? atof(fm->valuestring) : 0;
   e->fps = fp > 10000 && fp < 61000 ? fp / 1000 : 0;
+}
+/* the file's name in words: lower case, letters and digits; the usual containers and languages left out */
+int subs_rel_words(const char *s, char w[][SUBS_WORD], int max) {
+  static const char *skip[] = { "mkv", "mp4", "avi", "srt",     "sub", "ass", "ssa", "vtt", "www",
+                                "com", "org", "eng", "english", "en",  "the", "and", NULL };
+  int n = 0;
+  char cur[24];
+  int l = 0;
+  for (const char *p = s;; p++) {
+    unsigned char c = (unsigned char)*p;
+    int al = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    if (al) {
+      if (l < 23)
+        cur[l++] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+      continue;
+    }
+    if (l >= 2 || (l == 1 && cur[0] >= '0' && cur[0] <= '9')) {
+      cur[l] = 0;
+      int sk = 0;
+      for (int k = 0; skip[k]; k++)
+        if (!strcmp(skip[k], cur))
+          sk = 1;
+      for (int k = 0; k < n && !sk; k++)
+        if (!strcmp(w[k], cur))
+          sk = 1;
+      if (!sk && n < max)
+        snprintf(w[n++], 24, "%s", cur);
+    }
+    l = 0;
+    if (!c)
+      break;
+  }
+  return n;
+}
+typedef struct {
+  int season, from, to;
+} EpTag;
+static const char *ep_num(const char *p, int *v) { /* one to four digits; NULL: none, or more */
+  size_t n = strspn(p, "0123456789");
+  if (!n || n > 4)
+    return NULL;
+  *v = atoi(p);
+  return p + n;
+}
+/* the episodes the words from i on name: S02E05, S02 E05, 2x05, and the last of several (S02E05E06, S02E05-E06) */
+static int ep_at(char w[][SUBS_WORD], int n, int i, EpTag *t) {
+  int v;
+  const char *p = ep_num(w[i] + (w[i][0] == 's'), &t->season);
+  if (!p)
+    return 0;
+  if (w[i][0] != 's') {
+    if (p - w[i] > 2 || *p != 'x' || strlen(p) < 3 || !(p = ep_num(p + 1, &t->from)) || *p)
+      return 0;
+    t->to = t->from;
+    return 1;
+  }
+  if (!*p && i + 1 < n)
+    p = w[++i];
+  if (*p != 'e' || !(p = ep_num(p + 1, &t->from)))
+    return 0;
+  t->to = t->from;
+  for (;;) {
+    if (!*p && i + 1 < n)
+      p = w[++i];
+    if (*p != 'e' || !(p = ep_num(p + 1, &v)) || v <= t->to)
+      return 1;
+    t->to = v;
+  }
+}
+static int ep_tag(char w[][SUBS_WORD], int n, EpTag *t) {
+  for (int i = 0; i < n; i++)
+    if (ep_at(w, n, i, t))
+      return 1;
+  return 0;
+}
+/* both names say an episode, and none of the one's is the other's */
+static int ep_other(char a[][SUBS_WORD], int na, char b[][SUBS_WORD], int nb) {
+  EpTag x, y;
+  return ep_tag(a, na, &x) && ep_tag(b, nb, &y) && (x.season != y.season || x.to < y.from || y.to < x.from);
+}
+int subs_rel_cd(char w[][SUBS_WORD], int n) {
+  for (int i = 0; i < n; i++)
+    if ((w[i][0] == 'c' && w[i][1] == 'd' && w[i][2] >= '1' && w[i][2] <= '9' && !w[i][3]))
+      return 1;
+  return 0;
+}
+/* how well a subtitle's file name matches the stream's: the share of the stream's words it has, its release group
+   counting extra; another episode or one disc of several: no match */
+float subs_rel_score(const char *file, const char *rel) {
+  if (!file[0] || !rel[0])
+    return 0;
+  char a[48][SUBS_WORD], b[48][SUBS_WORD];
+  int na = subs_rel_words(file, a, 48), nb = subs_rel_words(rel, b, 48);
+  if (!na || !nb)
+    return 0;
+  if (ep_other(a, na, b, nb))
+    return 0;
+  if (subs_rel_cd(b, nb) && !subs_rel_cd(a, na))
+    return 0;
+  int common = 0;
+  for (int i = 0; i < na; i++)
+    for (int k = 0; k < nb; k++)
+      if (!strcmp(a[i], b[k])) {
+        common++;
+        break;
+      }
+  const char *dash = strrchr(file, '-');
+  float bonus = 0;
+  if (dash) {
+    char g[2][SUBS_WORD];
+    if (subs_rel_words(dash + 1, g, 2) >= 1)
+      for (int k = 0; k < nb; k++)
+        if (!strcmp(g[0], b[k]))
+          bonus = .25f;
+  }
+  float sc = (float)common / na + bonus;
+  return sc > 1 ? 1 : sc;
+}
+/* the first word after the title: a year or the episode ends it ("Charlotte's Web 2006 DVDRip"); 0 when neither does.
+   A film can be named after a year: "2012 2009 BluRay" */
+static int title_words(char w[][SUBS_WORD], int n) {
+  EpTag t;
+  for (int i = 0; i < n; i++)
+    if ((strlen(w[i]) == 4 && strspn(w[i], "0123456789") == 4 &&
+         (!strncmp(w[i], "19", 2) || !strncmp(w[i], "20", 2))) ||
+        ep_at(w, n, i, &t))
+      return i + 1;
+  return 0;
+}
+/* the kind of release a name says: 1 Blu-ray, 2 web, 3 DVD, 4 a recording in the cinema (CAM, TS, screener), 5
+ * television, 0 unknown
+ */
+int subs_rel_kind(const char *name) {
+  char w[48][SUBS_WORD];
+  int n = subs_rel_words(name, w, 48), k = 0;
+  size_t len = strlen(name);
+  if (n && len > 3 && !strcmp(name + len - 3, ".ts") && !strcmp(w[n - 1], "ts"))
+    n--; /* (the ending of a file, not a telesync) */
+  for (int i = title_words(w, n); i < n; i++) {
+    const char *x = w[i];
+    if (!strcmp(x, "cam") || !strcmp(x, "hdcam") || !strcmp(x, "hdcamrip") || !strcmp(x, "camrip") ||
+        !strcmp(x, "ts") || !strcmp(x, "hdts") || !strcmp(x, "tsrip") || !strcmp(x, "hdtsrip") || !strcmp(x, "hdtc") ||
+        !strcmp(x, "hqcam") || !strcmp(x, "predvd") || !strcmp(x, "telesync") || !strcmp(x, "tc") ||
+        !strcmp(x, "telecine") || !strcmp(x, "scr") || !strcmp(x, "dvdscr") || !strcmp(x, "screener") ||
+        !strcmp(x, "r5"))
+      return 4;
+    if (!k && (!strcmp(x, "bluray") || !strcmp(x, "bdrip") || !strcmp(x, "brrip") || !strcmp(x, "bdremux") ||
+               !strcmp(x, "remux") || !strcmp(x, "bd") || !strcmp(x, "uhd")))
+      k = 1;
+    if (!k &&
+        (!strcmp(x, "web") || !strcmp(x, "webrip") || !strcmp(x, "webdl") || !strcmp(x, "hdrip") ||
+         !strcmp(x, "amzn") || !strcmp(x, "nf") || !strcmp(x, "dsnp") || !strcmp(x, "hmax") || !strcmp(x, "atvp")))
+      k = 2;
+    if (!k && (!strcmp(x, "hdtv") || !strcmp(x, "hdtvrip") || !strcmp(x, "pdtv") || !strcmp(x, "tvrip")))
+      k = 5;
+    if (!k && (!strcmp(x, "dvdrip") || !strcmp(x, "dvd") || !strcmp(x, "dvd5") || !strcmp(x, "dvd9")))
+      k = 3;
+  }
+  return k;
+}
+/* how well an answer's entry fits the file that plays: 3 found by its hash, 2 made for this release, 1 for the same
+   kind (Blu-ray, web, DVD), 0 not known, less for one that cannot fit: a recording in the cinema, one disc of several,
+   another episode, the extras, only the signs */
+static int rel_fit(const char *file, const cJSON *s) {
+  char rel[700], a[48][SUBS_WORD], b[48][SUBS_WORD];
+  rel_text(s, rel, sizeof rel);
+  SubEntry e;
+  subs_entry_facts(&e, s);
+  if (e.hm)
+    return 3;
+  int na = subs_rel_words(file, a, 48), nb = subs_rel_words(rel, b, 48), kind = subs_rel_kind(rel),
+      mine = subs_rel_kind(file);
+  if (!nb)
+    return 0;
+  for (int i = 0; i < nb; i++) /* (of the film's extras, its makers' talk, or a few lines only) */
+    if (!strcmp(b[i], "commentary") || !strcmp(b[i], "extras") || !strcmp(b[i], "forced"))
+      return -2;
+  if ((subs_rel_cd(b, nb) && !subs_rel_cd(a, na)) || ep_other(a, na, b, nb))
+    return -2;
+  if (kind == 4 && mine != 4)
+    return -1;
+  if (kind && mine && kind != mine)
+    return 0;
+  return subs_rel_score(file, rel) >= .8f ? 2 : kind && kind == mine;
+}
+/* the answer's entries, the ones that fit the file first and else in the order they came: only so many of a language
+   are kept, and the first one is the one turned on by itself */
+static void by_release(const char *file, const cJSON *arr) {
+  int n = arr ? cJSON_GetArraySize(arr) : 0, at = 0;
+  cJSON **l = n > 1 ? malloc((size_t)n * (sizeof *l + 1)) : NULL, *s, *last = NULL;
+  if (!l)
+    return;
+  signed char *fit = (signed char *)(l + n);
+  cJSON **o = malloc((size_t)n * sizeof *o);
+  if (o) {
+    cJSON_ArrayForEach(s, arr) {
+      l[at] = s;
+      fit[at++] = (signed char)rel_fit(file, s);
+    }
+    at = 0;
+    for (int f = 3; f >= -2; f--)
+      for (int i = 0; i < n; i++)
+        if (fit[i] == f)
+          o[at++] = l[i];
+    for (int i = 0; i < n; i++) {
+      o[i]->prev = last;
+      o[i]->next = i + 1 < n ? o[i + 1] : NULL;
+      last = o[i];
+    }
+    o[0]->prev = last; /* (as cJSON keeps it) */
+    ((cJSON *)arr)->child = o[0];
+  }
+  free(o);
+  free(l);
 }
 /* the hash worked out for the stream last asked about (the reference Auto-sync uses asks again with it) */
 static pthread_mutex_t hmu = PTHREAD_MUTEX_INITIALIZER;
@@ -711,9 +953,14 @@ int subs_hash_of(const char *url, char out[24], double *size) {
 }
 
 /* ---- the built-in OpenSubtitles list: asked by id alone, English first, then by name, 12 per language ---- */
+/* a provider's code: spl and spn are its Latin American and European Spanish (in ISO 639-3, Selepet and Sanapaná) */
+static void provider_lang(const char *lang, char *key, size_t cap) {
+  subs_lang_canon(!strcasecmp(lang, "spl") || !strcasecmp(lang, "spn") ? "spa" : lang, key, cap);
+}
 typedef struct {
   void (*cb)(SubEntry *, int, int, void *);
   void *ud;
+  char release[300];
 } ListReq;
 static int cmp_os(const void *a, const void *b) {
   const SubEntry *x = a, *y = b;
@@ -728,19 +975,22 @@ static void on_list(int st, const unsigned char *b, size_t n, void *ud) {
   ListReq *r = ud;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *arr = js_arr(j, "subtitles"), *s;
-  SubEntry *out = calloc(256, sizeof *out);
-  int no = 0;
+  by_release(r->release, arr);
   char langs[64][24];
   int per[64], nl = 0;
-  if (arr)
+  /* room for every language: a well-known title has over 40, and those at the end of the answer were lost */
+  int no = 0, cap = arr ? cJSON_GetArraySize(arr) : 0, most = 12 * (int)(sizeof per / sizeof *per);
+  if (cap > most)
+    cap = most;
+  SubEntry *out = calloc(cap ? cap : 1, sizeof *out);
+  if (arr && out)
     cJSON_ArrayForEach(s, arr) {
-      if (no >= 256)
+      if (no >= cap)
         break;
       const char *url = js_str(s, "url", NULL);
       const char *lang = js_str(s, "lang", "");
       char key[24];
-      /* Subtitle providers use spl for Latin American Spanish. In ISO 639-3 it means Selepet. */
-      subs_lang_canon(!strcasecmp(lang, "spl") ? "spa" : lang, key, sizeof key);
+      provider_lang(lang, key, sizeof key);
       if (!*lang || !url || strlen(url) >= sizeof out->url)
         continue;
       int li = -1;
@@ -780,7 +1030,8 @@ static void on_list(int st, const unsigned char *b, size_t n, void *ud) {
   net_json_free(j);
   free(r);
 }
-void subs_list(const char *type, const char *vid, void (*cb)(SubEntry *, int, int, void *), void *ud) {
+void subs_list(const char *type, const char *vid, const char *release, void (*cb)(SubEntry *, int, int, void *),
+               void *ud) {
   char t[96], enc[400], url[600];
   addon_urlenc(type, t, sizeof t);
   addon_urlenc(vid, enc, sizeof enc);
@@ -788,6 +1039,7 @@ void subs_list(const char *type, const char *vid, void (*cb)(SubEntry *, int, in
   ListReq *r = malloc(sizeof *r);
   r->cb = cb;
   r->ud = ud;
+  snprintf(r->release, sizeof r->release, "%s", release);
   SubJob *j = calloc(1, sizeof *j);
   j->url = strdup(url);
   j->list = 1;
@@ -825,6 +1077,7 @@ static void list_parse(SubJob *j) {
   if (j->body && j->status == 200 && !js)
     fprintf(stderr, "[subs] %s: the answer is not JSON\n", j->fq->sources[j->src].name);
   j->parsed = js != NULL;
+  by_release(j->fq->q.release[0] ? j->fq->q.release : j->fq->q.filename, arr);
   int n = j->raw = arr ? cJSON_GetArraySize(arr) : 0;
   if (n > 400)
     n = 400;
@@ -832,10 +1085,12 @@ static void list_parse(SubJob *j) {
   char langs[64][24];
   int per[64], nl = 0;
   const SubFindSource *source = &j->fq->sources[j->src];
-  /* the languages with a name here take the 64 places first: machine-made captions come in 150 languages, by letter */
-  for (int rest = 0; rest < 2; rest++)
+  /* the languages with a name here take the 64 places first: machine-made captions come in 150 languages, by letter.
+     An answer longer than the list gives every language its first files, then the rest: the ones at its end stay */
+  int wide = j->raw > n, seen[64] = { 0 };
+  for (int pass = 0; pass < (wide ? 4 : 2); pass++)
     cJSON_ArrayForEach(s, arr) {
-      if ((subs_sub_name(js_str(s, "lang", "und")) == NULL) != rest)
+      if ((subs_sub_name(js_str(s, "lang", "und")) == NULL) != pass % 2)
         continue;
       if (j->ngot >= n) {
         j->sourceCap = j->raw - j->ngot - j->noUrl - j->longUrl - j->langCap;
@@ -843,19 +1098,18 @@ static void list_parse(SubJob *j) {
       }
       const char *url = js_str(s, "url", NULL);
       if (!url || !*url) {
-        j->noUrl++;
+        j->noUrl += pass < 2;
         continue;
       }
       if (strlen(url) >= sizeof j->got->url) {
-        j->longUrl++;
+        j->longUrl += pass < 2;
         continue;
       }
       const char *lang = js_str(s, "lang", "und");
       if (!*lang)
         lang = "und";
       char key[24];
-      /* Subtitle providers use spl for Latin American Spanish. In ISO 639-3 it means Selepet. */
-      subs_lang_canon(!strcasecmp(lang, "spl") ? "spa" : lang, key, sizeof key);
+      provider_lang(lang, key, sizeof key);
       int li = -1;
       for (int i = 0; i < nl; i++)
         if (!strcmp(langs[i], key))
@@ -865,8 +1119,12 @@ static void list_parse(SubJob *j) {
         snprintf(langs[li], sizeof langs[li], "%s", key);
         per[li] = 0;
       }
+      if (wide && pass < 2 && li >= 0 && per[li] >= 400 / 64)
+        continue; /* (after the other languages') */
+      if (pass >= 2 && li >= 0 && seen[li]++ < 400 / 64)
+        continue; /* (kept already) */
       if (li < 0 || per[li] >= 12) {
-        j->langCap++;
+        j->langCap += li >= 0 || pass < 2;
         continue;
       }
       per[li]++;
