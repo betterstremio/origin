@@ -505,7 +505,8 @@ int anime_page_mylist(ItemList *out) {
     return 0;
   const cJSON *it;
   cJSON_ArrayForEach(it, lib) {
-    if (js_bool(it, "removed", 0) || js_bool(it, "temp", 0) || !js_str(it, "name", "")[0] || !lib_item_is_anime(it))
+    if (js_bool(it, "removed", 0) || js_bool(it, "temp", 0) || !js_str(it, "name", "")[0] || !lib_fits(it) ||
+        !lib_item_is_anime(it))
       continue;
     pk[n].it = it;
     pk[n++].at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));

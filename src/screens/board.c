@@ -903,8 +903,9 @@ static void pinned_rows(Board *b) {
   }
 }
 static int favourite(const cJSON *item) {
-  return sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0) &&
-         !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) && !iptv_hidden(js_str(item, "_id", ""));
+  return sb_type_channel(js_str(item, "type", "")) && lib_fits(item) && !js_bool(item, "removed", 0) &&
+         !js_bool(item, "temp", 0) && !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) &&
+         !iptv_hidden(js_str(item, "_id", ""));
 }
 static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
 static void live_favourites(Board *b) {
@@ -1008,7 +1009,7 @@ static void my_list_items(ItemList *out, int series, int movies, int anime, int 
   cJSON_ArrayForEach(it, lib) {
     const char *ty = js_str(it, "type", "");
     if (!((series && !strcmp(ty, "series")) || (movies && !strcmp(ty, "movie"))) || js_bool(it, "removed", 0) ||
-        js_bool(it, "temp", 0) || !js_str(it, "name", "")[0])
+        js_bool(it, "temp", 0) || !js_str(it, "name", "")[0] || !lib_fits(it))
       continue;
     if (anime && lib_item_is_anime(it))
       continue;

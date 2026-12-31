@@ -450,7 +450,7 @@ static int play_target(char *vid, size_t cap) {
     v = js_str(st, "video_id", NULL);
   if (!v || !*v)
     v = first_unwatched();
-  if (!v)
+  if (!v || strlen(v) >= cap) /* (left on an episode whose id does not fit: cut, it is another one) */
     return 0;
   snprintf(vid, cap, "%s", v);
   return 1;

@@ -141,6 +141,23 @@ int main(void) {
   assert(calls == 2);
   answer("one.test", FILM);
   assert(calls == 3 && !strcmp(got, "A film"));
+  /* episodes whose ids do not fit are left out: cut, all of them would ask for the same streams */
+  char b[600];
+  for (fromDisk = 0; fromDisk < 2; fromDisk++) { /* (from the addon, and from the copy on disk) */
+    snprintf(
+        b, sizeof b,
+        "{\"meta\":{\"id\":\"tt%d\",\"name\":\"Long\",\"behaviorHints\":{\"defaultVideoId\":\"%080d\"},\"videos\":[{\"id\":\"%080d\"}"
+        ",{\"id\":\"%079d\"},null,{\"id\":\"%081d\"},{\"id\":\"%081d\"}]}}",
+        20 + fromDisk, 1, 1, 7, 2, 3);
+    const char *id = fromDisk ? "tt21" : "tt20";
+    sb_meta("movie", id, on_got, NULL);
+    answer(fromDisk ? "disk" : "one.test", b);
+    const cJSON *m = sb_meta_cached("movie", id), *v = cJSON_GetObjectItem(m, "videos");
+    assert(!strcmp(got, "Long") && cJSON_GetArraySize(v) == 2);
+    assert(strlen(cJSON_GetObjectItem(cJSON_GetArrayItem(v, 0), "id")->valuestring) == 79);
+    assert(cJSON_GetObjectItem(m, "behaviorHints") &&
+           !cJSON_GetObjectItem(cJSON_GetObjectItem(m, "behaviorHints"), "defaultVideoId"));
+  }
   cJSON_Delete(addons);
   puts("title details passed");
   return 0;

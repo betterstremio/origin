@@ -1987,6 +1987,10 @@ void app_open_external(const char *url, const char *name) {
     link_page(SCR_CAT, &c);
     return;
   }
+  if (!strncmp(url, "stremio:///detail/", 18)) { /* no title, or an id longer than there is room for */
+    toast(T("Could not open the link"), 2000, NULL);
+    return;
+  }
   if (form_touch()) {
     if (!plat_open_url(url))
       toast(T("Could not open the link"), 2000, NULL);

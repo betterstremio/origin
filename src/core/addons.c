@@ -66,7 +66,6 @@ static void long_base(const char *u, size_t n, const char *q, char *out, size_t 
 /* ---- long ids: the stand-in is the beginning of the id (addons go by its prefix), ID_MARK and its hash in hex ---- */
 #define ID_MARK "~~"
 #define ID_HEAD 44
-#define ID_LONGEST 8192 /* an address longer than this is refused by servers */
 #define IDS_MAX 16384 /* (a thousand channels in a category, and an id of a thousand letters each, is a real addon) */
 #define IDS_BYTES (16u << 20)
 static struct {
@@ -101,7 +100,7 @@ int addon_id_short(const char *id, char *out, size_t cap) {
   }
   if (cap)
     *out = 0;
-  char *kept = n <= ID_LONGEST && cap > ID_HEAD + sizeof ID_MARK + 16 ? malloc(n + 1) : NULL;
+  char *kept = n <= ADDON_ID_LONGEST && cap > ID_HEAD + sizeof ID_MARK + 16 ? malloc(n + 1) : NULL;
   if (!kept)
     return 0;
   memcpy(kept, id, n + 1);

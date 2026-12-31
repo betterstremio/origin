@@ -156,7 +156,7 @@ static void load(void) {
   L.all = calloc(cap, sizeof *L.all);
   const cJSON *x;
   cJSON_ArrayForEach(x, lib) {
-    if (!js_str(x, "name", "")[0] || iptv_hidden(js_str(x, "_id", "")))
+    if (!js_str(x, "name", "")[0] || !lib_fits(x) || iptv_hidden(js_str(x, "_id", "")))
       continue;
     const cJSON *st = js_obj(x, "state");
     const char *ty = js_str(x, "type", "");
@@ -178,7 +178,7 @@ static void load(void) {
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
     snprintf(it->logo, sizeof it->logo, "%s", js_str(x, "logo", ""));
     const char *vid = lib_vid(x);
-    snprintf(it->videoId, sizeof it->videoId, "%s", *vid ? vid : it->id);
+    snprintf(it->videoId, sizeof it->videoId, "%s", *vid && sb_vid_fits(vid) ? vid : it->id);
     o->year = atoi(js_str(x, "year", ""));
     if (!o->year)
       o->year = atoi(js_str(x, "releaseInfo", ""));
