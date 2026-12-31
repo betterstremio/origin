@@ -61,6 +61,7 @@ static int pick(const char *rank, const char *list, const char *lang, Stream *st
 }
 /* the same with the preferences: ceiling (p), ticked source types (BEST_Q_*, 0 all) and stream type (0 both, 1 debrid,
    2 p2p) */
+static int maxGB; /* the largest file, for pickp */
 static int pickp(const char *rank, const char *list, Stream *st, int n, int res, unsigned qmask, int stype) {
   const Stream *ptr[8];
   for (int i = 0; i < n; i++)
@@ -70,6 +71,7 @@ static int pickp(const char *rank, const char *list, Stream *st, int n, int res,
   o.res = res;
   o.qmask = qmask;
   o.stype = stype;
+  o.maxGB = maxGB;
   BestLangs L = { "", "", "" };
   BestRate r;
   const Stream *b = best_pick_o(ptr, n, durMin, tvc, lineMbps, &r, &L, &o);
@@ -99,6 +101,12 @@ int main(void) {
                    mk("B", "Movie 1080p WEB-DL Dublado Portuguese", 8, 0) };
   want("picture: 4K English beats 1080p Portuguese (the web app's rule)", pick("picture", "", "pob", lg, 2), 0);
   want("picture: the same with the setting unknown", pick("", "", "pob", lg, 2), 0);
+  /* YouTube gives most videos to no other app: any other stream goes first, and it alone is still picked */
+  Stream yt[2] = { mk("Y", "Video 2160p WEB-DL HDR10 English", 20, 0), mk("F", "Video 360p", 0.1, 0) };
+  snprintf(yt[0].url, sizeof yt[0].url, "ytid:aqz-KE-bpKQ");
+  want("a file before YouTube's player", pick("picture", "", "", yt, 2), 1);
+  want("a file before YouTube's player, by language", pick("lang", "", "eng", yt, 2), 1);
+  want("YouTube's player when there is nothing else", pick("picture", "", "", yt, 1), 0);
   want("lang: 1080p Portuguese beats 4K English", pick("lang", "", "pob", lg, 2), 1);
   want("custom lang first: 1080p Portuguese beats 4K English", pick("custom", "lang,res", "pob", lg, 2), 1);
   want("custom res first: 4K English wins", pick("custom", "res,lang", "pob", lg, 2), 0);
@@ -426,6 +434,24 @@ int main(void) {
                                    !strcmp(best_source_of("x 1080p BDRip"), "Blu-ray") &&
                                    !strcmp(best_source_of("WEB-DL"), "WEB") && !strcmp(best_source_of("HDTV x264"), "HDTV") &&
                                    !strcmp(best_source_of("Movie 1080p"), ""), 1);
+  }
+  {
+    /* the largest file: one over it is only played when nothing else is found, and then the smallest */
+    Stream ls[4] = { mk("A", "Movie 2160p REMUX", 60, 0), mk("B", "Movie 2160p WEB-DL", 18, 0),
+                     mk("C", "Movie 1080p WEB-DL", 8, 0), mk("D", "Movie 720p WEB-DL", 0, 0) };
+    const char *const ways[] = { "picture", "lang", "custom" };
+    for (int w = 0; w < 3; w++) {
+      maxGB = 0;
+      want("size: no limit", pickp(ways[w], "res", ls, 4, 0, 0, 0) <= 1, 1);
+      maxGB = 20;
+      want("size: up to 20 GB", pickp(ways[w], "res", ls, 4, 0, 0, 0), 1);
+      maxGB = 10;
+      want("size: up to 10 GB", pickp(ways[w], "res", ls, 4, 0, 0, 0), 2);
+      maxGB = 4;
+      want("size: up to 4 GB, one names no size", pickp(ways[w], "res", ls, 4, 0, 0, 0), 3);
+      want("size: all of them over it, the smallest", pickp(ways[w], "res", ls, 3, 0, 0, 0), 2);
+    }
+    maxGB = 0;
   }
   {
     /* stream type */

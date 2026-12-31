@@ -103,6 +103,35 @@ typedef struct {
   int have; /* an #EXTINF came, and no address yet */
 } Inf;
 
+/* "News;Public": a channel in several categories is shown in the first (";" also ends "&amp;") */
+static void first_group(char *g) {
+  char *from = g;
+  for (char *p = g; *p; p++) {
+    if (*p != ';')
+      continue;
+    const char *a = p;
+    while (a > from && (isalnum((unsigned char)a[-1]) || a[-1] == '#'))
+      a--;
+    if (p - a > 1 && a > from && a[-1] == '&') /* (no entity has one letter: "R&B;Soul") */
+      continue;
+    char one[128];
+    if (clean(from, p, one, sizeof one)) {
+      strcpy(g, one);
+      return;
+    }
+    from = p + 1; /* (nothing before it) */
+  }
+  if (from > g) {
+    char one[128];
+    clean(from, from + strlen(from), one, sizeof one);
+    strcpy(g, one);
+  }
+}
+static void group_of(const char *a, const char *b, char *out, size_t cap) {
+  clean(a, b, out, cap);
+  first_group(out);
+}
+
 static void attr_set(Inf *f, const char *key, size_t kn, const char *a, const char *b) {
   if (kn == 6 && !strncasecmp(key, "tvg-id", 6))
     clean(a, b, f->tvgId, sizeof f->tvgId);
@@ -110,35 +139,57 @@ static void attr_set(Inf *f, const char *key, size_t kn, const char *a, const ch
     clean(a, b, f->tvgName, sizeof f->tvgName);
   else if (kn == 8 && !strncasecmp(key, "tvg-logo", 8))
     clean(a, b, f->logo, sizeof f->logo);
+  else if (kn == 4 && !strncasecmp(key, "logo", 4) && !f->logo[0]) /* (Tvheadend's SAT>IP lists) */
+    clean(a, b, f->logo, sizeof f->logo);
   else if (kn == 11 && !strncasecmp(key, "group-title", 11))
-    clean(a, b, f->group, sizeof f->group);
+    group_of(a, b, f->group, sizeof f->group);
 }
-/* line: what follows "#EXTINF:"; end: its end (before the line break) */
-static void inf_parse(Inf *f, const char *p, const char *end) {
-  memset(f, 0, sizeof *f);
-  f->have = 1;
-  while (p < end && *p != ' ' && *p != ',' && *p != '\t') /* the duration */
+/* a key and its "=" at p: where the value begins, or NULL. (Spaces may stand round the "=" when a quote comes after) */
+static const char *key_at(const char *p, const char *end, const char **k, size_t *kn) {
+  *k = p;
+  while (p < end && (isalnum((unsigned char)*p) || *p == '-' || *p == '_'))
     p++;
+  *kn = (size_t)(p - *k);
+  const char *eq = p;
+  while (eq < end && is_ws((unsigned char)*eq))
+    eq++;
+  if (!*kn || eq >= end || *eq != '=')
+    return NULL;
+  const char *v = eq + 1;
+  while (v < end && is_ws((unsigned char)*v))
+    v++;
+  if (v < end && (*v == '"' || *v == '\''))
+    return v;
+  return eq == p ? eq + 1 : NULL;
+}
+/* 1 when the quote at p can end a value: the line's end, a comma or another key comes after it */
+static int quote_ends(const char *p, const char *end) {
+  const char *k;
+  size_t kn;
+  for (p++; p < end && is_ws((unsigned char)*p); p++)
+    ;
+  return p >= end || *p == ',' || key_at(p, end, &k, &kn);
+}
+/* the attributes from p to end. The comma that the name comes after, or NULL when there is none. slips: end is that
+   comma already; a comma between attributes and a quote inside a value are passed over */
+static const char *inf_attrs(Inf *f, const char *p, const char *end, int slips) {
   while (p < end) {
-    while (p < end && is_ws((unsigned char)*p))
+    while (p < end && (is_ws((unsigned char)*p) || (slips && *p == ',')))
       p++;
     if (p >= end)
-      return;
-    if (*p == ',') {
-      clean(p + 1, end, f->name, sizeof f->name);
-      return;
-    }
-    const char *k = p;
-    while (p < end && (isalnum((unsigned char)*p) || *p == '-' || *p == '_'))
-      p++;
-    size_t kn = (size_t)(p - k);
-    if (kn && p < end && *p == '=') {
-      p++;
+      return NULL;
+    if (*p == ',')
+      return p;
+    const char *k;
+    size_t kn;
+    const char *v = key_at(p, end, &k, &kn);
+    if (v) {
       const char *va, *vb;
+      p = v;
       if (p < end && (*p == '"' || *p == '\'')) {
         char q = *p++;
         va = p;
-        while (p < end && *p != q)
+        while (p < end && (*p != q || (slips && !quote_ends(p, end))))
           p++;
         vb = p;
         if (p < end)
@@ -150,9 +201,45 @@ static void inf_parse(Inf *f, const char *p, const char *end) {
         vb = p;
       }
       attr_set(f, k, kn, va, vb);
-    } else if (p == k)
-      p++; /* a character that begins nothing: on */
+    } else
+      p += kn ? kn : 1; /* a word, or a character that begins nothing: on */
   }
+  return NULL;
+}
+/* line: what follows "#EXTINF:"; end: its end (before the line break) */
+static void inf_parse(Inf *f, const char *p, const char *end) {
+  memset(f, 0, sizeof *f);
+  f->have = 1;
+  while (p < end && *p != ' ' && *p != ',' && *p != '\t') /* the duration */
+    p++;
+  const char *name = inf_attrs(f, p, end, 0);
+  if (name)
+    clean(name + 1, end, f->name, sizeof f->name);
+  int quotes = 0;
+  for (const char *q = p; q < end; q++)
+    quotes += *q == '"';
+  if (name ? !strstr(f->name, "=\"") : !(quotes & 1))
+    return;
+  /* A small slip (a comma right after the duration, a quote inside a value or one that is missing) would leave the
+     attributes in the name. The name then comes after the last quote with a comma behind it, or the last comma */
+  const char *cut = NULL;
+  for (const char *q = p; q < end; q++)
+    if (*q == ',' && q > p) {
+      const char *b = q;
+      while (b > p && is_ws((unsigned char)b[-1]))
+        b--;
+      if (b > p && b[-1] == '"')
+        cut = q;
+    }
+  for (const char *q = end; !cut && q > p; q--)
+    if (q[-1] == ',')
+      cut = q - 1;
+  if (!cut)
+    return;
+  memset(f, 0, sizeof *f);
+  f->have = 1;
+  inf_attrs(f, p, cut, 1);
+  clean(cut + 1, end, f->name, sizeof f->name);
 }
 
 /* ---- the channel's id: stable while its tvg-id (or its name) stays ---- */
@@ -368,6 +455,7 @@ int iptv_parse(const char *text, size_t len, const char *listId, IptvList *out) 
   Inf inf;
   memset(&inf, 0, sizeof inf);
   char extgrp[128] = "";
+  int streamed = 0;
   const char *p = text, *end = text + len;
   while (p < end) {
     const char *ls = p;
@@ -388,7 +476,11 @@ int iptv_parse(const char *text, size_t len, const char *listId, IptvList *out) 
       if (le - ls >= 8 && !strncasecmp(ls, "#EXTINF:", 8))
         inf_parse(&inf, ls + 8, le);
       else if (le - ls >= 8 && !strncasecmp(ls, "#EXTGRP:", 8))
-        clean(ls + 8, le, extgrp, sizeof extgrp);
+        group_of(ls + 8, le, extgrp, sizeof extgrp);
+      else if (line_starts_ci(ls, le, "#EXT-X-TARGETDURATION:")) {
+        streamed = 1; /* one stream's own list: what it names are pieces of a few seconds, not channels */
+        break;
+      }
       continue; /* #EXTM3U, #EXTVLCOPT, #KODIPROP and the rest: nothing we use */
     }
     if (!line_scheme_ok(ls, le)) {
@@ -457,8 +549,8 @@ int iptv_parse(const char *text, size_t len, const char *listId, IptvList *out) 
     inf.have = 0;
     extgrp[0] = 0;
   }
-  if (!out->n) {
-    int skipped = out->skipped;
+  if (!out->n || streamed) {
+    int skipped = streamed ? 0 : out->skipped;
     iptv_free(out);
     out->skipped = skipped;
     free(c.key);
