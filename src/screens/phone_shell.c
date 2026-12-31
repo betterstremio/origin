@@ -423,6 +423,9 @@ int phone_art_missing(const char *url, float w, float h, float r, int fit) {
 int phone_art(const char *url, float x, float y, float w, float h, float r) {
   return phone_art_fit(url, x, y, w, h, r, 1);
 }
+int phone_art_soft(const char *url, float x, float y, float w, float h, float r) {
+  return phone_art_fit(url, x, y, w, h, r, FIT_BLUR);
+}
 void phone_press_scale(int pressed, float x, float y, float w, float h) {
   float s = pressed ? 0.96f : 1.0f;
   gfx_scale_push(s, s, x + w / 2, y + h / 2);

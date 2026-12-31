@@ -16,6 +16,7 @@
 #include "core/best.h"
 #include "core/tmdb.h"
 #include "core/downloads.h"
+#include "core/spoiler.h"
 #include "core/stremio.h"
 #include "core/upnext.h"
 #include "ui/gfx.h"
@@ -546,12 +547,17 @@ static void ep_story(int s, int e) {
 static const char *ep_words(const cJSON *v) {
   return js_str(v, "overview", js_str(v, "description", ""));
 }
+static int ep_hid(const cJSON *v) { /* its story waits until it is watched */
+  return !ep_watched(v) && spoilers_off(D.p.it.type, ID());
+}
 /* the room an episode's line takes, th its picture's height */
 static float ep_row_h(const cJSON *v, float th) {
   const char *ov = ep_words(v);
   if (!*ov)
     return th + 18;
-  float full = strcmp(D.epOpen, js_str(v, "id", "")) ? 0 : story_fit(&D.epStory, ov, CW - 22, PH_TX_SMALL + 1, 18);
+  float full = strcmp(D.epOpen, js_str(v, "id", "")) || ep_hid(v)
+                   ? 0
+                   : story_fit(&D.epStory, ov, CW - 22, PH_TX_SMALL + 1, 18);
   return th + 24 + (full > 36 ? full : 36);
 }
 /* a story opens or closes: its episode stays where it is on the screen, or comes back into view when its line begins
@@ -807,6 +813,7 @@ static float episodes_draw(float y, float bottom) {
   }
   float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  int hide = spoilers_off(D.p.it.type, ID());
   /* the window has another width (a tablet turned): the episodes have another height, and the one under the bar stays
      there. Not on the player's canvas, as in scroller_limits */
   float line = phone_top_inset() + PH_TOPBAR, turnTo = -1;
@@ -821,7 +828,7 @@ static float episodes_draw(float y, float bottom) {
   for (int e = 0; e < s->neps; e++) {
     const cJSON *v = s->eps[e];
     const char *ov = ep_words(v);
-    int open = *ov && !strcmp(D.epOpen, js_str(v, "id", ""));
+    int hid = hide && !ep_watched(v), open = *ov && !hid && !strcmp(D.epOpen, js_str(v, "id", ""));
     float rowH = ep_row_h(v, th), ovH = rowH - th - 24;
     if (turned && e == was)
       turnTo = y + D.page.off + D.placePart * rowH - line;
@@ -835,9 +842,10 @@ static float episodes_draw(float y, float bottom) {
         gfx_rrect(CL - 6, y - 6, CW + 12, rowH - 4, 10, WHITE_A(14));
       const char *thumb = js_str(v, "thumbnail", "");
       char bb[512];
-      if (!*thumb)
-        thumb = sb_bg_mid(&D.it, bb, sizeof bb);
-      phone_art(thumb, CL, y, tw, th, 6);
+      if (*thumb && hid)
+        phone_art_soft(thumb, CL, y, tw, th, 6);
+      else
+        phone_art(*thumb ? thumb : sb_bg_mid(&D.it, bb, sizeof bb), CL, y, tw, th, 6);
       if (unreleased(v)) {
         gfx_rrect(CL, y, tw, th, 6, BLACK_A(140));
         text_draw(T("Soon"), CL + tw / 2, y + th / 2 - 8, PH_TX_SMALL, 700, PH_TXT, 0, 0, ALIGN_CENTER);
@@ -874,11 +882,12 @@ static float episodes_draw(float y, float bottom) {
       if (rel[0])
         text_draw(rel, tx, y + 44, PH_TX_SMALL, 500, PH_TXT2, 0, tww, ALIGN_LEFT);
       /* a story of more than two lines: a tap on it shows the rest, and hides it again */
-      int cut = *ov && (open || text_wrap_count(ov, CW, 3, PH_TX_SMALL + 1, 400, 0) > 2);
+      int cut = *ov && !hid && (open || text_wrap_count(ov, CW, 3, PH_TX_SMALL + 1, 400, 0) > 2);
       if (open)
         story_draw(&D.epStory, ov, CL, y + th + 8, PH_TX_SMALL + 1, PH_TXT2, bottom);
       else if (*ov)
-        text_draw_wrapped(ov, CL, y + th + 8, CW - (cut ? 22 : 0), 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
+        text_draw_wrapped(hid ? T(SPOILER_WORDS) : ov, CL, y + th + 8, CW - (cut ? 22 : 0), 2, PH_TX_SMALL + 1, 400,
+                          PH_TXT2, 0, ALIGN_LEFT, 18);
       hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
       if (cut) {
         icon_draw(open ? "k_up" : "k_down", CL + CW - 16, y + th + 8 + ovH - 17, 16, PH_TXT2);

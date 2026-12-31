@@ -8,6 +8,7 @@
 #include "ui/palette.h"
 #define FIT_CONTAIN \
   4 /* img_get_shaped's fit 4: the whole picture at its own aspect, centred, on a plate (a channel's logo) */
+#define FIT_BLUR 5 /* cover-cropped at the centre, and too soft to tell what is in it (Hide episode spoilers) */
 
 #define FIT_LOGO (-2) /* img_get_logo's copies */
 

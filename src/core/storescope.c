@@ -431,10 +431,11 @@ int store_disconnect_scoped_key(const char *key) {
    profile's own, or a new profile's) leaves the ones in use, so nothing changes until the viewer changes it there.
    (Not autoAddonOrder: the addons' order is one for the device, as 3.3.14 says) */
 #define SEEN "seen"
-static const char *const SEEN_KEYS[] = { "adOn_*",     "hrow_*",      "heroSource",   "liveAddon", "showsTab",
-                                         "moviesTab",  "animeTab",    "catalogueTab", "liveTab",   "homeCollections",
-                                         "homeMyList", "recsNoAnime", "recsOn",       "seOn_*",    "sugLang",
-                                         "addonMeta",  "videosTab",   "cwUpcoming",   "services",  "recsPauses" };
+static const char *const SEEN_KEYS[] = { "adOn_*",     "hrow_*",      "heroSource",   "liveAddon",    "showsTab",
+                                         "moviesTab",  "animeTab",    "catalogueTab", "liveTab",      "homeCollections",
+                                         "homeMyList", "recsNoAnime", "recsOn",       "seOn_*",       "sugLang",
+                                         "addonMeta",  "videosTab",   "cwUpcoming",   "hideSpoilers", "services",
+                                         "recsPauses" };
 /* These came to the list later: a file without them leaves the ones in use too. (But a paused history is the choice of
    who paused it: a profile opened for the first time learns from what is watched there, see store_scope_swap) */
 static const char *const SEEN_LATER[] = { "recsPaused", "recsHideCinema" };
