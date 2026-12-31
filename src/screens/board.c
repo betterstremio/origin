@@ -311,7 +311,7 @@ static float step_of(const Row *r) {
 /* a row that pages ends, at SEEALL_AT titles at most, in a See All card (one place past its items: no Item, so the
    hero, the details and the hold menu never see it); the whole catalog is on the grid it opens */
 #define SEEALL_AT 60
-#define LIVE_LIST_MAX 300 /* the Live TV list's channels in one category, its pages one after another (no See All) */
+#define LIVE_LIST_MAX 1000 /* the Live TV list's channels in one category, its pages one after another (no See All) */
 #define CARD_OPEN_AFTER 3.0f
 #define CINE_OPEN_MIN 0.12f /* the cinematic card at its quickest: the row has settled under a held arrow */
 /* the cinematic card's rest before it opens (Settings > For You > Card opens after), read again only when a setting
@@ -2943,13 +2943,13 @@ static void on_page(ItemList *l, int more, void *ud) {
     r->pageAt = app_now() + 10;
     return;
   }
-  int add = 0, cut = row_cut(r);
+  int add = 0, cut = row_cut(r), live = b->kind == 1 && b->dtype == 5;
   if (cut) /* (the first page again, for the titles the row left out: those it has are passed over) */
     r->skipAt = 0;
   Item *grow = realloc(r->items.items, (size_t)(r->items.n + l->n) * sizeof(Item));
   if (grow) {
     r->items.items = grow;
-    for (int i = 0; i < l->n && add < 200; i++) { /* (See All has the rest of a longer page) */
+    for (int i = 0; i < l->n && add < (live ? LIVE_LIST_MAX : 200); i++) { /* (See All has the rest of a longer page) */
       int dup = 0;
       for (int k = 0; k < r->items.n && !dup; k++)
         dup = !strcmp(r->items.items[k].id, l->items[i].id);
@@ -2959,8 +2959,7 @@ static void on_page(ItemList *l, int more, void *ud) {
   }
   r->items.total = r->items.n;
   r->skipAt += l->total;
-  if (!l->total || (!add && !cut) || more == 0 ||
-      r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
+  if (!l->total || (!add && !cut) || more == 0 || r->items.n >= (live ? LIVE_LIST_MAX : SEEALL_AT))
     r->more = 0;
   static int slowLog = -1;
   if (slowLog < 0)

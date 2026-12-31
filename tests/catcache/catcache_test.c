@@ -152,9 +152,9 @@ int main(void) {
     char one[100], two[100], b[500], s[64];
     snprintf(one, sizeof one, "cnc:one%080d", 1);
     snprintf(two, sizeof two, "cnc:two%080d", 2);
-    for (int i = 0; i < 9000; i++) {
+    for (int i = 0; i < 17000; i++) {
       snprintf(b, sizeof b, "cnc:%080d", i);
-      addon_id_short(i == 808 ? one : b, s, sizeof s); /* (9000 - 8192: the oldest left) */
+      addon_id_short(i == 616 ? one : b, s, sizeof s); /* (17000 - 16384: the oldest left) */
     }
     written = shown = 0;
     sb_catalog_url("https://addon.test/catalog/tv/full.json", "tv", 16, on_row, NULL);
