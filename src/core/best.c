@@ -2588,7 +2588,7 @@ int best_skipped(const Stream *s) {
 }
 static struct {
   unsigned tok;
-  int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace, waitAll;
+  int on, done, silent, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace, waitAll;
   double t0, useAt; /* useAt: when a stream was first usable (hasUse) */
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
@@ -2723,6 +2723,10 @@ static int likely_kept(void) {
   curOrd = wasOrd;
   return keep;
 }
+static int why;
+int best_why_none(void) {
+  return why;
+}
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
@@ -2824,7 +2828,8 @@ static void decide(int force) {
     F.fin = 1;
     BestDoneCb cb = F.cb;
     void *ud = F.ud;
-    fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n);
+    why = F.n ? BEST_NONE_SUITS : !F.done || F.silent ? BEST_NO_ANSWER : BEST_NO_STREAMS;
+    fprintf(stderr, "[best] nothing suits this TV (%d streams%s)\n", F.n, why == BEST_NO_ANSWER ? ", no answer" : "");
     flow_end();
     if (cb)
       cb(NULL, NULL, ud);
@@ -2945,6 +2950,7 @@ static void on_done(int total, void *ud) {
   if ((unsigned)(uintptr_t)ud != F.tok || !F.on)
     return;
   F.done = 1;
+  F.silent = sb_streams_missed()->all;
   decide(1);
 }
 static void on_caps(const TvCaps *c, void *ud) {

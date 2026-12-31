@@ -4409,7 +4409,12 @@ typedef struct {
   int bg, nids;
   char vid[80];
   unsigned ids[ADDONS_MAX];
+  StreamsMissed missed;
 } StreamReq;
+static StreamsMissed lastMissed; /* the lookup whose done callback runs now */
+const StreamsMissed *sb_streams_missed(void) {
+  return &lastMissed;
+}
 /* previews: the requests still out (to cancel), and the addons that gave no answer twice running (left out 10 min) */
 static StreamReq *bgLive[8];
 static int bgReq;
@@ -4560,8 +4565,9 @@ static void streams_answer(StreamPart *p, const cJSON *arr) {
   StreamGroup g;
   copy_str(g.name, sizeof g.name, p->name);
   int na = arr ? cJSON_GetArraySize(arr) : 0;
-  if (!r->ans && na > 40)
-    na = 40; /* the best-stream pick reads all of them, as the web does: a 4K-first addon lists its 1080p files late */
+  if (r->bg && na > 40)
+    na = 40; /* (a preview; the lists and the best-stream pick get all of them: a 4K-first addon lists its 1080p files
+                late) */
   g.items = calloc(na ? na : 1, sizeof(Stream));
   if (!g.items)
     return;
@@ -4596,8 +4602,11 @@ static void stream_part_done(StreamPart *p) {
   if (!r->cancelled && r->ans)
     r->ans(r->pending, r->count, p->idx, r->ud);
   if (r->pending <= 0) {
-    if (!r->cancelled)
+    if (!r->cancelled) {
+      lastMissed = r->missed;
+      lastMissed.all = r->missed.n && r->missed.n == r->count;
       r->done(r->total, r->ud);
+    }
     for (int i = 0; i < 8; i++)
       if (bgLive[i] == r)
         bgLive[i] = NULL;
@@ -4615,6 +4624,13 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
     addon_outcome(p->name, st == 200);
   if (!r->cancelled) {
     cJSON *j = st == 200 ? net_json(b) : NULL;
+    if (st != 404 && !j) { /* (404 is an answer: some addons say so when they have nothing for a title) */
+      StreamsMissed *m = &r->missed;
+      size_t l = strlen(m->names);
+      m->n++;
+      if (l + strlen(p->name) + 3 < sizeof m->names)
+        snprintf(m->names + l, sizeof m->names - l, "%s%s", l ? ", " : "", p->name);
+    }
     if (st != 200 || !j)
       fprintf(stderr, "[addon] streams from %s: %s%s\n", p->name,
               st == 200 ? "not JSON"
@@ -4812,6 +4828,7 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
     r->pending = r->count = 1;
     if (!net_file("", on_own_streams, p)) { /* no record for the read: the group ends empty, here */
       free(p);
+      memset(&lastMissed, 0, sizeof lastMissed);
       done(0, ud);
       cJSON_Delete(r->own);
       free(r);
@@ -4857,6 +4874,7 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
     }
   r->count = r->pending;
   if (!r->pending) {
+    memset(&lastMissed, 0, sizeof lastMissed);
     done(0, ud);
     free(r);
     return 0;

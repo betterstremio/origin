@@ -71,6 +71,7 @@
 #include "core/stallwatch.h"
 #include "core/downloads.h"
 #include "core/addons.h"
+#include "core/srclist.h"
 #include "core/sleeptimer.h"
 #include "core/stillthere.h"
 #include "core/subsync.h"
@@ -524,7 +525,7 @@ static struct {
   double size;
   char sizeTxt[24];
   unsigned sizeTok, sizeReq;
-  int httpSt, sizeAns, canNext;
+  int httpSt, sizeAns, canNext, askAgain; /* askAgain: no stream came to choose from, OK asks for them once more */
   double errAt;
   /* pictured: this source's picture has run at least once (a failure after it is not a stream that "didn't play");
      autoNextAt: an auto-picked stream that failed tries the next one by itself then */
@@ -1067,10 +1068,10 @@ static void fail(const char *t) {
     snprintf(s, sizeof s, "%s", autoGo ? T("Trying the next stream…") : t);
   else
     snprintf(s, sizeof s, "%s  ·  %s", t,
-             autoGo                        ? T("Trying the next stream…  ·  Back: close")
-             : P.canNext                   ? T("OK: try the next stream  ·  Back: close")
-             : P.st.url[0] && one_source() ? T("OK: try again  ·  Back: close")
-                                           : T("Press Back to close"));
+             autoGo                                        ? T("Trying the next stream…  ·  Back: close")
+             : P.canNext                                   ? T("OK: try the next stream  ·  Back: close")
+             : P.askAgain || (P.st.url[0] && one_source()) ? T("OK: try again  ·  Back: close")
+                                                           : T("Press Back to close"));
   set_status(s);
 }
 /* why a stream did not play, in words: what its server answered, the P2P stream's peers, then the TV's own codes
@@ -5564,6 +5565,9 @@ static void on_src_part(StreamGroup *g, int gi, void *ud) {
   } /* a list for a tray since closed: dropped */
   /* "Sources in these languages only": the tray lists no other audio language (the stream playing stays) */
   g->n = best_hide_filter(g->items, g->n, k == src_playing_group() && P.st.url[0] ? src_match : NULL);
+  BestLangs langs;
+  audiolang_langs(P.type, P.id, &langs);
+  g->n = srclist_cut(&g->items, g->n, SRCLIST_MAX, best_dur(sb_meta_cached(P.type, P.id), P.type), &langs, 0, 0, NULL);
   free(P.srcs.g[k].items);
   free(P.srcs.g[k].h);
   P.srcs.g[k].items = g->items;
@@ -7163,6 +7167,7 @@ static void ss_exit(void) {
 }
 static void try_next(void);
 static void channel_again(void);
+static void choose_again(void);
 static void episode_step(int dir);
 void player_key(int k, int down) {
   if (!P.open)
@@ -7184,6 +7189,10 @@ void player_key(int k, int down) {
   }
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
+    return;
+  }
+  if (P.failed && P.askAgain && k == K_OK) {
+    choose_again();
     return;
   }
   if (P.failed && k == K_OK && P.st.url[0] && one_source()) {
@@ -8348,6 +8357,14 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
+    int none = best_why_none();
+    if (none == BEST_NO_ANSWER || (none == BEST_NO_STREAMS && !kids_active() && !live_channel())) {
+      P.askAgain = 1;
+      fail(none == BEST_NO_STREAMS ? T("No streams found.")
+           : net_link_down()       ? T("No internet connection")
+                                   : T("Your addons did not answer"));
+      return;
+    }
     if (failedSess == bestSess && failedWhy[0]) { /* (they were tried: what the last one ended with) */
       static char why[sizeof failedWhy];
       snprintf(why, sizeof why, "%s", failedWhy);
@@ -8634,6 +8651,11 @@ static void choose_prepared(const char *vid, int fromStart) {
   bestSess++;
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
                            (void *)(uintptr_t)bestSess, NULL, kids_active());
+}
+static void choose_again(void) { /* (nothing came to choose from) */
+  char vid[80];
+  snprintf(vid, sizeof vid, "%s", P.vid);
+  choose_prepared(vid, autoFromStart);
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
@@ -10478,7 +10500,7 @@ static int ps_wanted(int *ids) {
       ids[n++] = PSB_NEXT;
     if (src)
       ids[n++] = PSB_SRC;
-    if (P.st.url[0])
+    if (P.st.url[0] || P.askAgain)
       ids[n++] = PSB_RETRY;
   } else if (src && !P.live && now_() - P.openedAt > 8)
     ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
@@ -14036,6 +14058,8 @@ static void ps_act(int id) {
     close_player(0, 0);
   } else if (id == PSB_NEXT) {
     try_next();
+  } else if (id == PSB_RETRY && P.askAgain) {
+    choose_again();
   } else if (id == PSB_RETRY) {
     /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
        the library's */
