@@ -590,9 +590,40 @@ void subs_pump(void) {
     free(j);
   }
 }
+/* An addon may hand a file over through the official app's own server, which guesses its encoding
+   (http://127.0.0.1:11470/subtitles.vtt?from=<address>, as the protocol's documents advise). There is no such server
+   here and no need of one: the address behind it, malloc'd; NULL: another address */
+static char *served_from(const char *url) {
+  if (strncmp(url, "http://127.0.0.1:11470/subtitles.", 33) && strncmp(url, "http://localhost:11470/subtitles.", 33))
+    return NULL;
+  const char *p = strchr(url, '?');
+  while (p && strncmp(p + 1, "from=", 5))
+    p = strchr(p + 1, '&');
+  if (!p)
+    return NULL;
+  p += 6;
+  char *out = malloc(strlen(p) + 1), *o = out;
+  for (; out && *p && *p != '&' && *p != '#'; p++) {
+    unsigned v = (unsigned char)*p;
+    if (*p == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2])) {
+      sscanf(p + 1, "%2x", &v);
+      p += 2;
+    }
+    *o++ = (char)v;
+  }
+  if (out)
+    *o = 0;
+  if (out && strncmp(out, "http://", 7) && strncmp(out, "https://", 8)) {
+    free(out);
+    return NULL;
+  }
+  return out;
+}
 void subs_load_as(const char *url, int legacy, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud) {
   SubJob *j = calloc(1, sizeof *j);
-  j->url = strdup(url);
+  j->url = served_from(url);
+  if (!j->url)
+    j->url = strdup(url);
   j->legacy = legacy;
   j->cb = cb;
   j->ud = ud;

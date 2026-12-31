@@ -49,6 +49,9 @@ unsigned net_delivered(void); /* how many it has delivered: a resting loop draws
 /* inside a callback: the JSON body, already parsed on the network worker (else parsed now); the caller owns the tree */
 struct cJSON *net_json(const unsigned char *body);
 void net_json_free(struct cJSON *j); /* a parsed answer freed off the drawing thread */
+/* inside a net_get callback: for how many seconds the answer's Cache-Control says it holds; 0: ask again each time
+   (no-cache, no-store); -1: it does not say */
+long net_answer_age(void);
 int net_pending(void);
 /* TMDB through an ISP block (net.c, "ISP blocks"; TMDB's hosts alone): 0 nothing seen, 1 this network's DNS answer for
    a TMDB host did not connect and a DNS-over-HTTPS answer is used, 2 a TMDB host does not answer at all for now
@@ -115,10 +118,11 @@ NetRange *net_range_new(void);
 int net_range_get(NetRange *r, const char *url, long long start, long len, unsigned char **out, long *got,
                   long long *total, int *httpStatus, int timeoutMs);
 void net_range_free(NetRange *r);
-/* Redirects are followed by default. Off (a link already resolved): a 3xx returns NR_MOVED, its Location in
-   net_range_location. net_range_url: the address the last good read came from, redirects followed. net_range_why:
-   the last failure in curl's words (hosts only). net_range_conns: connections opened over the handle's reads.
-   net_range_info: once, the libcurl and receive buffer in use, to the log. */
+/* Redirects are followed by default, and the next reads of the same link go straight to where it led until that address
+   fails or serves another file. On: the link is followed at every read. Off (a link already resolved): a 3xx returns
+   NR_MOVED, its Location in net_range_location. net_range_url: the address the last good read came from, redirects
+   followed. net_range_why: the last failure in curl's words (hosts only). net_range_conns: connections opened over the
+   handle's reads. net_range_info: once, the libcurl and receive buffer in use, to the log. */
 void net_range_follow(NetRange *r, int on);
 /* Strict (off by default): a read succeeds only as a 206 whose Content-Range starts where asked and ends where asked
    (or at the file's end), with every byte of it; anything else is NR_NORANGE. For a read whose bytes are trusted as an

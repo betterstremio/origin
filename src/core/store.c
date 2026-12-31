@@ -35,6 +35,7 @@ static unsigned long long statePersisted; /* under stateMu: most recent durable 
 #define SAVE_WAIT_MS 1500u
 #define SAVE_RETRY_MAX_MS 60000u
 static Uint32 saveWait = SAVE_WAIT_MS;
+#define HELD_KEY "profilesKept" /* in state.json only (state_print) */
 /* the only changes since the last save can wait this long: a film's place, kept every 10 s while it plays, would print
    the whole state (the library, the addons: megabytes) on the drawing thread each time. A pause, the close, the end and
    the app going to the back save it at once */
@@ -110,6 +111,55 @@ static int write_file(const char *p, const void *data, size_t len, int durable) 
 int store_write_atomic(const char *p, const void *data, size_t len) {
   return write_file(p, data, len, 1);
 }
+/* A title added again before 3.3.16 could be saved with freed memory for its year, its name or a picture. Bytes that
+   are not UTF-8 make Nuvio refuse the whole library they are sent with, every time. They go; and a short text that has
+   control characters too was never one, and is left empty. Only a file with such bytes is gone through */
+static int utf8_run(const unsigned char *s) { /* the bytes of the character at s, 0: not one */
+  int n = *s < 0x80 ? 1 : *s >= 0xc2 && *s < 0xe0 ? 2 : (*s & 0xf0) == 0xe0 ? 3 : *s >= 0xf0 && *s < 0xf5 ? 4 : 0;
+  for (int i = 1; i < n; i++)
+    if ((s[i] & 0xc0) != 0x80)
+      return 0;
+  if ((*s == 0xe0 && s[1] < 0xa0) || (*s == 0xed && s[1] > 0x9f) || (*s == 0xf0 && s[1] < 0x90) ||
+      (*s == 0xf4 && s[1] > 0x8f))
+    return 0; /* (longer than it needs to be, half of a pair, past the last one) */
+  return n;
+}
+static int utf8_ok(const char *t) {
+  for (int n; *t; t += n)
+    if (!(n = utf8_run((const unsigned char *)t)))
+      return 0;
+  return 1;
+}
+static int mend_text(char *s, int empty) { /* empty: it may be left with nothing. 1: it had such bytes */
+  if (!s || utf8_ok(s))
+    return 0;
+  int ctl = 0;
+  char *w = s;
+  for (const char *p = s; *p;) {
+    int k = utf8_run((const unsigned char *)p);
+    ctl |= (unsigned char)*p < 0x20 && !strchr("\n\r\t", *p);
+    if (!k)
+      p++;
+    while (k-- > 0)
+      *w++ = *p++;
+  }
+  *w = 0;
+  if (ctl && empty && w - s < 1024)
+    *s = 0;
+  return 1;
+}
+static int mend(cJSON *n) {
+  int done = 0;
+  for (; n; n = n->next) {
+    if (n->child)
+      done += mend(n->child);
+    done += mend_text(n->string, 0); /* (a title is kept under its id: the two stay alike) */
+    const char *v = n->valuestring;
+    if (cJSON_IsString(n) && v) /* (a list or an object kept as text is never emptied) */
+      done += mend_text(n->valuestring, *v != '{' && *v != '[' && !(n->string && !strcmp(n->string, "_id")));
+  }
+  return done;
+}
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
    file, 1 it was read, -1 it is there and could not be read (permissions, a folder in its place, a failing disk) */
 static cJSON *load_json(const char *p, int *present) {
@@ -119,7 +169,10 @@ static cJSON *load_json(const char *p, int *present) {
     *present = t ? 1 : (stat(p, &st) != 0 && (errno == ENOENT || errno == ENOTDIR)) ? 0 : -1;
   }
   cJSON *r = t ? cJSON_Parse(t) : NULL;
+  int torn = r && !utf8_ok(t);
   free(t);
+  if (torn)
+    fprintf(stderr, "[store] %d damaged texts mended\n", mend(r));
   if (r && !cJSON_IsObject(r)) {
     cJSON_Delete(r);
     r = NULL;
@@ -142,20 +195,102 @@ static int set_aside(void) {
    it changes; a start that finds no state.json takes it back. */
 #define MIRROR_MAX (96 * 1024)
 #define MIRROR_STR_MAX 4096
-#define MIRROR_USER_MAX 8192
 static char *mirrorLast;
 static int mirrorFail; /* the last copy was not kept: the next flush, or a few seconds on, sends it again */
 static unsigned mirrorFailAt;
-static int mirror_pick(const cJSON *it) {
+/* what is kept beside the short strings, with the most bytes of each: the account's name and e-mail; the Kids lock, so
+   that a folder the system empties does not end Kids mode; Home's rows and the Catalogue's, picked one by one; and what
+   the viewer made on this device alone, which no account gives back */
+static const struct {
+  const char *key;
+  size_t most;
+} MIRROR_NODES[] = { { "user", 8192 },          { "deviceKidsLock", 8192 },  { "homeRows", 8192 },
+                     { "catalogueRows", 8192 }, { "spProfiles", 8192 },      { "cwDismissed", 8192 },
+                     { "recsDismissed", 8192 }, { "recsDismissedTT", 8192 }, { "savedCollections", 32768 } };
+static size_t mirror_most(const cJSON *it) { /* 0: not kept */
   if (!it->string)
     return 0;
   if (cJSON_IsString(it))
-    return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX;
-  /* (the account's name and e-mail; the Kids lock, so that a folder the system empties does not end Kids mode;
-     Home's rows and the Catalogue's, picked one by one) */
-  return (!strcmp(it->string, "user") || !strcmp(it->string, "deviceKidsLock") || !strcmp(it->string, "homeRows") ||
-          !strcmp(it->string, "catalogueRows")) &&
-         cJSON_IsObject(it);
+    return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX ? MIRROR_MAX : 0;
+  for (size_t i = 0; i < sizeof MIRROR_NODES / sizeof *MIRROR_NODES; i++)
+    if (!strcmp(it->string, MIRROR_NODES[i].key))
+      return cJSON_IsObject(it) || cJSON_IsArray(it) ? MIRROR_NODES[i].most : 0;
+  return 0;
+}
+/* the same for files of the data folder that no account gives back: the viewer's own playlists, imported collections
+   and keys, as {"<name>": its text}. A file over its most bytes is left out; of the playlists their names, addresses
+   and locks go all the same */
+#define MIRROR_FILES "files"
+static struct {
+  const char *name;
+  size_t most;
+  long long at, size; /* the file's, when it was read */
+  char *text; /* NULL: not there, or too long */
+} mirrorFiles[] = { { "iptv-lists.json", 65536, 0, -1, NULL },
+                    { "collections.json", 32768, 0, -1, NULL },
+                    { "tmdb.key", 1024, 0, -1, NULL },
+                    { "tmdb.key.src", 1024, 0, -1, NULL },
+                    { "trakt.key", 1024, 0, -1, NULL } };
+#define NMIRRORFILES ((int)(sizeof mirrorFiles / sizeof *mirrorFiles))
+static char *lists_short(const char *text) { /* without what a fetch of the playlist or the viewer can make again */
+  cJSON *a = cJSON_Parse(text), *o;
+  cJSON_ArrayForEach(o, a) {
+    cJSON *prefs = cJSON_DetachItemFromObjectCaseSensitive(o, "prefs"),
+          *pin = cJSON_DetachItemFromObjectCaseSensitive(prefs, "pin");
+    cJSON_Delete(prefs);
+    cJSON_DeleteItemFromObjectCaseSensitive(o, "order");
+    cJSON_DeleteItemFromObjectCaseSensitive(o, "ids");
+    if (pin && (prefs = cJSON_AddObjectToObject(o, "prefs")))
+      cJSON_AddItemToObject(prefs, "pin", pin);
+    else
+      cJSON_Delete(pin);
+  }
+  char *t = cJSON_IsArray(a) ? cJSON_PrintUnformatted(a) : NULL;
+  cJSON_Delete(a);
+  return t;
+}
+static void mirror_file_read(int i) {
+  char p[1200];
+  struct stat st;
+  snprintf(p, sizeof p, "%s/%s", dir, mirrorFiles[i].name);
+  int there = stat(p, &st) == 0;
+  long long at = there ? (long long)st.st_mtime : 0, size = there ? (long long)st.st_size : -1;
+  if (at == mirrorFiles[i].at && size == mirrorFiles[i].size && time(NULL) - at > 2)
+    return; /* (one written a moment ago may be written again within the same second) */
+  mirrorFiles[i].at = at;
+  mirrorFiles[i].size = size;
+  free(mirrorFiles[i].text);
+  char *t = mirrorFiles[i].text = there ? read_all(p, NULL) : NULL;
+  if (t && !i && strlen(t) > mirrorFiles[i].most) {
+    mirrorFiles[i].text = lists_short(t);
+    free(t);
+  }
+  if (mirrorFiles[i].text && strlen(mirrorFiles[i].text) > mirrorFiles[i].most) {
+    free(mirrorFiles[i].text);
+    mirrorFiles[i].text = NULL;
+  }
+}
+static int mirror_files_add(cJSON *o) { /* 0: no memory */
+  cJSON *files = NULL;
+  for (int i = 0; i < NMIRRORFILES; i++) {
+    mirror_file_read(i);
+    if (!mirrorFiles[i].text || !*mirrorFiles[i].text)
+      continue;
+    if ((!files && !(files = cJSON_AddObjectToObject(o, MIRROR_FILES))) ||
+        !cJSON_AddStringToObject(files, mirrorFiles[i].name, mirrorFiles[i].text))
+      return 0;
+  }
+  return 1;
+}
+static void mirror_files_back(const cJSON *files) { /* the emptied folder has them again */
+  for (int i = 0; i < NMIRRORFILES; i++) {
+    const cJSON *t = cJSON_GetObjectItemCaseSensitive(files, mirrorFiles[i].name);
+    char p[1200];
+    struct stat st;
+    snprintf(p, sizeof p, "%s/%s", dir, mirrorFiles[i].name);
+    if (cJSON_IsString(t) && t->valuestring && stat(p, &st) != 0)
+      store_write_atomic(p, t->valuestring, strlen(t->valuestring));
+  }
 }
 static void mirror_failed(void) { /* the snapshot could not be made or kept: the copy kept so far stays, the next flush tries again */
   mirrorFail = 1;
@@ -174,7 +309,8 @@ static void mirror_sync(void) {
   size_t total = 0;
   cJSON *it;
   cJSON_ArrayForEach(it, root) {
-    if (!mirror_pick(it))
+    size_t most = mirror_most(it);
+    if (!most)
       continue;
     size_t n = cJSON_IsString(it) ? strlen(it->valuestring) + strlen(it->string) + 8 : 0;
     cJSON *c = cJSON_Duplicate(it, 1);
@@ -193,7 +329,7 @@ static void mirror_sync(void) {
       }
       n = strlen(t) + strlen(it->string) + 4;
       free(t);
-      if (n > MIRROR_USER_MAX) {
+      if (n > most) {
         cJSON_Delete(c);
         continue;
       }
@@ -210,7 +346,7 @@ static void mirror_sync(void) {
       return;
     }
   }
-  char *t = cJSON_PrintUnformatted(o);
+  char *t = mirror_files_add(o) ? cJSON_PrintUnformatted(o) : NULL;
   cJSON_Delete(o);
   if (!t) {
     mirror_failed();
@@ -240,6 +376,9 @@ static cJSON *mirror_restore(void) {
     r = NULL;
   }
   if (r) {
+    cJSON *files = cJSON_DetachItemFromObjectCaseSensitive(r, MIRROR_FILES);
+    mirror_files_back(files);
+    cJSON_Delete(files);
     free(mirrorLast);
     mirrorLast = t; /* (what the preferences hold: not sent again until it changes) */
   } else
@@ -247,6 +386,29 @@ static cJSON *mirror_restore(void) {
   return r;
 }
 #endif
+/* what write_file() left when the app ended in the middle of a save ("state.json.7.tmp", "state.json.bak.3.tmp"): each
+   can hold a sign-in, and nobody else removes them. Not one of the last minute, which another copy of the app may be
+   writing */
+static void temps_clear(const char *folder) {
+  DIR *h = opendir(folder);
+  struct dirent *e;
+  time_t now = time(NULL);
+  while (h && (e = readdir(h))) {
+    size_t n = strlen(e->d_name), k = n > 4 ? n - 4 : 0; /* k: where ".tmp" begins, then its number */
+    char p[1400];
+    struct stat st;
+    if (!k || strcmp(e->d_name + k, ".tmp") || !strstr(e->d_name, ".json"))
+      continue;
+    while (k > 1 && e->d_name[k - 1] >= '0' && e->d_name[k - 1] <= '9')
+      k--;
+    if (k == n - 4 || e->d_name[k - 1] != '.' || snprintf(p, sizeof p, "%s/%s", folder, e->d_name) >= (int)sizeof p)
+      continue;
+    if (stat(p, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mtime < now - 60 || st.st_mtime > now + 60))
+      remove(p);
+  }
+  if (h)
+    closedir(h);
+}
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
   cleanupPending = cleanupTries = 0;
@@ -321,9 +483,21 @@ void store_init(const char *dataDir) {
 #endif
   if (!root)
     root = cJSON_CreateObject();
+  cJSON *held = cJSON_DetachItemFromObjectCaseSensitive(root, HELD_KEY);
+  if (held) {
+    storescope_held_from(held);
+    dirty = 1; /* (their files are tried at once) */
+    dirtyAt = 0;
+  }
   char c[1100];
   snprintf(c, sizeof c, "%s/cache", dir);
   mkdir(c, 0755);
+  temps_clear(dir);
+  /* the profiles' own files: whoever writes one counts on the folder (an Apple TV can empty the data folder, and the
+     session comes back without it) */
+  snprintf(c, sizeof c, "%s/acct", dir);
+  mkdir(c, 0755);
+  temps_clear(c);
 }
 const char *store_data_dir(void) {
   return dir;
@@ -391,6 +565,10 @@ static void touch(void) {
   dirtyAt = SDL_GetTicks();
   ixStale = 1;
   serial++;
+}
+void store_soon(void) {
+  dirtyLazy = 0;
+  dirtyAt = SDL_GetTicks() - (Uint32)saveWait - 1;
 }
 void store_touch_lazy(void) {
   if (!dirty) { /* (a change already waiting keeps its wait; a second one here does not push the save back) */
@@ -801,6 +979,23 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   cix_put(h1, h2, (long)time(NULL)); /* (the file will be there: asked about at once) */
   write_later_x(p, c, len, 1, h1, h2, 0);
 }
+/* The state as it is saved: with it, the profiles whose own files could not be written, which are nowhere else. NULL:
+   no memory */
+static char *state_print(void) {
+  int ok;
+  cJSON *held = storescope_held_refs(&ok);
+  if (!ok || (held && !cJSON_AddItemToObject(root, HELD_KEY, held))) {
+    cJSON_Delete(held);
+    return NULL;
+  }
+  char *t = cJSON_PrintUnformatted(root);
+  if (held)
+    cJSON_Delete(cJSON_DetachItemViaPointer(root, held));
+  return t;
+}
+int store_failing(void) {
+  return saveWait >= 4 * SAVE_WAIT_MS;
+}
 int store_flush(void) {
   storescope_held_retry(); /* (a profile's data that could not be written at a switch) */
 #if SB_STATE_MIRROR
@@ -826,7 +1021,7 @@ int store_flush(void) {
 #if SB_STATE_MIRROR
   mirror_sync();
 #endif
-  char *t = cJSON_PrintUnformatted(root);
+  char *t = state_print();
   if (!t) {
     dirty = 1; /* (still to save: the next flush tries again) */
     return 0;
@@ -835,7 +1030,8 @@ int store_flush(void) {
   if (!ok) {
     fprintf(stderr, "[store] could not write %s\n", path);
     dirty = 1; /* (still to save: the next flush tries again) */
-  }
+  } else
+    saveWait = SAVE_WAIT_MS;
   free(t);
   if (ok && cleanupPending)
     store_forget_copies(); /* (a sign-out's copies, owed since state.json had the key) */
@@ -936,11 +1132,12 @@ void store_pump(void) {
 #endif
   if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= (dirtyLazy && saveWait < SAVE_LAZY_MS ? SAVE_LAZY_MS : saveWait))
     return;
+  storescope_held_retry();
   unsigned long long generation = ++stateGeneration;
 #if SB_STATE_MIRROR
   mirror_sync();
 #endif
-  char *t = cJSON_PrintUnformatted(root);
+  char *t = state_print();
   if (t) {
     dirty = dirtyLazy = 0;
     write_later_x(path, (unsigned char *)t, strlen(t), 0, 0, 0, generation);
