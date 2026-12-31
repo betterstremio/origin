@@ -98,6 +98,7 @@ typedef struct {
   int pfOpen; /* pfOpen: col + 1 when the open card's wide pictures around it were last asked for */
   /* a catalog that pages: where its next page starts (the items its addon sent so far), one page asked at a time */
   CatalogDef def;
+  int pageFrom; /* how far into that page the row is (one sent in one piece can be thousands long) */
   int hasDef, skipAt, more, paging,
       asked; /* asked: a Shows / Movies row whose catalogue has been asked (near the focus only) */
   int resolved; /* its catalogue request answered, including an empty or failed result */
@@ -311,7 +312,9 @@ static float step_of(const Row *r) {
 /* a row that pages ends, at SEEALL_AT titles at most, in a See All card (one place past its items: no Item, so the
    hero, the details and the hold menu never see it); the whole catalog is on the grid it opens */
 #define SEEALL_AT 60
-#define LIVE_LIST_MAX 1000 /* the Live TV list's channels in one category, its pages one after another (no See All) */
+/* the Live TV list's channels in one category, its pages one after another (no See All) */
+#define LIVE_LIST_MAX 10000
+#define LIVE_LIST_NEXT 40 /* the next ones are asked for this near the end: a big answer takes seconds */
 #define CARD_OPEN_AFTER 3.0f
 #define CINE_OPEN_MIN 0.12f /* the cinematic card at its quickest: the row has settled under a held arrow */
 /* the cinematic card's rest before it opens (Settings > For You > Card opens after), read again only when a setting
@@ -700,6 +703,13 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
   r->locAt = 0;
   r->skipAt = r->items.total > r->items.n ? r->items.total : r->items.n;
   r->more = r->hasDef && r->def.skip && r->items.n > 0;
+  r->pageFrom = 0;
+  if (live_list(b) && r->hasDef && !r->def.skip && row_cut(r)) { /* longer than what is taken at once: it goes on */
+    r->more = 1;
+    r->skipAt = 0;
+    r->pageFrom = r->items.n;
+    r->items.total = r->items.n;
+  }
   r->paging = 0;
   r->resolved = 1;
 #if SB_PRECISE_POINTER_NAV
@@ -1112,7 +1122,7 @@ static void kind_ask(Board *b, int ri) {
   r->asked = 1;
   int n = b->kind == 0 ? 16 : 20; /* (Home's rows keep the 16 cards they had when every row was asked at once) */
   if (live_list(b) && !r->def.skip)
-    n = LIVE_LIST_MAX; /* (it comes whole, and that list has no See All) */
+    n = SB_PAGE_ITEMS; /* (it comes whole, and that list has no See All: on_catalog) */
   void (*cb)(ItemList *, int, void *) = r->lazyHome ? on_home_catalog : on_catalog;
   void *ud = r->lazyHome ? home_request(r, ri) : tok(b, ri);
   if (r->def.noAnime)
@@ -2922,6 +2932,13 @@ static int board_key(Board *b, int k);
 static int key_col(int k) {
   return board_key(&boards[2], k);
 }
+/* a number for an id: thousands are told apart by it, and only equal ones are compared */
+static unsigned id_mark(const char *s) {
+  unsigned h = 2166136261u;
+  while (*s)
+    h = (h ^ (unsigned char)*s++) * 16777619u;
+  return h;
+}
 /* the next page when the focus is a few cards from the row's end (the official apps load a catalog's pages the same
    way, with skip); a page that brings nothing new, a 404 or hasMore false ends it; a failed one is asked again later */
 static void on_page(ItemList *l, int more, void *ud) {
@@ -2945,21 +2962,32 @@ static void on_page(ItemList *l, int more, void *ud) {
   }
   int add = 0, cut = row_cut(r), live = b->kind == 1 && b->dtype == 5;
   if (cut) /* (the first page again, for the titles the row left out: those it has are passed over) */
-    r->skipAt = 0;
+    r->skipAt = r->pageFrom = 0;
+  int whole = !live || r->pageFrom + SB_PAGE_ITEMS >= l->total; /* no more of this page */
   Item *grow = realloc(r->items.items, (size_t)(r->items.n + l->n) * sizeof(Item));
-  if (grow) {
+  unsigned *hs = grow ? malloc((size_t)(r->items.n + l->n) * sizeof *hs) : NULL; /* (thousands against a thousand) */
+  if (grow)
     r->items.items = grow;
+  if (hs) {
+    for (int i = 0; i < r->items.n; i++)
+      hs[i] = id_mark(grow[i].id);
     for (int i = 0; i < l->n && add < (live ? LIVE_LIST_MAX : 200); i++) { /* (See All has the rest of a longer page) */
       int dup = 0;
+      unsigned h = id_mark(l->items[i].id);
       for (int k = 0; k < r->items.n && !dup; k++)
-        dup = !strcmp(r->items.items[k].id, l->items[i].id);
+        dup = hs[k] == h && !strcmp(r->items.items[k].id, l->items[i].id);
       if (!dup && l->items[i].id[0])
-        r->items.items[r->items.n++] = l->items[i], add++;
+        hs[r->items.n] = h, r->items.items[r->items.n++] = l->items[i], add++;
     }
+    free(hs);
   }
   r->items.total = r->items.n;
-  r->skipAt += l->total;
-  if (!l->total || (!add && !cut) || more == 0 || r->items.n >= (live ? LIVE_LIST_MAX : SEEALL_AT))
+  if (whole)
+    r->skipAt += l->total, r->pageFrom = 0;
+  else
+    r->pageFrom += SB_PAGE_ITEMS;
+  if (!l->total || (!add && !cut) || (whole && (more == 0 || !r->def.skip)) ||
+      r->items.n >= (live ? LIVE_LIST_MAX : SEEALL_AT))
     r->more = 0;
   static int slowLog = -1;
   if (slowLog < 0)
@@ -2989,10 +3017,11 @@ static void row_more(Board *b, int ri) {
 }
 static void row_more_at(Board *b, int ri, int col) {
   Row *r = &b->rows[ri];
-  if (!r->more || r->paging || r->items.n - col > 8 || app_now() < r->pageAt)
+  if (!r->more || r->paging || r->items.n - col > (live_list(b) ? LIVE_LIST_NEXT : 8) || app_now() < r->pageAt)
     return;
   r->paging = 1;
-  sb_catalog_page(&r->def, row_cut(r) ? 0 : r->skipAt, r->lazyHome ? on_home_page : on_page,
+  int again = row_cut(r);
+  sb_catalog_part(&r->def, again ? 0 : r->skipAt, again ? 0 : r->pageFrom, r->lazyHome ? on_home_page : on_page,
                   r->lazyHome ? (void *)r->homeRequest : tok(b, ri));
 }
 static void move_h(Board *b, int dir) {

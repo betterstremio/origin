@@ -1455,12 +1455,13 @@ void itemlist_clear(ItemList *l) {
     l->n = 0;
   }
 } /* a list that lives in its owner */
-static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) {
+static ItemList *list_from_part(const cJSON *metas, const char *type, int from, int max) {
   ItemList *l = calloc(1, sizeof *l);
   if (!l)
     return NULL;
   int n = cJSON_GetArraySize(metas);
   l->total = n;
+  n = n > from ? n - from : 0;
   if (n > max)
     n = max;
   l->items = calloc(n ? n : 1, sizeof(Item));
@@ -1468,6 +1469,10 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
     n = 0; /* no memory for the cards: an empty list, never a crash */
   const cJSON *m;
   cJSON_ArrayForEach(m, metas) {
+    if (from > 0) {
+      from--;
+      continue;
+    }
     if (l->n >= n)
       break;
     sb_fill_item(&l->items[l->n], m, type);
@@ -1475,6 +1480,9 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
       l->n++;
   }
   return l;
+}
+static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) {
+  return list_from_part(metas, type, 0, max);
 }
 typedef struct {
   char url[ADDON_URL_MAX + 256], type[16], key[ADDON_URL_MAX + 270];
@@ -1704,7 +1712,7 @@ void sb_catalog(const CatalogDef *d, void (*cb)(ItemList *, int, void *), void *
 /* a further page: the extra the catalog is shown with, and skip */
 typedef struct {
   char type[16];
-  int noAnime;
+  int noAnime, from;
   void (*cb)(ItemList *, int, void *);
   void *ud;
 } PageReq;
@@ -1717,7 +1725,7 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   int more = cJSON_IsBool(hm) ? cJSON_IsTrue(hm) : -1;
   if (st == 200 && !j)
     fprintf(stderr, "[addon] a catalog page that is not JSON\n");
-  ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 1000) : NULL;
+  ItemList *l = st == 200 || st == 404 ? list_from_part(metas, r->type, r->from, SB_PAGE_ITEMS) : NULL;
   if (l && r->noAnime)
     exclude_anime(l);
   r->cb(l, more, r->ud);
@@ -1725,6 +1733,9 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   free(r);
 }
 void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, void *), void *ud) {
+  sb_catalog_part(d, skip, 0, cb, ud);
+}
+void sb_catalog_part(const CatalogDef *d, int skip, int from, void (*cb)(ItemList *, int, void *), void *ud) {
   if (iptv_is_def(d->path)) {
     iptv_catalog(d->path, skip, 100, 0, cb, ud);
     return;
@@ -1734,7 +1745,10 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   snprintf(sk, sizeof sk, "%d", skip);
   addon_extra_add(ex, sizeof ex, "skip", sk);
   snprintf(t, sizeof t, "/%s.json", ex);
-  addon_join(url, sizeof url, d->path, t);
+  if (skip || d->skip)
+    addon_join(url, sizeof url, d->path, t);
+  else
+    copy_str(url, sizeof url, d->url);
   PageReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, -1, ud);
@@ -1742,6 +1756,7 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   }
   copy_str(r->type, sizeof r->type, d->type);
   r->noAnime = d->noAnime;
+  r->from = from;
   r->cb = cb;
   r->ud = ud;
   net_get(url, on_page, r);
