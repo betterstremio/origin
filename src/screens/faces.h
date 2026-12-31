@@ -11,4 +11,7 @@ typedef void (*FaceCb)(int i, const char *id, const char *img, void *ud);
 void faces_find(const char *const *names, int n, FaceCb cb, void *ud);
 void faces_cancel(void);
 void faces_tick(void); /* the retries' clock: once a frame from the screen that asked */
+/* two names in the order of the alphabet: big and small letters alike, a Latin letter with an accent beside the plain
+   one (Élite between Elf and Elvis, not after Zorro) */
+int name_cmp(const char *a, const char *b);
 #endif

@@ -166,7 +166,7 @@ typedef struct Job {
   int lq, cancelled, sent, refs;
   char imdb[24], type[16], key[200], fallbackKey[200];
   char yt[8][20];
-  int nyt;
+  int nyt, ytAt; /* ytAt: the one being tried */
   TrailerCb cb;
   void *ud;
   double deadline;
@@ -175,10 +175,11 @@ typedef struct Job {
   int got;
   cJSON *imdbList, *caps; /* IMDb and the captioned YouTube cuts, asked side by side */
   int imdbTry;
+  int imdbLost; /* its request failed */
   double imdbRetryAt;
   int capsLeft, capsFired;
   double capsCapAt;
-  int cineTi;
+  int cineTi, cineLost; /* cineLost: one of its requests failed */
   char loc[3], locRegion[3]; /* the language TMDB is asked for a trailer in ("" = none: IMDb as ever) */
   char locName[64], own[20]; /* own: the YouTube id of the one the title's metadata marks in that language */
   int locPhase, locOnly; /* 1 while TMDB / the video is being asked; 0 once answered or given up; locOnly: no IMDb */
@@ -696,6 +697,8 @@ static void on_imdb(int st, const unsigned char *body, size_t len, void *ud) {
     memo_del(imdbFail, j->imdb);
   } else if (js_obj(js_obj(r, "data"), "title"))
     memo_put(imdbFail, j->imdb, cJSON_CreateTrue()); /* a real "no videos", not a failed request */
+  else if (!js_obj(r, "data"))
+    j->imdbLost = 1; /* (no answer, or an error page) */
   fprintf(stderr, "[trailer] imdb %s -> %d video(s)%s%s\n", j->imdb, n, n ? " best=" : "",
           n ? js_str(cJSON_GetArrayItem(list, 0), "name", "") : "");
   cJSON_Delete(r);
@@ -833,8 +836,12 @@ static void reply_youtube(Job *j, const char *vid, const char *url, const char *
   reply(j, o);
 }
 static void on_yt_url(Job *j, const char *vid, const char *url, const char *err) {
+  if (!*url && ++j->ytAt < j->nyt && !j->sent && !j->cancelled) { /* (taken down, or not for this country) */
+    yt_resolve(j, j->yt[j->ytAt], on_yt_url);
+    return;
+  }
   if (!*url) {
-    reply(j, err_obj(*err ? err : "unavailable"));
+    reply(j, err_obj(j->imdbLost ? "failed" : *err ? err : "unavailable"));
     return;
   }
   reply_youtube(j, vid, url, "Trailer");
@@ -867,9 +874,10 @@ static void decide(Job *j) {
     return;
   }
   if (!j->nyt) {
-    reply(j, err_obj("unavailable"));
+    reply(j, err_obj(j->imdbLost ? "failed" : "unavailable")); /* (nobody answered: not the same as none) */
     return;
   }
+  j->ytAt = 0;
   yt_resolve(j, j->yt[0], on_yt_url);
 }
 static void with_yt(Job *j) {
@@ -912,6 +920,7 @@ static void on_cine(int st, const unsigned char *body, size_t len, void *ud) {
   j->nyt = 0;
   add_ids(j, js_arr(m, "trailers"));
   add_ids(j, js_arr(m, "trailerStreams"));
+  j->cineLost |= st != 404 && (st != 200 || !r);
   cJSON_Delete(r);
   if (j->nyt) {
     cJSON *ids = cJSON_CreateArray();
@@ -926,6 +935,8 @@ static void on_cine(int st, const unsigned char *body, size_t len, void *ud) {
 static void cine_next(Job *j) {
   static const char *types[] = { "movie", "series" };
   if (j->cineTi >= 2) {
+    if (!j->cineLost)
+      memo_put(cineYt, j->imdb, cJSON_CreateArray()); /* (an answer, even "none"; a failed request is not kept) */
     with_yt(j);
     return;
   }
@@ -940,6 +951,8 @@ static void cinemeta_yt(Job *j) {
     return;
   }
   const cJSON *c = memo_get(cineYt, j->imdb, 1e12), *s;
+  if (c && !cJSON_GetArraySize(c))
+    c = memo_get(cineYt, j->imdb, 24 * 3600); /* (none: asked again after a day) */
   if (c) {
     j->nyt = 0;
     cJSON_ArrayForEach(s, c)
