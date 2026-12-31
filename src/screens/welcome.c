@@ -1076,7 +1076,10 @@ static void speed_pill(void) {
   int busy = best_speed_busy(), on = best_on();
   float since = W.doneAt > 0 ? (float)(app_now() - W.doneAt) : 99;
   char sp[120];
-  snprintf(sp, sizeof sp, "%s", T1("{n} Mbps \xc2\xb7 Play starts the best stream", "n", store_get("netMbps", "0")));
+  /* (on without a measured speed, as when the TV is not online yet: no "0 Mbps") */
+  snprintf(sp, sizeof sp, "%s",
+           best_net_mbps() > 0 ? T1("{n} Mbps \xc2\xb7 Play starts the best stream", "n", store_get("netMbps", "0"))
+                               : T("Play now starts the best stream"));
   const char *l = busy          ? T("Measuring your connection\xe2\x80\xa6")
                   : on          ? sp
                   : W.speedFail ? W.speed
