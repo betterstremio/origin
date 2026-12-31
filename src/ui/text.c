@@ -678,12 +678,13 @@ static unsigned frameNo;
 static Uint64 frameT0;
 /* the surface's scale can change (a phone turning, a film's canvas on a phone, a desktop window resized): lines are
    kept per scale (it is in their key), so the old ones are simply not found and age out */
+void text_scale_now(void) {
+  float g = gfx_scale();
+  if (g > 0.05f && g != sscale)
+    sscale = g;
+}
 void text_frame_begin(void) {
-  {
-    float g = gfx_scale();
-    if (g > 0.05f && g != sscale)
-      sscale = g;
-  }
+  text_scale_now();
   budgetLines = 0;
   frameNo++;
   atlas_frame();
@@ -943,6 +944,8 @@ static void shaped_free(Shaped *s) {
    bold: a fallback face drawn for a heavy weight (it has one weight only): its outlines are thickened */
 static float shape_run(Shaped *out, Font *f, const uint32_t *cps, int a, int b, int rtl, int px, float tracking,
                        float penX, hb_script_t sc, int bold) {
+  if (rtl)
+    tracking = 0; /* Arabic letters join: apart they are broken, closer they overlap, and their marks stray */
   font_size(f, px);
   hb_buffer_t *buf = hb_buffer_create();
   hb_buffer_add_codepoints(buf, cps, b, a, b - a);
