@@ -4,6 +4,8 @@
 #ifndef SB_DATADIR_H
 #define SB_DATADIR_H
 #include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* 1 when the folder holds settings: state.json, or the copy kept beside it, with something in it */
 static inline int datadir_kept(const char *dir) {
@@ -21,6 +23,21 @@ static inline int datadir_kept(const char *dir) {
   }
   return 0;
 }
+/* 1 when the folder's settings were written by the user the app runs as (root takes any): other apps write in the same
+   shared folders */
+static inline int datadir_own(const char *dir) {
+  static const char *const name[] = { "", "/state.json", "/state.json.bak" };
+  if (geteuid() == 0)
+    return 1;
+  for (int i = 0; i < 3; i++) {
+    char p[1100];
+    struct stat st;
+    snprintf(p, sizeof p, "%s%s", dir, name[i]);
+    if (!stat(p, &st) && st.st_uid != geteuid())
+      return 0;
+  }
+  return 1;
+}
 /* The folder to use of n, in the order they are preferred: the first that takes a file (usable), unless it holds no
    settings and a later one that takes a file does. The last `ram` ones are emptied when the TV restarts: they are never
    taken for what they hold. -1: none takes a file */
@@ -32,7 +49,7 @@ static inline int datadir_pick(char (*dirs)[1024], int n, int ram, int (*usable)
   if (first < 0 || datadir_kept(dirs[first]))
     return first;
   for (int i = first + 1; i < n - ram; i++)
-    if (datadir_kept(dirs[i]) && usable(dirs[i]))
+    if (datadir_kept(dirs[i]) && datadir_own(dirs[i]) && usable(dirs[i]))
       return i;
   return first;
 }
