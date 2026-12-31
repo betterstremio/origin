@@ -206,7 +206,8 @@ static const struct {
   size_t most;
 } MIRROR_NODES[] = { { "user", 8192 },          { "deviceKidsLock", 8192 },  { "homeRows", 8192 },
                      { "catalogueRows", 8192 }, { "spProfiles", 8192 },      { "cwDismissed", 8192 },
-                     { "recsDismissed", 8192 }, { "recsDismissedTT", 8192 }, { "savedCollections", 32768 } };
+                     { "recsDismissed", 8192 }, { "recsDismissedTT", 8192 }, { "savedCollections", 32768 },
+                     { "ownArt", 32768 } };
 static size_t mirror_most(const cJSON *it) { /* 0: not kept */
   if (!it->string)
     return 0;

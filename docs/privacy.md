@@ -62,7 +62,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   Origin has none built in), IMDb, Stremio's image services (`images.metahub.space`, `episodes.metahub.space`),
   Wikidata and Wikipedia (ratings, reviews, cast pictures), AniList, Kitsu and `arm.haglund.dev` (anime), and Tiffara
   (the parents guide for IMDb titles, when you open a title or start playing it). They receive the title's id, and
-  sometimes its name, cast names or your language.
+  sometimes its name, cast names or your language. Choose artwork on a title's page asks TMDB for that title's
+  pictures; the ones you choose are kept on your device.
 - **Recommendations and key checks.** Recommendations are worked out on your device, by asking TMDB and AniList about
   titles in your library and what you watched. A TMDB key you add is checked with TMDB.
 - **Previews and trailers.** With previews on, Origin can look up clips for the card you rest on and the ones next to

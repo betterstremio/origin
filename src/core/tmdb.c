@@ -10,6 +10,7 @@
 #include "core/loctitle.h"
 #include "core/anime_map.h"
 #include "core/trailerloc.h"
+#include "core/ownart.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,9 +31,10 @@
 
 /* ---- a lookup's result --------------------------------------------------------------------------- */
 typedef struct {
-  TmdbLoc pub;
+  TmdbLoc pub; /* first: tmdb_apply_meta goes from it to the rest */
   char *name, *overview, *logo, *poster, *genres[8];
   TmdbEp *eps;
+  int noLogo;
 } Loc;
 static char *dupe(const char *s) {
   return strdup(s ? s : "");
@@ -90,7 +92,7 @@ static Loc *loc_from_json(const cJSON *v) {
   l->overview = dupe(js_str(v, "overview", ""));
   l->logo = dupe(js_str(v, "logo", ""));
   l->poster = dupe(js_str(v, "poster", ""));
-  l->pub.noLogo = js_num(v, "nologo", 0) > 0;
+  l->pub.noLogo = l->noLogo = js_num(v, "nologo", 0) > 0;
   const cJSON *g;
   cJSON_ArrayForEach(g, js_arr(v, "genres"))
     if (cJSON_IsString(g) && l->pub.ngenres < 8)
@@ -940,7 +942,16 @@ int tmdb_state(const char *type, const char *id, int light) {
 }
 const TmdbLoc *tmdb_loc(const char *type, const char *id, int light) {
   Ent *e = ask(type, id, light);
-  return e && e->v ? &e->v->pub : NULL;
+  if (!e || !e->v)
+    return NULL;
+  /* the viewer's own choice goes before the translated picture: with none given here, a screen draws the title's own
+     (sb_poster_of, sb_logo_of), which is the one chosen */
+  Loc *l = e->v;
+  int logo = ownart_path(id, ART_LOGO) != NULL;
+  l->pub.poster = ownart_path(id, ART_POSTER) ? "" : l->poster;
+  l->pub.logo = logo ? "" : l->logo;
+  l->pub.noLogo = !logo && l->noLogo;
+  return &l->pub;
 }
 void tmdb_first(const char *type, const char *id, int light) {
   if (ask(type, id, light))
@@ -1011,13 +1022,14 @@ void tmdb_apply_meta(cJSON *m, const TmdbLoc *L) {
       cJSON_DeleteItemFromObjectCaseSensitive(m, "genres");
     cJSON_AddItemToObject(m, "genres", g);
   }
-  if (L->noLogo) {
+  const Loc *l = (const Loc *)L; /* (TMDB's own pictures, whatever the viewer chose: that can change on this page) */
+  if (l->noLogo) {
     cJSON_DeleteItemFromObjectCaseSensitive(m, "locNoLogo");
     cJSON_AddTrueToObject(m, "locNoLogo");
-  } else if (*L->logo)
-    set_str(m, "locLogo", L->logo);
-  if (*L->poster)
-    set_str(m, "locPoster", L->poster);
+  } else if (*l->logo)
+    set_str(m, "locLogo", l->logo);
+  if (*l->poster)
+    set_str(m, "locPoster", l->poster);
   cJSON *v;
   cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(m, "videos")) {
     const char *nm, *ov;

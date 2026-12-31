@@ -63,6 +63,7 @@
 #include "core/best.h"
 #include "core/trailer.h"
 #include "core/tmdb.h"
+#include "core/ownart.h"
 #include "core/parental.h"
 #include "ui/glass.h"
 #include "core/rating.h"
@@ -479,6 +480,8 @@ static struct {
   int ldd, exitFade;
   char trName[128], p2pLine[160];
   Mo p2pA;
+
+  int picked; /* a bit for each picture (ART_BG, ART_LOGO) that is or was the viewer's own choice: own_pictures */
 
   /* prompts (shown: the one drawn, kept while it fades out) */ PPrompt prompt, shown;
   int dismissed[5];
@@ -1305,6 +1308,27 @@ static void vid_numbers(void) {
   P.season = kind == EPID_ANIME ? -1 : (int)se;
   P.episode = (int)ep;
 }
+/* the pictures the viewer chose (core/ownart.h) are for this device's screens: what is handed on, to the library first
+   of all, has the title's own, also when the choice is taken back while it plays */
+static void picked_note(void) {
+  for (int k = 0; k < ART_KINDS; k++)
+    if (ownart_path(P.id, k))
+      P.picked |= 1 << k;
+}
+static void own_pictures(Item *it) {
+  char b[sizeof it->background];
+  picked_note();
+  ownart_hold(1);
+  if ((P.picked & 1 << ART_BG) && P.bg[0]) {
+    snprintf(it->background, sizeof it->background, "%s", js_str(P.meta, "background", ""));
+    snprintf(it->background, sizeof it->background, "%s", sb_bg_mid(it, b, sizeof b));
+  }
+  if ((P.picked & 1 << ART_LOGO) && P.logo[0]) {
+    snprintf(it->logo, sizeof it->logo, "%s", js_str(P.meta, "logo", ""));
+    snprintf(it->logo, sizeof it->logo, "%s", sb_logo_of(it, b, sizeof b));
+  }
+  ownart_hold(0);
+}
 static Item lib_item(void) {
   Item it;
   memset(&it, 0, sizeof it);
@@ -1314,6 +1338,7 @@ static Item lib_item(void) {
   snprintf(it.poster, sizeof it.poster, "%s", P.poster);
   snprintf(it.background, sizeof it.background, "%s", P.bg);
   snprintf(it.logo, sizeof it.logo, "%s", P.logo);
+  own_pictures(&it);
   return it;
 }
 /* A remembered debrid link that has gone stale often plays a notice clip ("link expired", 20 s to 2 minutes) instead of
@@ -7412,7 +7437,9 @@ static void fill_from_addon_meta(void) {
   if (!m)
     return;
   snprintf(P.name, sizeof P.name, "%s", js_str(m, "name", P.name));
-  const char *lg = js_str(m, "logo", NULL);
+  const char *lg = ownart_url(P.id, ART_LOGO);
+  if (!lg)
+    lg = js_str(m, "logo", NULL);
   if (lg && *lg)
     snprintf(P.logo, sizeof P.logo, "%s", lg);
   if (!P.poster[0])
@@ -8156,6 +8183,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   char v[80];
   snprintf(v, sizeof v, "%s", vid && *vid ? vid : id);
   int keepRate = form_touch() && again && !strcmp(v, P.vid) ? P.rateI : 0; /* the same title keeps its speed */
+  int picked = P.picked;
   sync_stop(0);
   memset(&P, 0, sizeof P);
   P.rateI = keepRate;
@@ -8176,6 +8204,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   snprintf(P.poster, sizeof P.poster, "%s", poster);
   snprintf(P.bg, sizeof P.bg, "%s", bg);
   snprintf(P.logo, sizeof P.logo, "%s", logo);
+  P.picked = picked;
   P.meta = meta;
   P.ext = keep;
   P.nExt = nkeep;
@@ -8446,7 +8475,7 @@ static void open_title(const char *type, const char *id, int local) {
   metaTok++; /* (details still on their way for the last title are not this one's) */
   if (P.open && strcmp(P.id, id)) {
     P.name[0] = P.poster[0] = P.bg[0] = P.logo[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
-    P.season = P.episode = 0;
+    P.season = P.episode = P.picked = 0;
     P.locked = P.menu = P.scrub = 0;
     if (P.meta) {
       cJSON_Delete(P.meta);
@@ -8505,6 +8534,7 @@ static void open_title(const char *type, const char *id, int local) {
       sb_logo_of(&it, P.logo, sizeof P.logo);
   } /* else its pictures by its id while its details are on their way */
   artName[0] = artPoster[0] = artBg[0] = artLogo[0] = 0;
+  picked_note();
   {
     char pu[512], lu[512];
     Item it = lib_item();

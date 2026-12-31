@@ -13,6 +13,7 @@
 #include "core/i18n.h"
 #include "core/nuvio.h"
 #include "core/tmdb.h"
+#include "core/ownart.h"
 #include "ui/glass.h"
 #include "ui/icon.h"
 #include "ui/gfx.h"
@@ -3911,12 +3912,16 @@ static const char *card_art(Row *r, const Item *it, int near, char *buf, size_t 
     *hold = 1;
   return NULL;
 }
-/* the cards' resolved pictures and words start again when the items, the lookups or the language change */
+/* the lookups started again, or the viewer chose another picture for a title: both only ever count up */
+static unsigned art_gen(void) {
+  return tmdb_generation() + ownart_version();
+}
+/* the cards' resolved pictures and words start again when the items, their pictures or the language change */
 static void prep_check(Row *r) {
   int pc = poster_cards_crop();
-  if (r->cp && r->ncp == r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() && r->cpCrop == pc)
+  if (r->cp && r->ncp == r->items.n && r->cpGen == art_gen() && r->cpLg == i18n_gen() && r->cpCrop == pc)
     return;
-  if (r->cp && r->ncp < r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() &&
+  if (r->cp && r->ncp < r->items.n && r->cpGen == art_gen() && r->cpLg == i18n_gen() &&
       r->cpCrop == pc) { /* a page came: the cards made so far stay */
     CardPrep *cp = realloc(r->cp, (size_t)r->items.n * sizeof *cp);
     unsigned char *st = cp ? realloc(r->cpSt, (size_t)r->items.n) : NULL;
@@ -3940,7 +3945,7 @@ static void prep_check(Row *r) {
     return;
   }
   r->ncp = r->items.n;
-  r->cpGen = tmdb_generation();
+  r->cpGen = art_gen();
   r->cpLg = i18n_gen();
   r->cpCrop = pc;
 }

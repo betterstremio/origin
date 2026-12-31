@@ -16,6 +16,7 @@
 #include "core/httpd.h"
 #include "core/tmdb.h"
 #include "core/tmcol.h"
+#include "core/ownart.h"
 #include "ui/qr.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -1262,7 +1263,16 @@ static void logos_ahead(void) {
       img_prefetch_pri(lu, 520, 175);
   }
 }
+static void posters_again(void) { /* the viewer chose another poster for a title since: the ones here may be of it */
+  static unsigned seen;
+  if (seen == ownart_version())
+    return;
+  seen = ownart_version();
+  for (int i = 0; i < S.items.n && i < SMAX; i++)
+    sb_poster_of(&S.items.items[i], S.pu[i], sizeof S.pu[i]);
+}
 static void tick(float dt) {
+  posters_again();
   {
     static unsigned seen;
     unsigned h = httpd_hits();
