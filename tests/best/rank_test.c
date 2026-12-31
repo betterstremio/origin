@@ -8,6 +8,10 @@
 const char *T(const char *en) {
   return en;
 }
+const char *Tn(const char *en, long n) {
+  (void)n;
+  return en;
+}
 const char *T1(const char *en, const char *k, const char *v) {
   (void)k;
   (void)v;
@@ -116,6 +120,31 @@ int main(void) {
   lineMbps = 5000;
   want("custom size first: the bigger file, though its text says 60", pick("custom", "size", NULL, gb, 2), 0);
   lineMbps = 500;
+  /* two pictures in one frame never go before a flat film, in any order; a title that says 3D is flat */
+  static const struct {
+    const char *name;
+    int flat;
+  } D3[] = { { "Avatar.2009.3D.1080p.BluRay.Half-SBS.x264.DTS-GRP", 0 },
+             { "Avatar 2009 1080p 3D BluRay", 0 },
+             { "Avatar.2009.1080p.BluRay.HSBS.x264", 0 },
+             { "Avatar 2009 Extended 3D H-OU 1080p", 0 },
+             { "Jackass.3D.2010.1080p.BluRay.x264", 1 },
+             { "Step Up 3D 1080p BluRay", 1 },
+             { "Running.Man.E700.SBS.1080p.BluRay", 1 },
+             { "3D Kanojo Real Girl S01E01 1080p BluRay", 1 },
+             { "Film\nAvatar 1080p 3D BluRay", 0 } };
+  for (size_t i = 0; i < sizeof D3 / sizeof *D3; i++) {
+    Stream f3[2] = { mk("[RD+] Addon\n1080p", D3[i].name, 14, 0), mk("B", "Movie 720p WEB-DL", 2, 0) };
+    want(D3[i].name, pick("picture", "", NULL, f3, 2), !D3[i].flat);
+    want("  in the user's order", pick("custom", "res,size", NULL, f3, 2), !D3[i].flat);
+    want("  alone it plays", pick("picture", "", NULL, f3, 1), 0);
+  }
+  Stream dvd[2] = { mk("A", "Film 1080p DVD REMUX", 4, 0), mk("B", "Film 1080p BluRay", 3, 0) };
+  want("a DVD's remux is no Blu-ray's", pick("custom", "quality", NULL, dvd, 2), 1);
+  Stream hd[2] = { mk("A", "Film 1080p HD-DVD REMUX VC-1", 4, 0), mk("B", "Film 1080p HDTV", 4, 0) };
+  want("  but an HD DVD's is one", pick("custom", "quality", NULL, hd, 2), 0);
+  Stream low[2] = { mk("A", "Film 360p WEB-DL", 1, 0), mk("B", "Film 480p WEB-DL", 1, 0) };
+  want("360p is read", !strcmp(best_res_of(low[0].title), "SD"), 1);
   /* direct against P2P: a P2P stream of unknown seeds, small enough for its cap */
   Stream d[2] = { mk("A", "Movie 1080p WEB-DL", 1, 1), mk("B", "Movie 720p WEB-DL", 2, 0) };
   want("custom res first: P2P 1080p", pick("custom", "res,direct", NULL, d, 2), 0);
@@ -129,6 +158,43 @@ int main(void) {
   want("custom direct first: cached before unknown", pick("custom", "direct", NULL, d, 2), 1);
   d[1].cache = STREAM_CACHE_UNKNOWN;
   want("custom: level streams keep the list order", pick("custom", "addon", NULL, d, 2), 0);
+  /* a recording made in a cinema is never played by itself; words that only look like it are */
+  static const struct {
+    const char *name;
+    int out;
+  } CIN[] = { { "Moana.2.2024.2160p.HDTC.x264.AAC-GRP", 1 },
+              { "Moana.2.2024.2160p.HQCAM.x264", 1 },
+              { "Moana 2 2024 2160p HDCAMRip", 1 },
+              { "Moana.2.2024.2160p.HDTSRip.x264", 1 },
+              { "Moana.2.2024.2160p.TSRip", 1 },
+              { "Moana.2.2024.2160p.PreDVD.x264", 1 },
+              { "Moana.2.CAM.2024.2160p.x264", 1 },
+              { "Avatar 3 (CAM) 2025 2160p", 1 },
+              { "\xf0\x9f\x93\x84 Cam (2018) 2160p WEB-DL", 0 },
+              { "Moana.2.2024.2160p.CAM.x264", 1 },
+              { "Moana.2.2024.2160p.TS.x264", 1 },
+              { "Cam.2018.2160p.CAMRip", 1 },
+              { "Cam.2018.2160p.CAM", 1 },
+              { "Cam.2018.2160p.NF.WEB-DL.DDP5.1.x264-NTG", 0 },
+              { "Cam (2018) 2160p WEB-DL", 0 },
+              { "Camera.Buff.1979.2160p.BluRay", 0 } };
+  for (size_t i = 0; i < sizeof CIN / sizeof *CIN; i++) {
+    Stream ci[2] = { mk("A", CIN[i].name, 15, 0), mk("B", "Movie 1080p WEB-DL", 8, 0) };
+    want(CIN[i].name, pick("picture", "", NULL, ci, 2), CIN[i].out);
+  }
+  Stream ts = mk("A", "Eurovision.2024.2160p.WEB-DL.AAC2.0.H.264.ts\n4 GB", 4, 0);
+  snprintf(ts.filename, sizeof ts.filename, "Eurovision.2024.2160p.WEB-DL.AAC2.0.H.264.ts");
+  want("a file that ends in .ts is no telesync", pick("picture", "", NULL, &ts, 1), 0);
+  ts.filename[0] = 0;
+  snprintf(ts.title, sizeof ts.title, "Eurovision.2024.1080i.HDTV.H264-GRP.ts\n4 GB");
+  want("  nor with the name on a line of the text", pick("picture", "", NULL, &ts, 1), 0);
+  snprintf(ts.title, sizeof ts.title, "Moana.2.2024.1080p.x264-GRP TS\n4 GB");
+  want("  but a telesync there is one", pick("picture", "", NULL, &ts, 1), -1);
+  snprintf(ts.title, sizeof ts.title, "Moana.2.2024.1080p.TS\n4 GB");
+  want("  and at the end of the line", pick("picture", "", NULL, &ts, 1), -1);
+  snprintf(ts.title, sizeof ts.title, "Moana.2.2024.TS.2160p.ts");
+  snprintf(ts.filename, sizeof ts.filename, "Moana.2.2024.TS.2160p.ts");
+  want("  but a telesync that does, is", pick("picture", "", NULL, &ts, 1), -1);
   /* the muted sound comes right after the resolution, before the rest */
   Stream mu[2] = { mk("A", "Movie 1080p BluRay TrueHD", 15, 0), mk("B", "Movie 1080p WEB-DL AAC", 10, 0) };
   want("custom quality first: res, then sound that plays, then quality", pick("custom", "res,quality", NULL, mu, 2), 0);
@@ -303,6 +369,21 @@ int main(void) {
     want("pref res 2160 on a 1080 panel: still 1080p (the panel is the limit)", pickp("picture", "", rs, 3, 2160, 0, 0),
          1);
     tvc = keep;
+    /* a chosen "Stream type" counts with the language ranking too; the default order does not */
+    {
+      Stream two[2] = { rs[0], rs[0] };
+      snprintf(two[0].title, sizeof two[0].title, "Movie 2020 1080p WEB-DL 4 GB English");
+      snprintf(two[1].title, sizeof two[1].title, "Movie 2020 720p WEB-DL 2 GB English");
+      two[0].name[0] = two[1].name[0] = 0;
+      two[0].filename[0] = two[1].filename[0] = 0;
+      two[0].p2p = two[1].p2p = 0;
+      two[0].cache = 0;
+      two[1].cache = STREAM_CACHE_READY;
+      want("language ranking, debrid first: the debrid one", pickp("lang", "", two, 2, 0, 0, 4), 1);
+      want("language ranking, direct first: the direct one", pickp("lang", "", two, 2, 0, 0, 3), 0);
+      want("language ranking, the default types: the resolution", pickp("lang", "", two, 2, 0, 0, 0), 0);
+      want("an order of one's own: only at its place", pickp("custom", "lang,res,direct", two, 2, 0, 0, 4), 0);
+    }
     /* the effective ceiling and the early pick */
     BestOrder so;
     best_order_for("picture", "", &so);

@@ -575,7 +575,7 @@ int card_is_channel(const Item *it) {
 int card_fit(const Item *it, int wide) {
   return it->video             ? 1 /* (a video's picture, or its channel's face: never on a logo's light plate) */
          : card_is_channel(it) ? FIT_CONTAIN /* a channel's logo is contained */
-         : wide                ? 1
+         : wide || it->crop    ? 1
                                : 0;
 }
 static int card_episode(const Item *it, int *se, int *ep) {

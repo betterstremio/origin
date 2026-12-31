@@ -1021,7 +1021,8 @@ void tmdb_apply_meta(cJSON *m, const TmdbLoc *L) {
   cJSON *v;
   cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(m, "videos")) {
     const char *nm, *ov;
-    if (!tmdb_episode(L, (int)js_numstr(v, "season", -1), (int)js_numstr(v, "episode", -1), &nm, &ov))
+    if (!tmdb_episode(L, (int)js_numstr(v, "season", -1), (int)js_numstr(v, "episode", js_numstr(v, "number", -1)), &nm,
+                      &ov))
       continue;
     int hasTitle = cJSON_GetObjectItemCaseSensitive(v, "title") != NULL,
         hasDesc = cJSON_GetObjectItemCaseSensitive(v, "description") != NULL;
