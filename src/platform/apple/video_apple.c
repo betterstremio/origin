@@ -9,6 +9,7 @@
    properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/netagain.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -33,6 +34,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+/* FFmpeg's reader connects again at the same byte when a connection drops, and after 0, 1, 3 and 7 s when the server is
+   busy. streamed: also where the server cannot begin at a byte, so that it all comes from the start: right for a live
+   stream; a film or a playlist sent without its length would be fetched over and over, as its end looks like a dropped
+   connection (core/netagain.h) */
+#define NET_AGAIN(streamed)                                                                         \
+  "reconnect=1,reconnect_streamed=" streamed ",reconnect_on_network_error=1,reconnect_delay_max=7," \
+  "reconnect_on_http_error=%7%429,503"
 
 static struct {
   mpv_handle *(*create)(void);
@@ -41,6 +49,7 @@ static struct {
   int (*command_async)(mpv_handle *, uint64_t, const char **);
   int (*set_property_async)(mpv_handle *, uint64_t, const char *, mpv_format, void *);
   int (*observe_property)(mpv_handle *, uint64_t, const char *, mpv_format);
+  int (*get_property_async)(mpv_handle *, uint64_t, const char *, mpv_format);
   mpv_event *(*wait_event)(mpv_handle *, double);
   int (*request_log_messages)(mpv_handle *, const char *);
   const char *(*error_string)(int);
@@ -130,7 +139,7 @@ enum {
   P_DH,
   P_SEEKABLE
 };
-enum { R_LOAD = 1, R_OTHER };
+enum { R_LOAD = 1, R_OTHER, R_FORMAT };
 
 /* ---- the sound on a stereo device ----
    A 5.1 or 7.1 film on headphones or the Mac's own speakers is folded down to stereo, and mpv's plain fold-down adds
@@ -245,6 +254,7 @@ static void *loader(void *a) {
   L(command_async, "mpv_command_async")
   L(set_property_async, "mpv_set_property_async")
   L(observe_property, "mpv_observe_property")
+  L(get_property_async, "mpv_get_property_async")
   L(wait_event, "mpv_wait_event")
   L(request_log_messages, "mpv_request_log_messages")
   L(error_string, "mpv_error_string")
@@ -305,9 +315,7 @@ static void *loader(void *a) {
   /* a server that is busy for a moment (429, 503: often a limit on connections, met by a jump in the film) is asked
      again, after 0, 1, 3 and 7 s: without it the film stood still at the place of the jump. The list has commas of its
      own, hence mpv's %length%text */
-  opt(h, "stream-lavf-o",
-      "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=7,"
-      "reconnect_on_http_error=%7%429,503");
+  opt(h, "stream-lavf-o", NET_AGAIN("1"));
   opt(h, "hr-seek", "no"); /* fast keyframe seeks by default; instant controls explicitly request exact positions */
   opt(h, "audio-client-name", "Origin");
   if (getenv("SB_MUTE"))
@@ -451,6 +459,11 @@ static void reset_state(void) {
   seekSent = 0;
   seekExact = 0;
 }
+static int hasEnd; /* video_has_end */
+static struct {
+  int on, never; /* this load connects again after an end without a length; the next one must not */
+  double at; /* where this load was asked to begin */
+} again;
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 /* The RAM the demuxer may keep for "Buffer ahead": 1 or 2 GiB, as on a Mac, which has swap and the memory for it. An
    iPhone, an iPad or an Apple TV has no swap, and the system ends an app that grows past its share of the RAM (about
@@ -501,8 +514,13 @@ static void start_load(const char *u, double at) {
   pending = 0;
   set_dbl("speed", rateWanted);
   set_dbl("audio-delay", audioDelay);
-  char o[200];
+  char o[400];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
+  again.on = !hasEnd && !again.never && !net_again_named_list(u);
+  again.at = at;
+  if (!again.on)
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",stream-lavf-o=%%%d%%%s", (int)strlen(NET_AGAIN("0")),
+             NET_AGAIN("0"));
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%dMiB",
              bufAhead, bufAhead, buffer_mib());
@@ -529,6 +547,22 @@ static void start_load(const char *u, double at) {
   const char *a3[] = { "loadfile", lu, "replace", "-1", o, NULL }, *a2[] = { "loadfile", lu, "replace", o, NULL };
   S.pendingStarts++;
   cmd(R_LOAD, M.client_api_version() >= 0x20003 ? a3 : a2);
+}
+/* what this load reads is a playlist, whose end the reader takes for a dropped connection: once more, without that */
+static void load_as_list(void) {
+  if (!again.on || !S.started || S.pendingStarts > 0 || !S.active || S.error)
+    return;
+  char u[4200];
+  snprintf(u, sizeof u, "%s", url);
+  Uint32 la = loadAt;
+  fprintf(stderr, "[video] a playlist, though its address does not say so: loaded again as one\n");
+  again.never = 1;
+  start_load(u, again.at);
+  again.never = 0;
+  loadAt = la;
+}
+void video_has_end(int yes) {
+  hasEnd = yes;
 }
 void video_buffer_ahead(int secs) {
   bufAhead = secs > 0 ? (secs > 600 ? 600 : secs) : 0;
@@ -1230,6 +1264,15 @@ void video_pump(void) {
       if (S.started) {
         S.loaded = 1;
         fprintf(stderr, "[video] opened in %u ms\n", SDL_GetTicks() - loadAt);
+        if (again.on)
+          M.get_property_async(H, R_FORMAT, "file-format", MPV_FORMAT_STRING);
+      }
+      break;
+    case MPV_EVENT_GET_PROPERTY_REPLY:
+      if (e->reply_userdata == R_FORMAT && e->error >= 0) {
+        mpv_event_property *p = e->data;
+        if (p->format == MPV_FORMAT_STRING && net_again_list(*(char **)p->data))
+          load_as_list();
       }
       break;
     case MPV_EVENT_PLAYBACK_RESTART:
@@ -1265,6 +1308,8 @@ void video_pump(void) {
     case MPV_EVENT_LOG_MESSAGE: {
       mpv_event_log_message *l = e->data;
       fprintf(stderr, "[mpv] %s: %s", l->prefix, log_player_message(l->text));
+      if (!S.loaded && net_again_short(l->text))
+        load_as_list();
       break;
     }
     default:
