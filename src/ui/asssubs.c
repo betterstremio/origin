@@ -141,12 +141,13 @@ static int is_font(const char *name, const char *mime) {
          (e && (!strcasecmp(e, ".ttf") || !strcasecmp(e, ".otf") || !strcasecmp(e, ".ttc")));
 }
 /* read by a thread of their own (tens of files and megabytes at some seconds each on a slow stream), and handed to
-   libass, which is the renderer's alone, once they are all in */
+   libass, which is the renderer's alone, once they are all in; those read before a large one do not wait for it */
 typedef struct {
   Inst *A;
   long long at;
   pthread_t th;
-  int on, in; /* the thread is there; it has read them (under A->mu) */
+  int on, in; /* the thread is there; it has read them (under A->mu, as the rest from here on) */
+  int give; /* a large one is on its way: those that are here go first */
   struct FontFile {
     char name[256];
     unsigned char *d;
@@ -161,16 +162,20 @@ static int is_dead(Inst *A) {
   return d;
 }
 static int font_keep(FontLoad *L, const char *name, unsigned char *d, int len) {
+  pthread_mutex_lock(&L->A->mu);
   if (L->n % 16 == 0) {
     struct FontFile *f = realloc(L->f, (size_t)(L->n + 16) * sizeof *f);
-    if (!f)
+    if (!f) {
+      pthread_mutex_unlock(&L->A->mu);
       return 0;
+    }
     L->f = f;
   }
   struct FontFile *f = &L->f[L->n++];
   snprintf(f->name, sizeof f->name, "%s", name);
   f->d = d;
   f->len = len;
+  pthread_mutex_unlock(&L->A->mu);
   return 1;
 }
 /* what the film has buffered, seconds (-1: not known, or the track is closed: the reader is not to be touched then) */
@@ -180,11 +185,20 @@ static double film_ahead(Inst *A) {
   pthread_mutex_unlock(&A->mu);
   return b;
 }
+static void fonts_first(FontLoad *L) { /* the fonts that are here, before the rest of a large one */
+  pthread_mutex_lock(&L->A->mu);
+  if (L->n) {
+    L->give = 1;
+    pthread_cond_signal(&L->A->cv);
+  }
+  pthread_mutex_unlock(&L->A->mu);
+}
 /* before each part of a font: 0 = stop, the track closed. The first MB of each comes at once; the rest of a large one
    lets the film go first while little of it is buffered: less than 8 s, less than 3 once a minute went by so, and no
    more after five minutes */
 typedef struct {
   Inst *A;
+  FontLoad *L;
   int parts, waited; /* (waited: tenths of a second, over all the fonts) */
 } FontPace;
 static int font_go(void *ud, int missed) {
@@ -192,10 +206,13 @@ static int font_go(void *ud, int missed) {
   if (missed)
     for (int i = 0; i < missed * 10 && !is_dead(w->A); i++)
       nanosleep(&(struct timespec){ 0, 100000000 }, NULL);
-  else if (w->parts++ > 0)
+  else if (w->parts++ > 0) {
+    if (w->parts == 2)
+      fonts_first(w->L);
     for (double b; !is_dead(w->A) && w->waited < 3000 && (b = film_ahead(w->A)) >= 0 && b < (w->waited < 600 ? 8 : 3);
          w->waited++)
       nanosleep(&(struct timespec){ 0, 100000000 }, NULL);
+  }
   return !is_dead(w->A);
 }
 static void read_fonts(FontLoad *L) {
@@ -212,7 +229,7 @@ static void read_fonts(FontLoad *L) {
   long n;
   int fonts = 0, lost = 0;
   long long used = 0;
-  FontPace pace = { A, 0, 0 };
+  FontPace pace = { A, L, 0, 0 };
   if (!read_at(r, A->url, at, 16, &b, &n)) {
     net_range_free(r);
     return;
@@ -291,22 +308,29 @@ static void *font_thread(void *arg) {
   pthread_mutex_unlock(&L->A->mu);
   return NULL;
 }
-/* the thread's end (it stops at the part it is reading), its fonts given to `lib` when there is one; how many */
+/* those that are here, given to `lib` when there is one; how many */
+static int fonts_take(FontLoad *L, ASS_Library *lib) {
+  pthread_mutex_lock(&L->A->mu);
+  struct FontFile *f = L->f;
+  int n = L->n;
+  L->f = NULL;
+  L->n = L->give = 0;
+  pthread_mutex_unlock(&L->A->mu);
+  for (int i = 0; i < n; i++) {
+    if (lib)
+      ass_add_font(lib, f[i].name, (char *)f[i].d, f[i].len);
+    free(f[i].d); /* (libass keeps its own copy) */
+  }
+  free(f);
+  return n;
+}
+/* the thread's end (it stops at the part it is reading) and the fonts nobody took yet */
 static int fonts_end(FontLoad *L, ASS_Library *lib) {
   if (!L->on)
     return 0;
   pthread_join(L->th, NULL);
   L->on = 0;
-  int n = L->n;
-  for (int i = 0; i < n; i++) {
-    if (lib)
-      ass_add_font(lib, L->f[i].name, (char *)L->f[i].d, L->f[i].len);
-    free(L->f[i].d); /* (libass keeps its own copy) */
-  }
-  free(L->f);
-  L->f = NULL;
-  L->n = 0;
-  return n;
+  return fonts_take(L, lib);
 }
 
 /* ---- the thread ---- */
@@ -416,7 +440,7 @@ static void *run(void *arg) {
     unsigned g = A->gen;
     int nfw = A->fw, nfh = A->fh, nvw = A->vw, nvh = A->vh;
     float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh, nraise = A->raise;
-    int fed = 0, fontsIn = fonts.in;
+    int fed = 0, fontsIn = fonts.in, fontsGive = fonts.give;
     if (!haveHeader && mkv_listed(A->mkv)) {
       mkv_style(A->mkv, A->track, 1);
       char *h = mkv_track_header(A->mkv, A->track);
@@ -451,7 +475,7 @@ static void *run(void *arg) {
       fonts.at = attach;
       fonts.on = attach >= 0 && !pthread_create(&fonts.th, NULL, font_thread, &fonts);
     }
-    if (fontsIn && fonts_end(&fonts, lib)) {
+    if (fontsIn ? fonts_end(&fonts, lib) : fontsGive ? fonts_take(&fonts, lib) : 0) {
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
       gen = ~0u;
     }

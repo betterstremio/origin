@@ -29,7 +29,7 @@ static inline unsigned char *part_read(NetRange *r, const char *url, long long a
       memcpy(all + have, b, (size_t)got);
       have += got;
       missed = 0;
-    } else if ((e != NR_OK && e != NR_NET && e != NR_TIMEOUT) || ++missed >= PART_TRIES) {
+    } else if ((e != NR_OK && e != NR_NET && e != NR_TIMEOUT && e != NR_BUSY) || ++missed >= PART_TRIES) {
       free(b);
       break;
     }

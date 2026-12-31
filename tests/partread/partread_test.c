@@ -49,6 +49,13 @@ static int gone(int call, long want, long *gives) {
   *gives = 0;
   return NR_NET;
 }
+static int busy(int call, long want, long *gives) { /* "one moment" (429, 503) before each part */
+  (void)want;
+  if (call % 3 == 2)
+    return NR_OK;
+  *gives = 0;
+  return NR_BUSY;
+}
 static int refused(int call, long want, long *gives) {
   (void)call, (void)want;
   *gives = 0;
@@ -86,6 +93,7 @@ int main(void) {
   check("a slow one: each part goes on from where it came", slow, 0, 1, -1);
   check("one that breaks and comes back", breaks, 0, 1, 18);
   check("one that does not come back", gone, 0, 0, PART_TRIES);
+  check("one that asks to wait: it is asked again", busy, 0, 1, 18);
   check("a server that refuses is not asked again", refused, 0, 0, 1);
   check("empty answers end", silent, 0, 0, PART_TRIES);
   check("the track is closed after two parts", fine, 3, 0, 2);
