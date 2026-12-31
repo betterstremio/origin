@@ -95,6 +95,7 @@ static void on_read(int status, const unsigned char *body, size_t len, void *ud)
   cJSON_Delete(j);
   if (L.qrOk && app_now() >= L.codeTill) { /* asked one last time (it may have been used while the app was away) */
     L.started = 0;
+    L.code[0] = L.link[0] = 0; /* (a new one may not come: the dead one is not left on the screen) */
     start_qr();
   }
 }
@@ -782,7 +783,8 @@ static void ph_qr_retry(int a, int b) {
   (void)a;
   (void)b;
   L.started = 0;
-  L.stat[0] = 0;
+  if (!nv_waits()) /* (only the profiles are asked for again: no code is on its way) */
+    L.stat[0] = 0;
   start_qr();
 }
 static void ph_svc_track(float frac) {
