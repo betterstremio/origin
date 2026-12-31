@@ -250,7 +250,7 @@ static const char *lang_name(const char *c) {
 }
 #define lang_match subs_lang_match
 /* a track's language for the eyes: its name, else its code; "" where the file says that it has none or names none */
-static const char *track_lang(const char *c) {
+static const char *tag_lang(const char *c) {
   const char *n = lang_name(c);
   return *n ? n : subs_lang_none(c) ? "" : c;
 }
@@ -1694,7 +1694,7 @@ static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubS
    name and tag none of their tracks: a bare "#" said nothing) */
 static void emb_label(int i, char *out, size_t cap) {
   const VidTrack *t = &P.emb[i];
-  const char *ln = track_lang(t->lang);
+  const char *ln = tag_lang(t->lang);
   char num[8];
   snprintf(num, sizeof num, "%d", i + 1);
   if (t->name[0] && strcmp(t->name, "#"))
@@ -3504,7 +3504,7 @@ static int audio_row(const AudioTracks *a, int i, char *label, size_t cap, char 
   const VidTrack *v = !file ? &a->native[i] : a->map[i] >= 0 ? &a->native[a->map[i]] : NULL;
   const char *lang = file && file->lang[0] ? file->lang : v ? v->lang : "";
   const char *name = file && file->name[0] ? file->name : v ? v->name : "";
-  const char *ln = track_lang(lang);
+  const char *ln = tag_lang(lang);
   if (*ln)
     snprintf(label, cap, "%s", ln);
   else
@@ -8948,7 +8948,7 @@ static void info_update(void) {
     int id = audio_selected_id(&tracks);
     if (id >= FILE_AUDIO_ID && id - FILE_AUDIO_ID < tracks.nFile) {
       const MkvAudio *track = &tracks.file[id - FILE_AUDIO_ID];
-      snprintf(aud, sizeof aud, "%s", track_lang(track->lang));
+      snprintf(aud, sizeof aud, "%s", tag_lang(track->lang));
     } else if (!tracks.nFile) {
       for (int i = 0; i < tracks.nNative; i++)
         if (tracks.native[i].idx == id) {
