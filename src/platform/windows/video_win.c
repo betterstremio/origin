@@ -7,6 +7,7 @@
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/refill.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -67,6 +68,8 @@ static int pending;
 static double seekTarget = -1;
 static int seekSent, seekExact;
 static Uint32 loadAt;
+static Refill refill;
+static double refillSet; /* the "cache-pause-wait" mpv has */
 static struct {
   int on;
   double off, dur;
@@ -398,6 +401,11 @@ static void reset_state(void) {
   seekExact = 0;
   lastCrop[0] = 0;
   show(0);
+  memset(&refill, 0, sizeof refill);
+}
+static char wantA[80]; /* video_audio_langs */
+void video_audio_langs(const char *csv) {
+  snprintf(wantA, sizeof wantA, "%s", csv);
 }
 static int hasEnd; /* video_has_end */
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
@@ -421,8 +429,12 @@ static void start_load(const char *u, double at) {
   pending = 0;
   set_dbl("speed", rateWanted);
   set_dbl("audio-delay", audioDelay);
-  char o[400];
-  snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
+  char o[600] = "start=none"; /* (0 is a jump too: one more request before the first picture) */
+  if (at > 0)
+    snprintf(o, sizeof o, "start=%.3f", at);
+  if (wantA[0]) /* (%n%: the commas in it are not the list's) */
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",alang=%%%d%%%s", (int)strlen(wantA), wantA);
+  wantA[0] = 0;
   if (hasEnd)
     snprintf(o + strlen(o), sizeof o - strlen(o), ",stream-lavf-o=%%%d%%%s", (int)strlen(NET_AGAIN("0")),
              NET_AGAIN("0"));
@@ -659,6 +671,34 @@ void video_select_text(int idx) {
   snprintf(v, sizeof v, "%lld", (long long)tId[idx]);
   set_str("sid", v);
 }
+void video_text_look(const VidTextLook *l) {
+  static VidTextLook on;
+  static const void *in; /* (another mpv starts with its own style) */
+  if (!H || (in == H && !memcmp(&on, l, sizeof on)))
+    return;
+  int all = in != H;
+  char c[12];
+  if (all || on.delay != l->delay)
+    set_dbl("sub-delay", l->delay);
+  if (all || on.size != l->size)
+    set_dbl("sub-scale", l->size / 100.0);
+  if (all || on.lift != l->lift) {
+    snprintf(c, sizeof c, "%d", 100 - l->lift); /* (a whole number in older versions of mpv) */
+    set_str("sub-pos", c);
+  }
+  if (all || on.color != l->color) {
+    snprintf(c, sizeof c, "#%08X", l->color);
+    set_str("sub-color", c);
+  }
+  if (all || on.box != l->box) {
+    snprintf(c, sizeof c, "#%08X", l->box);
+    set_str("sub-back-color", c);
+    /* (older versions draw the box as soon as it has a colour, and do not know this one) */
+    set_str("sub-border-style", l->box >> 24 ? "background-box" : "outline-and-shadow");
+  }
+  on = *l;
+  in = H;
+}
 /* the stream's own volume, reached over easeMs in steps each frame */
 void video_set_volume(int pct, int easeMs) {
   if (pct < 0)
@@ -815,7 +855,7 @@ static void take_tracks(const mpv_node *n) {
     memset(t, 0, sizeof *t);
     const char *lang = node_str(m, "lang"), *title = node_str(m, "title");
     snprintf(t->lang, sizeof t->lang, "%s", lang ? lang : "");
-    snprintf(t->name, sizeof t->name, "%s", title ? title : lang ? lang : "");
+    snprintf(t->name, sizeof t->name, "%s", title ? title : "");
     snprintf(t->codec, sizeof t->codec, "%s", codec_name(node_str(m, "codec")));
     t->forced = (int)node_int(m, "forced", 0);
     t->channels = (int)node_int(m, "demux-channel-count", 0);
@@ -1054,6 +1094,11 @@ void video_pump(void) {
       V.cur = v;
       set_dbl("volume", v);
     }
+  }
+  double film = rf_wait(&refill, S.live && S.cache && !S.eof && !S.seeking && seekTarget < 0, SDL_GetTicks() / 1000.0);
+  if (film != refillSet && ready()) {
+    refillSet = film;
+    set_dbl("cache-pause-wait", film);
   }
   VidState st = state_now();
   if (st != S.st) {

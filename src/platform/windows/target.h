@@ -6,6 +6,7 @@
 #define SB_TEXT_SELECTION_ACK 1
 #define SB_MPV 1 /* films play with mpv (core/video.h: video_has_end) */
 #define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
+#define SB_TEXT_LOOK 1 /* video_text_look (core/video.h): the subtitles mpv draws take the viewer's style */
 #define SB_GAMEPAD 1
 #define SB_NOWPLAYING \
   1 /* the system media controls, as Apple's Now Playing (platform/apple/nowplaying.h, smtc_win.c) */
