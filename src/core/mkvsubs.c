@@ -1,6 +1,7 @@
 #include "platform/plat.h"
 #include "core/mkvsubs.h"
 #include "core/net.h"
+#include "core/pgs.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +47,18 @@
 #define TIMEOUT_MS 15000
 #define URGENT_TIMEOUT_MS 8000 /* the lines at the playhead: a stuck read is dropped and asked again sooner */
 #define URGENT_MAX_LEN (1024L * 1024) /* ...when it is no bigger than this */
+/* the disc's pictures (S_HDMV/PGS): only the chosen track, and only near the playhead. A track is 20 to 60 MB in a film
+   and a remux has up to 30 of them, all indexed block by block */
+#ifndef SB_PICTURE_SUBS
+#define SB_PICTURE_SUBS 0 /* (target.h) the platform's player does not show them: read and drawn here */
+#endif
+#define PIC_AHEAD_S 40.0
+#define PIC_BEHIND_S 30.0 /* kept, for a jump back */
+#define PIC_KEEP (8L * 1024 * 1024) /* the most kept of them, as they are in the file */
+#define PIC_CHAIN 64 /* blocks looked back through for the one that stands on its own */
+#define PIC_CLEAR_BYTES 1024 /* the first read of a block that follows a picture: most often it only clears it */
+#define PIC_READ_MIN (4 * 1024) /* ...and of one that does not: about what the last pictures took */
+#define PIC_READ_MAX (48 * 1024)
 #define P2P_CHAPTERS_MAX (64LL * 1024 * 1024) /* P2P streams: Chapters stored further in would fetch pieces there */
 
 enum {
@@ -216,7 +229,7 @@ typedef struct {
   char main[64];
 } AssHdr;
 typedef struct {
-  int num, type, n, kind; /* kind 0 = not text, 1 SubRip-like text, 2 ASS */
+  int num, type, n, kind; /* kind 0 = not text, 1 SubRip-like text, 2 ASS, 3 pictures (PGS) */
   char codec[32], lang[16], bcp[24], name[128];
   int def, forced, sdh, encrypted, channels;
   int dvProfile, dvEl; /* Dolby Vision (its BlockAdditionMapping): the profile (0 none), an enhancement layer */
@@ -291,6 +304,15 @@ typedef struct {
                                                                                                                    complete
                                                                                                                  */
 
+enum { PIC_WANTED = 0, PIC_READING, PIC_HERE, PIC_LOST };
+typedef struct {
+  unsigned char *b;
+  long n;
+  unsigned char state, tries;
+  signed char alone; /* pgs_peek's answer, and how many objects it shows */
+  unsigned char objects;
+} PicBlock;
+
 struct MkvSession {
   char *url;
   int p2p;
@@ -349,6 +371,17 @@ struct MkvSession {
   double lostUntil;
   long long *seen;
   int nseen, capseen;
+  /* the tracks of pictures (under mu): every one's places in the file, by track and time; the blocks of the chosen one
+   */
+  Point *pic;
+  double picDelay; /* the subtitle delay (pic_pos) */
+  int npic, picAny; /* picAny: there are such tracks (said before their index is read) */
+  int picSel; /* the chosen one's track number, 0 none: pic[picAt .. picAt + picN) */
+  int picAt, picN;
+  unsigned picGen; /* the choice, for a read under way */
+  PicBlock *pb;
+  long picBytes;
+  int picGot, picBad, picRead; /* blocks read and lost since it was chosen; the first read's size for a picture */
 };
 
 static double mono(void) {
@@ -1623,6 +1656,9 @@ static double now_pos(MkvSession *s) {
     el = 30;
   return s->pos + el;
 } /* the playhead between the player's reports (still while paused or loading) */
+static double pic_pos(MkvSession *s) { /* ...for the pictures: those that show now with the subtitle delay */
+  return now_pos(s) - s->picDelay;
+}
 static TState *ts_of(MkvSession *s, int num) {
   for (int i = 0; i < s->nts; i++)
     if (s->ts[i].tr->num == num)
@@ -1752,8 +1788,10 @@ static void seen_add(MkvSession *s, long long k) {
   }
   s->seen[s->nseen++] = k;
 }
+static void pic_prune(MkvSession *s);
 static void prune(MkvSession *s) {
   s->prunedAt = mono();
+  pic_prune(s);
   double now = now_pos(s);
   s->nseen = 0;
   for (int k = 0; k < s->nts; k++) {
@@ -2065,6 +2103,254 @@ static void check_complete(MkvSession *s) {
     if (t->state == 1 && t->total && t->done >= t->total)
       t->state = 2;
   }
+}
+
+/* ---- a disc's pictures (core/pgs.h) ----
+   One small read a block, from its place in the index (mkvmerge and FFmpeg index every block of a subtitle track). A
+   track without such places is not offered: the reader would have to go through the film itself to find its blocks */
+static int cmp_pic(const void *a, const void *b) {
+  const Point *x = a, *y = b;
+  return x->num != y->num ? (x->num < y->num ? -1 : 1) : cmp_pt(a, b);
+}
+static void pic_drop(MkvSession *s, PicBlock *b) {
+  s->picBytes -= b->n;
+  free(b->b);
+  *b = (PicBlock){ 0 };
+}
+/* num: the track, 0 none (under mu) */
+static void pic_choose(MkvSession *s, int num) {
+  if (num == s->picSel)
+    return;
+  for (int i = 0; i < s->picN; i++)
+    free(s->pb[i].b);
+  free(s->pb);
+  s->pb = NULL;
+  s->picBytes = 0;
+  s->picGen++;
+  s->picSel = s->picN = s->picAt = s->picGot = s->picBad = 0;
+  s->picRead = 4 * PIC_READ_MIN;
+  int n = 0;
+  for (int i = 0; i < s->npic && num; i++)
+    if (s->pic[i].num == num && !n++)
+      s->picAt = i;
+  s->pb = n ? calloc((size_t)n, sizeof *s->pb) : NULL;
+  if (s->pb) {
+    s->picSel = num;
+    s->picN = n;
+  }
+}
+static Track *pic_track(MkvSession *s, int n) { /* the file's subtitle track n when it is one of pictures */
+  for (int k = 0; k < s->info.ntr; k++)
+    if (s->info.tr[k].type == 17 && s->info.tr[k].n == n)
+      return s->info.tr[k].kind == 3 ? &s->info.tr[k] : NULL;
+  return NULL;
+}
+/* the index is read: the pictures' places go to a list of their own, and a track that has none is not offered (under
+   mu) */
+static void pic_points(MkvSession *s) {
+  Info *f = &s->info;
+  unsigned char pics[256] = { 0 }; /* by track number (load_cues keeps none above 255) */
+  int left = 0, n = 0;
+  for (int k = 0; k < f->ntr; k++)
+    if (f->tr[k].type == 17 && f->tr[k].kind == 3 && f->tr[k].num > 0 && f->tr[k].num < 256)
+      pics[f->tr[k].num] = 1;
+  for (int i = 0; i < f->npts; i++)
+    n += pics[f->pts[i].num];
+  s->pic = n ? malloc((size_t)n * sizeof *s->pic) : NULL;
+  for (int i = 0; i < f->npts; i++) {
+    const Point p = f->pts[i];
+    if (!pics[p.num])
+      f->pts[left++] = p;
+    else if (s->pic && p.rel >= 0 && p.rel < 1 << 30 && p.cl < LLONG_MAX / 2)
+      s->pic[s->npic++] = p;
+  }
+  f->npts = left;
+  if (s->npic)
+    qsort(s->pic, (size_t)s->npic, sizeof *s->pic, cmp_pic);
+  s->picAny = 0;
+  for (int k = 0; k < f->ntr; k++) {
+    Track *t = &f->tr[k];
+    if (t->kind != 3)
+      continue;
+    int has = 0;
+    for (int i = 0; i < s->npic && !has; i++)
+      has = s->pic[i].num == t->num;
+    if (!has)
+      t->kind = 0;
+    s->picAny |= has;
+    if (has && t->n == s->wantN)
+      pic_choose(s, t->num);
+  }
+}
+/* the last block of the chosen track at or before t, -1 none */
+static int pic_index(const MkvSession *s, double t) {
+  int a = 0, z = s->picN;
+  while (a < z) {
+    int m = (a + z) / 2;
+    if (s->pic[s->picAt + m].t <= t)
+      a = m + 1;
+    else
+      z = m;
+  }
+  return a - 1;
+}
+/* where the decoder begins to show block i. *miss: the nearest one on the way there that is not read yet, -1 none */
+static int pic_from(const MkvSession *s, int i, int *miss) {
+  *miss = -1;
+  for (int j = i;; j--) {
+    const PicBlock *b = &s->pb[j];
+    if (b->state < PIC_HERE)
+      *miss = j;
+    if (b->state < PIC_HERE || (b->state == PIC_HERE && (b->alone == 1 || (!b->alone && !b->objects && j == i))) ||
+        !j || i - j >= PIC_CHAIN)
+      return j;
+  }
+}
+/* lets go of the blocks far from the playhead (under mu) */
+static void pic_prune(MkvSession *s) {
+  if (!s->picN)
+    return;
+  double now = pic_pos(s);
+  int a = pic_index(s, now), miss, keep = a < 0 ? 0 : pic_from(s, a, &miss);
+  for (int i = 0; i < s->picN; i++) {
+    double t = s->pic[s->picAt + i].t;
+    if (s->pb[i].state == PIC_HERE && ((i < keep && t < now - PIC_BEHIND_S) || t > now + PIC_AHEAD_S + 30))
+      pic_drop(s, &s->pb[i]);
+  }
+}
+/* the next block to read (under mu): what shows now, then what comes; -1 none */
+static int pic_pick(MkvSession *s, int *urgent) {
+  if (!s->picN)
+    return -1;
+  double now = pic_pos(s), hi = now + PIC_AHEAD_S;
+  if (s->p2p && s->buffered >= 0)
+    hi = now + fmin(PIC_AHEAD_S, s->buffered + P2P_MIN_AHEAD_S); /* (as pick) */
+  int a = pic_index(s, now), miss = -1;
+  *urgent = 1;
+  if (a >= 0)
+    pic_from(s, a, &miss);
+  for (int i = a + 1; miss < 0 && i < s->picN && s->pic[s->picAt + i].t <= hi; i++) {
+    *urgent = s->pic[s->picAt + i].t < now + 10;
+    pic_from(s, i, &miss);
+  }
+  if (miss < 0 || s->picBytes < PIC_KEEP)
+    return miss;
+  pic_prune(s);
+  if (s->picBytes < PIC_KEEP)
+    return miss;
+  if (*urgent) /* (sets as large as no disc has them: what shows here is given up, not waited for) */
+    s->pb[miss].state = PIC_LOST;
+  return -1;
+}
+static int pic_fetch(MkvSession *s, int i, unsigned gen) {
+  lock(s);
+  if (gen != s->picGen) { /* (another track, or none, was chosen since this one was picked: its list is gone) */
+    unlock(s);
+    return 0;
+  }
+  Point p = s->pic[s->picAt + i];
+  const PicBlock *was = i ? &s->pb[i - 1] : NULL;
+  long first = was && was->state == PIC_HERE && was->objects ? PIC_CLEAR_BYTES : s->picRead;
+  const Track *t = NULL;
+  for (int k = 0; k < s->info.ntr && !t; k++)
+    if (s->info.tr[k].kind == 3 && s->info.tr[k].num == p.num)
+      t = &s->info.tr[k];
+  s->pb[i].state = PIC_READING;
+  unlock(s);
+  unsigned char *b, *set = NULL;
+  long n, len = 0, off, size = 0;
+  Block k;
+  long long start = p.cl + 5 + p.rel; /* (as fetch_group: the Cluster's header may be 5 to 12 bytes long) */
+  int e = subtitle_range(s, start, first, &b, &n);
+  if (!e && t && find_block(s, b, n, 0, p.num, &off, &k)) {
+    if (k.len < 0 && k.total <= PAYLOAD_MAX) {
+      long total = k.total;
+      free(b);
+      k.len = 0;
+      e = subtitle_range(s, start + off, total, &b, &n); /* (its beginning is at hand: only the rest is asked for) */
+      if (!e && !read_block(b, n, 0, p.num, &k))
+        k.len = 0;
+    }
+    if (!e && k.len > 0 && k.payload) {
+      size = k.len;
+      set = decode_payload(t, k.payload, k.plen, &len);
+    }
+  }
+  free(b);
+  lock(s);
+  if (gen == s->picGen) {
+    PicBlock *o = &s->pb[i];
+    o->state = PIC_WANTED;
+    if (set) {
+      int objects;
+      o->alone = (signed char)pgs_peek(set, len, &objects);
+      o->objects = (unsigned char)objects;
+      o->state = PIC_HERE;
+      o->b = set;
+      o->n = len;
+      s->picBytes += len;
+      s->picGot++;
+      set = NULL;
+      if (objects) { /* about what a picture of this track takes */
+        s->picRead = (int)((s->picRead * 3L + size + size / 4) / 4);
+        s->picRead = s->picRead < PIC_READ_MIN ? PIC_READ_MIN : s->picRead > PIC_READ_MAX ? PIC_READ_MAX : s->picRead;
+      }
+    } else if (!e && ++o->tries > 2) {
+      o->state = PIC_LOST;
+      s->picBad++;
+    }
+  }
+  unlock(s);
+  free(set);
+  return e;
+}
+int mkv_picture_at(MkvSession *s, int n, double t, MkvPictureAt *out) {
+  *out = (MkvPictureAt){ -1, -1, -1, 0 };
+  if (!s)
+    return -1;
+  lock(s);
+  const Track *tr = pic_track(s, n);
+  int r = -1;
+  if (tr && s->picN && tr->num == s->picSel && s->state == MKV_HARVESTING) {
+    int i = pic_index(s, t), miss = -1;
+    out->i = i;
+    if (i >= 0) {
+      out->from = pic_from(s, i, &miss);
+      out->s = s->pic[s->picAt + i].t;
+    }
+    out->e = i + 1 < s->picN ? s->pic[s->picAt + i + 1].t : 1e12;
+    r = miss < 0;
+  }
+  unlock(s);
+  return r;
+}
+unsigned char *mkv_picture_block(MkvSession *s, int n, int i, long *len) {
+  unsigned char *c = NULL;
+  lock(s);
+  const Track *tr = pic_track(s, n);
+  if (tr && tr->num == s->picSel && i >= 0 && i < s->picN && s->pb[i].state == PIC_HERE) {
+    *len = s->pb[i].n;
+    c = malloc((size_t)*len + 1);
+    if (c)
+      memcpy(c, s->pb[i].b, (size_t)*len);
+  }
+  unlock(s);
+  return c;
+}
+/* mkv_track_status for the chosen track of pictures (under mu): ready once what shows now and in the next 2 s is read
+ */
+static int pic_status(MkvSession *s, const Track *t) {
+  if (t->num != s->picSel)
+    return -1;
+  if (s->picBad > 4 && !s->picGot)
+    return -1; /* (none of its blocks is where the index says) */
+  double now = pic_pos(s);
+  int a = pic_index(s, now), miss = -1;
+  if (a >= 0)
+    pic_from(s, a, &miss);
+  for (int i = a + 1; miss < 0 && i < s->picN && s->pic[s->picAt + i].t <= now + 2; i++)
+    pic_from(s, i, &miss);
+  return miss < 0;
 }
 
 /* ---- scan mode (no index for a text track, or none at all) ---- */
@@ -2458,10 +2744,11 @@ static int probe(MkvSession *s) {
       continue;
     t->n = sub++;
     const char *c = t->codec;
-    t->kind = t->encrypted                                                                               ? 0
-              : (!strcmp(c, "S_TEXT/UTF8") || !strcmp(c, "S_TEXT/ASCII") || !strcmp(c, "S_TEXT/WEBVTT")) ? 1
-              : (!strcmp(c, "S_TEXT/ASS") || !strcmp(c, "S_TEXT/SSA") || !strcmp(c, "S_ASS") || !strcmp(c, "S_SSA"))
-                  ? 2
+    t->kind = t->encrypted                                                                                           ? 0
+              : (!strcmp(c, "S_TEXT/UTF8") || !strcmp(c, "S_TEXT/ASCII") || !strcmp(c, "S_TEXT/WEBVTT"))             ? 1
+              : (!strcmp(c, "S_TEXT/ASS") || !strcmp(c, "S_TEXT/SSA") || !strcmp(c, "S_ASS") || !strcmp(c, "S_SSA")) ? 2
+              : SB_PICTURE_SUBS && !strcmp(c, "S_HDMV/PGS") && (!t->hasComp || t->compAlgo == 0 || t->compAlgo == 3)
+                  ? 3
                   : 0;
   }
   return NR_OK;
@@ -2682,6 +2969,8 @@ static void session_free(MkvSession *s) {
   free(s->tries);
   free(s->scanned);
   free(s->seen);
+  pic_choose(s, 0);
+  free(s->pic);
   free(s->window);
   net_range_free(s->net);
   pthread_mutex_destroy(&s->mu);
@@ -2720,6 +3009,10 @@ static void *session_main(void *arg) {
     Track *t = &s->info.tr[k];
     if (t->type != 17 || !t->kind || s->nts >= 64)
       continue;
+    if (t->kind == 3) {
+      s->picAny = 1;
+      continue;
+    }
     if (ts_of(s, t->num)) {
       t->kind = 0; /* a TrackNumber used twice (never in a valid file): its points would be copied twice into s->all */
       continue;
@@ -2744,7 +3037,7 @@ static void *session_main(void *arg) {
   }
   s->listed = 1; /* the tracks can be listed and chosen now: their lines follow once the index is read */
   unlock(s);
-  if (!any) {
+  if (!any && !s->picAny) {
     read_chapters(s);
     classify_index(s);
     fallback(s, "notext");
@@ -2767,6 +3060,13 @@ static void *session_main(void *arg) {
     goto out;
   }
   lock(s);
+  if (s->picAny)
+    pic_points(s);
+  if (!any && !s->picAny) {
+    unlock(s);
+    fallback(s, "notext");
+    goto out;
+  }
   s->nall = 0;
   s->all = malloc((s->info.npts + 1) * sizeof *s->all);
   s->status = calloc(s->info.npts + 1, 1);
@@ -2800,6 +3100,8 @@ static void *session_main(void *arg) {
   unlock(s);
   fprintf(stderr, "[mkv] %d text track(s), %d index points%s\n", s->nts, s->nall,
           s->hasScan ? ", scanning near the playhead for the rest" : "");
+  if (s->npic)
+    fprintf(stderr, "[mkv] tracks of pictures: %d index points\n", s->npic);
   int g[96];
   while (!s->dead) {
     lock(s);
@@ -2812,7 +3114,41 @@ static void *session_main(void *arg) {
       continue;
     }
     lock(s);
-    int urgent = 0, i = pick(s, &urgent);
+    int urgent = 0, i = pic_pick(s, &urgent);
+    unsigned gen = s->picGen;
+    unlock(s);
+    if (i >= 0) { /* the pictures of the track being watched come before the lines of the others */
+      double rw = rate_wait(s->sent, &s->nsent, urgent ? RATE_URGENT : RATE);
+      if (rw > 0) {
+        wait_for(s, rw);
+        continue;
+      }
+      sent_push(s->sent, &s->nsent);
+      s->urgentRead = urgent;
+      e = pic_fetch(s, i, gen);
+      s->urgentRead = 0;
+      if (s->dead)
+        break;
+      lock(s);
+      int gone = 0;
+      if (e) { /* (as for the lines, below) */
+        gone = ++s->fails > 6 && (e == NR_NORANGE || e == NR_HTTP);
+        s->backoffMs =
+            e == NR_BUSY ? fmin(60000, fmax(10000, s->backoffMs * 2)) : fmin(8000, fmax(500, s->backoffMs * 2));
+        s->backoffUntil = mono() + s->backoffMs / 1000;
+      } else {
+        s->fails = 0;
+        s->backoffMs = 0;
+      }
+      unlock(s);
+      if (gone) {
+        fallback(s, errname(e));
+        break;
+      }
+      continue;
+    }
+    lock(s);
+    i = pick(s, &urgent);
     unlock(s);
     if (i < 0) {
       lock(s);
@@ -3020,7 +3356,8 @@ int mkv_tracks(MkvSession *s, MkvTrack *out, int max) {
         o->def = t->def;
         o->forced = t->forced;
         o->sdh = t->sdh;
-        o->text = t->kind != 0;
+        o->text = t->kind == 1 || t->kind == 2;
+        o->picture = t->kind != 3 ? 0 : s->state == MKV_HARVESTING ? 1 : -1;
       }
       n++;
     }
@@ -3036,7 +3373,19 @@ void mkv_select(MkvSession *s, int n) {
   s->wantN = n;
   TState *t = n >= 0 ? ts_by_n(s, n) : NULL;
   s->sel = t ? t->tr->num : -1;
+  const Track *p = n >= 0 ? pic_track(s, n) : NULL;
+  pic_choose(s, p ? p->num : 0);
   pthread_cond_signal(&s->cv);
+  unlock(s);
+}
+void mkv_picture_delay(MkvSession *s, double d) {
+  if (!s)
+    return;
+  lock(s);
+  if (d != s->picDelay) {
+    s->picDelay = d;
+    pthread_cond_signal(&s->cv);
+  }
   unlock(s);
 }
 void mkv_set_pos(MkvSession *s, double t, double buffered) {
@@ -3251,8 +3600,11 @@ int mkv_track_status(MkvSession *s, int n) {
   lock(s);
   int r = 0;
   TState *t = ts_by_n(s, n);
+  const Track *pt = pic_track(s, n);
   if (s->state == MKV_FALLBACK)
     r = -1;
+  else if (s->listed && pt)
+    r = s->state == MKV_HARVESTING ? pic_status(s, pt) : 0;
   else if (s->listed && !t)
     r = -1; /* not a text track */
   else if (t && s->state == MKV_HARVESTING) {

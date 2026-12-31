@@ -3,6 +3,7 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_SEEK_PREVIEW 1
+#define SB_PICTURE_SUBS 1 /* (the TV's, previewed) */
 #define SB_PKG_KIND "_arm.ipk"
 #ifdef __APPLE__
 #define SB_DL_SUFFIX ".dylib"

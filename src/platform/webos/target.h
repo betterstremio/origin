@@ -3,6 +3,7 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_NATIVE_TEXT_FIRST 1
+#define SB_PICTURE_SUBS 1 /* the player shows no subtitles made of pictures: core/pgs.h does, from the file */
 #define SB_SEEK_PREVIEW 1
 #define SB_PKG_KIND "_arm.ipk"
 #define SB_MIGRATE_WEBOS 1 /* first run: import the old app id's data (core/migrate.c) */
