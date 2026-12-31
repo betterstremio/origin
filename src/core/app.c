@@ -124,7 +124,7 @@ void app_play_from_start(const Item *it) {
   p.it = *it;
   if (strcmp(vid, it->id))
     snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid);
-  p.openStreams = 1;
+  p.openStreams = p.reopenStreams = p.fromStart = 1;
   app_go(SCR_DETAIL, &p, 0);
 }
 static Scr backStack[8];

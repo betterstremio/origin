@@ -47,6 +47,7 @@ typedef struct {
   Item it;
   int openStreams;
   int reopenStreams;
+  int fromStart; /* with openStreams: what is picked begins at 0, not at the saved place */
   int similar; /* a phone: the page opens at its Similar row (app_go) */
 } DetailParams;
 
