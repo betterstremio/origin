@@ -51,6 +51,13 @@ int main(void) {
   assert(fuller_sub(es, (int[]){ -1, 2842, 3000, 9000 }, 4, 0) == -1);
   assert(fuller_sub(es, (int[]){ 14, -1, 3000, -1 }, 4, 0) == -1);
   assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, -1) == -1);
+  assert(fuller_sub(es, (int[]){ 380, 4200, 3000, 9000 }, 4, 0) == -1); /* (380 lines are a dialogue) */
+  static const char *const other[] = { "Signs & Songs", "Karaoke", "Kommentar", "Spanish [Forced]" };
+  for (size_t i = 0; i < sizeof other / sizeof *other; i++) {
+    snprintf(es[1].name, sizeof es[1].name, "%s", other[i]);
+    assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, 0) == -1);
+  }
+  es[1].name[0] = 0;
   es[1].forced = 1;
   assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, 0) == -1);
   char buf[64];

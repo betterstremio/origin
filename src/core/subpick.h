@@ -33,24 +33,29 @@ static inline const VidTrack *file_first_track(const VidTrack *tracks, int n, co
   const char *fallback = subs_lang_fallback(want);
   return exact || !fallback ? exact : find_embedded_sub(tracks, n, fallback);
 }
-static inline int sub_named_comment(const char *name) {
+/* a track whose name says that it is not the dialogue */
+static inline int sub_named_other(const char *name) {
+  static const char *const W[] = { "comment", "coment", "kommentar", "sign", "song", "karaoke", "forced", "lyric" };
   for (; *name; name++)
-    if (!strncasecmp(name, "comment", 7) || !strncasecmp(name, "coment", 6))
-      return 1;
+    for (size_t i = 0; i < sizeof W / sizeof *W; i++)
+      if (!strncasecmp(name, W[i], strlen(W[i])))
+        return 1;
   return 0;
 }
 /* A track the app chose may turn out to hold only the signs, with nothing in the file that says so (no "forced" flag,
    no name): two Spanish tracks, one of 14 lines and one of 2,842. lines[i]: how many track i has, -1 not known. The
    place of the fullest track in the same language when the chosen one (cur) has under a quarter of its lines, else -1.
-   A commentary is no replacement */
+   One with SUB_SIGNS_MOST lines or more is no track of signs: a styled track beside the dialogue can have thousands for
+   its karaoke. Nor is a commentary, or one named as signs or songs, a replacement */
 #define SUB_FULL_LINES 100
+#define SUB_SIGNS_MOST 200
 static inline int fuller_sub(const VidTrack *tracks, const int *lines, int n, int cur) {
   int best = -1;
-  if (cur < 0 || cur >= n || lines[cur] < 0 || tracks[cur].forced)
+  if (cur < 0 || cur >= n || lines[cur] < 0 || lines[cur] >= SUB_SIGNS_MOST || tracks[cur].forced)
     return -1;
   for (int i = 0; i < n; i++) {
     if (i == cur || tracks[i].forced || lines[i] < SUB_FULL_LINES || lines[cur] >= lines[i] / 4 ||
-        sub_named_comment(tracks[i].name))
+        sub_named_other(tracks[i].name))
       continue;
     const char *a = tracks[i].lang, *b = tracks[cur].lang;
     if (!*a || !strncasecmp(a, "und", 3))
