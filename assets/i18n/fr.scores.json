@@ -1,0 +1,21 @@
+{
+  "MDBList key": "Clé MDBList",
+  "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it": "Avec votre propre clé : notes de Letterboxd, MyAnimeList et d’autres. OK pour la changer",
+  "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key": "Notes de Letterboxd, MyAnimeList et d’autres. Ouvrez la page et collez votre clé",
+  "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone": "Notes de Letterboxd, MyAnimeList et d’autres. OK pour ajouter votre clé depuis votre téléphone",
+  "Remove the MDBList key": "Supprimer la clé MDBList",
+  "Scores from the other sources alone": "Seulement les notes des autres sources",
+  "Scores to show": "Notes à afficher",
+  "On a title's page. The ones a title does not have are left out": "Sur la page d’un titre. Celles qu’un titre n’a pas sont omises",
+  "Order of the scores": "Ordre des notes",
+  "Put them in the order you want": "Mettez-les dans l’ordre voulu",
+  "The MDBList key is gone": "La clé MDBList a été supprimée",
+  "Scores from MDBList": "Notes de MDBList",
+  "Paste your MDBList API key. It is free: sign in and find it at": "Collez votre clé API MDBList. Elle est gratuite : connectez-vous et trouvez-la sur",
+  "MDBList didn’t accept this key.": "MDBList n’a pas accepté cette clé.",
+  "The TV could not reach MDBList. Try again in a moment.": "La TV n’a pas pu joindre MDBList. Réessayez dans un instant.",
+  "The TV could not save the MDBList key.": "La TV n’a pas pu enregistrer la clé MDBList.",
+  "Open the page and paste your MDBList API key. Get one free at mdblist.com": "Ouvrez la page et collez votre clé API MDBList. Obtenez-en une gratuitement sur mdblist.com",
+  "Scan with your phone and paste your MDBList API key. Get one free at mdblist.com": "Scannez avec votre téléphone et collez votre clé API MDBList. Obtenez-en une gratuitement sur mdblist.com",
+  "Titles now show their scores from every source": "Les titres affichent maintenant leurs notes de toutes les sources"
+}

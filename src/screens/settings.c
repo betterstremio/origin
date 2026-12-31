@@ -53,6 +53,7 @@
 #include "core/usenet.h"
 #include "core/nntp.h"
 #include "core/trakt.h"
+#include "core/scores.h"
 #include "core/history.h"
 #include "screens/revpanel.h"
 #include "core/httpd.h"
@@ -266,6 +267,7 @@ static int filter_language_selected(const Setting *o, const char *code) {
 }
 static int home_ticked(int i);
 static int from_ticked(int i);
+static int score_ticked(int i);
 static int ordLift = -1; /* the lifted row of an order's page (orderPicker) */
 static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "__ordPick"))
@@ -274,6 +276,8 @@ static int choice_selected(const Setting *o, int i, const char *value) {
     return i > 0 && home_ticked(i - 1);
   if (!strcmp(o->k, "__fromTicks"))
     return from_ticked(i);
+  if (!strcmp(o->k, "__scoreTicks"))
+    return score_ticked(i);
   if (!strcmp(o->k, "subsFont")) { /* value: onest, atkinson, or system:<family> (cur_val) */
     if (!strncmp(value, "system:", 7))
       return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
@@ -529,9 +533,10 @@ static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the a
 static Setting catalogueS[2 + HOME_ADDON_MAX]; /* (the same of the Catalogue tab: the addon, the order; then each) */
 static Setting searchS[2]; /* where the results come from (with two sources or more), and their language */
 static Setting langS[2];
-/* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server, the Usenet provider, remove it;
+/* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, MDBList, remove it, the scores and their
+   order, streaming server, the Usenet provider, remove it;
    then the Live TV playlists, and the rows that add one, fetch them again) */
-static Setting keyS[9 + 2 * IPTV_MAX_LISTS + 4];
+static Setting keyS[13 + 2 * IPTV_MAX_LISTS + 4];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -843,6 +848,29 @@ static int is_from_ticks(const Setting *o) {
 static int from_ticked(int i) {
   return searchFrom[i].on;
 }
+/* Settings > Keys > Scores to show: a tick for each rating source, in the order they show (core/scores.c) */
+static int scoreAt[SC_N];
+static int is_score_ticks(const Setting *o) {
+  return !strcmp(o->k, "scoreTicks");
+}
+static int is_score_order(const Setting *o) {
+  return !strcmp(o->k, "scoreOrder");
+}
+static int score_ticked(int i) {
+  return scores_on(scoreAt[i]);
+}
+static void score_fill(const Setting *o) {
+  scores_order(scoreAt);
+  for (int i = 0; i < SC_N; i++)
+    tickOpts[i] = (Opt){ "", score_name(scoreAt[i]) };
+  set_s(&tickPicker, "__scoreTicks", T(o->lb), "", tickOpts, SC_N, "");
+  tickPicker.raw = 1;
+}
+static void score_toggle(int i) {
+  scores_on_set(scoreAt[i], !scores_on(scoreAt[i]));
+  sound_play(SND_TOGGLE);
+  S.dirty = 1;
+}
 static void from_fill(const Setting *o) {
   nsearchFrom = sb_search_from(searchFrom, HOME_ADDON_MAX);
   for (int i = 0; i < nsearchFrom; i++)
@@ -964,7 +992,7 @@ static int addon_opts(void) {
 }
 /* the user's own keys, added from the phone: TMDB (titles and descriptions in the app's language, its reviews) and
    Trakt (ratings, their spread, people's comments); Language points here */
-static int tmdbOn, traktOn;
+static int tmdbOn, traktOn, mdbOn;
 static int lang_opts(void) {
   tmdbOn = tmdb_has_key();
   if (tmdb_builtin())
@@ -1210,6 +1238,18 @@ static int keys_opts(void) {
                                        "OK to add a Trakt client id from your phone", "OK to add a Trakt client id"));
   if (traktOn && !trakt_builtin())
     set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
+  mdbOn = mdblist_has_key();
+  set_act(&keyS[n++], "__mdb", "MDBList key",
+          mdbOn          ? "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it"
+          : form_touch() ? "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key"
+                         : "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone");
+  if (mdbOn)
+    set_act(&keyS[n++], "__mdbOff", "Remove the MDBList key", "Scores from the other sources alone");
+  if (mdbOn || !form_touch()) { /* (a phone's page shows more than IMDb's only with the key) */
+    set_s(&keyS[n++], "scoreTicks", "Scores to show", "On a title's page. The ones a title does not have are left out",
+          HMORE, 1, "");
+    set_s(&keyS[n++], "scoreOrder", "Order of the scores", "Put them in the order you want", HMORE, 1, "");
+  }
   const char *server = store_get("lanStream", "");
   set_act(&keyS[n++], "__lanStream", "Streaming server",
           *server ? server : "Use a Stremio server on your local network for torrents");
@@ -1302,6 +1342,11 @@ static void on_trakt_card(int on, void *ud) {
   if (on)
     toast(T("Ratings and comments now come from Trakt too"), 2000, NULL);
 }
+static void on_mdb_card(int on, void *ud) {
+  (void)ud;
+  if (on != mdbOn)
+    relang();
+}
 /* About: the update rows (as the update stands now) and Share logs */
 static unsigned aboutSeen;
 static int about_opts(void) {
@@ -1386,12 +1431,12 @@ static unsigned usbSeen;
 /* Playback's rows as shown: the best stream first; the trailers' volume right under the trailers' switch while they are
    on, else not at all; Dolby Vision for Blu-ray copies only on a TV with Dolby Vision */
 static int iUsb = 5;
-/* An order's page (it takes the choices' place, zone 2): the ranking's six criteria, the addons of Addon priority, or
-   the rows of Home or of the Catalogue. OK
+/* An order's page (it takes the choices' place, zone 2): the ranking's six criteria, the addons of Addon priority, the
+   rating sources, or the rows of Home or of the Catalogue. OK
    lifts a row, Up/Down move it, OK or Back drops it (saved), Back with none lifted closes it; a tap lifts or drops, the
    arrows move it */
 static char tvList[9];
-enum { ORD_NONE, ORD_CRITERIA, ORD_ADDONS, ORD_HOME };
+enum { ORD_NONE, ORD_CRITERIA, ORD_ADDONS, ORD_HOME, ORD_SCORES };
 static int ordMode, ordN, ordIdx[ADDONS_MAX], ordOpen[ADDONS_MAX]; /* ordOpen: the order as last saved */
 static StreamAddon ordAds[ADDONS_MAX]; /* the page's own copy of the addons, as they were when it opened */
 static HomeRow ordHome[HOME_ORD_MAX]; /* (and of the rows of Home or of the Catalogue: ordPg) */
@@ -1418,7 +1463,10 @@ static void prio_refresh(void) {
   prioGen++;
 }
 static const char *ord_key_of(int mode) {
-  return mode == ORD_ADDONS ? "autoAddonOrder" : mode == ORD_HOME ? ordPg->order : "autoBestOrder";
+  return mode == ORD_ADDONS   ? "autoAddonOrder"
+         : mode == ORD_HOME   ? ordPg->order
+         : mode == ORD_SCORES ? "scoreOrder"
+                              : "autoBestOrder";
 }
 static void close_pick(void);
 static void play_layout(void);
@@ -1443,6 +1491,11 @@ static void ord_save(void) {
     ordGen = ordPg->gen;
     return;
   }
+  if (ordMode == ORD_SCORES) {
+    scores_order_set(ordIdx);
+    S.dirty = 1;
+    return;
+  }
   if (ordMode == ORD_ADDONS) {
     StreamAddon l[ADDONS_MAX];
     for (int i = 0; i < ordN; i++)
@@ -1462,17 +1515,19 @@ static void ord_save(void) {
   S.dirty = 1;
 }
 static void ord_fill(void) {
-  int n = 0, ads = ordMode == ORD_ADDONS, home = ordMode == ORD_HOME;
+  int n = 0, ads = ordMode == ORD_ADDONS, home = ordMode == ORD_HOME, sc = ordMode == ORD_SCORES;
   for (; n < ordN; n++)
     ordOpts[n] = ads    ? (Opt){ "", ordAds[ordIdx[n]].name }
                  : home ? (Opt){ "", ordHome[ordIdx[n]].title }
+                 : sc   ? (Opt){ "", score_name(ordIdx[n]) }
                         : (Opt){ ORDC[ordIdx[n]].id, ORDC[ordIdx[n]].lb };
   ordOpts[n++] = (Opt){ "__reset", "Reset to default order" };
-  if (!ads && !home && rank_custom())
+  if (!ads && !home && !sc && rank_custom())
     ordOpts[n++] = (Opt){ "__off", "Turn off advanced ranking" };
   set_s(&orderPicker, "__ordPick",
         ads    ? "Addon priority"
         : home ? "Order of the rows"
+        : sc   ? "Order of the scores"
                : "Advanced ranking",
         "", ordOpts, n, "");
 }
@@ -1494,6 +1549,9 @@ static void ord_open(int mode) {
     memcpy(ordHome, ordPg->ord, sizeof ordHome);
     for (int i = 0; i < ordN; i++)
       ordIdx[i] = i;
+  } else if (mode == ORD_SCORES) {
+    ordN = SC_N;
+    scores_order(ordIdx);
   } else {
     const char *rk = store_get("autoBestRank", "picture");
     ordN = 6;
@@ -1610,6 +1668,9 @@ static int ord_key(int k) {
         rows_changed(ordPg);
         rows_refresh();
         ord_open(ORD_HOME);
+      } else if (ordMode == ORD_SCORES) {
+        scores_order_set(NULL);
+        ord_open(ORD_SCORES);
       } else if (ordMode == ORD_ADDONS) {
         sb_addon_prio_set(NULL, 0);
         ord_open(ORD_ADDONS);
@@ -2333,7 +2394,7 @@ static const char *cur_val(const Setting *o) {
   const RowsPage *rp = rows_addon_row(o);
   if (rp)
     return sb_home_addon(rp->at);
-  if (rows_order_row(o) || rows_ticks_row(o) || is_from_ticks(o))
+  if (rows_order_row(o) || rows_ticks_row(o) || is_from_ticks(o) || is_score_ticks(o) || is_score_order(o))
     return "";
   if (!strcmp(o->k, "autoAddonOrder"))
     return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
@@ -2388,11 +2449,20 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     snprintf(buf, cap, "%d", rp->ordN);
     return buf;
   }
-  if ((rp = rows_ticks_row(o)) || is_from_ticks(o)) {
+  if (is_score_order(o)) { /* the first ones */
+    int l[SC_N];
+    scores_order(l);
+    snprintf(buf, cap, "%s, %s\xe2\x80\xa6", score_name(l[0]), score_name(l[1]));
+    return buf;
+  }
+  if ((rp = rows_ticks_row(o)) || is_from_ticks(o) || is_score_ticks(o)) {
     char a[12], b[12];
     int all = nsearchFrom, on = 0;
     if (rp)
       on = rows_shown_of(rp, o->k + strlen(rp->ticks), &all);
+    else if (is_score_ticks(o))
+      for (all = 0; all < SC_N; all++)
+        on += scores_on(all);
     else
       for (int i = 0; i < nsearchFrom; i++)
         on += from_ticked(i);
@@ -3521,7 +3591,9 @@ static const Setting *pick_setting(void) {
     return &tvPicker;
   if (ordMode)
     return &orderPicker;
-  if ((rows_ticks_row(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx])) && tickPicker.nopts)
+  if ((rows_ticks_row(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx]) ||
+       is_score_ticks(&cats[S.cat].opts[S.idx])) &&
+      tickPicker.nopts)
     return &tickPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
   if (is_font_row(o) && fontPicker.nopts)
@@ -3813,10 +3885,14 @@ static void open_pick(void) {
     ord_open(ORD_HOME);
   } else if (!strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder"))
     ord_open(!strcmp(o->k, "autoAddonOrder") ? ORD_ADDONS : ORD_CRITERIA);
+  else if (is_score_order(o))
+    ord_open(ORD_SCORES);
   if (rows_ticks_row(o))
     tick_fill(o);
   if (is_from_ticks(o))
     from_fill(o);
+  if (is_score_ticks(o))
+    score_fill(o);
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
@@ -3928,6 +4004,8 @@ static int key(int k) {
       if (o == &tickPicker) { /* ticks: the page stays */
         if (is_from_ticks(&cats[S.cat].opts[S.idx]))
           from_toggle(S.pick);
+        else if (is_score_ticks(&cats[S.cat].opts[S.idx]))
+          score_toggle(S.pick);
         else
           tick_toggle(S.pick);
         return 1;
@@ -4039,7 +4117,7 @@ static int key(int k) {
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op &&
              (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || rows_order_row(op) ||
-              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op))) {
+              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op) || is_score_ticks(op) || is_score_order(op))) {
     if (k == K_RIGHT)
       open_pick();
     else
@@ -4165,6 +4243,16 @@ static int key(int k) {
       }
       if (!strcmp(op->k, "__trakt")) {
         qrcard_show_trakt(on_trakt_card, NULL);
+        return 1;
+      }
+      if (!strcmp(op->k, "__mdb")) {
+        qrcard_show_mdblist(on_mdb_card, NULL);
+        return 1;
+      }
+      if (!strcmp(op->k, "__mdbOff")) {
+        mdblist_key_clear();
+        relang();
+        toast(T("The MDBList key is gone"), 2000, NULL);
         return 1;
       }
       if (!strcmp(op->k, "__traktOff")) {

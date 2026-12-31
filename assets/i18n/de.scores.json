@@ -1,0 +1,21 @@
+{
+  "MDBList key": "MDBList-Schlüssel",
+  "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it": "Mit deinem eigenen Schlüssel: Wertungen von Letterboxd, MyAnimeList und mehr. OK zum Ändern",
+  "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key": "Wertungen von Letterboxd, MyAnimeList und mehr. Öffne die Seite und füge deinen Schlüssel ein",
+  "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone": "Wertungen von Letterboxd, MyAnimeList und mehr. OK, um deinen Schlüssel vom Handy hinzuzufügen",
+  "Remove the MDBList key": "MDBList-Schlüssel entfernen",
+  "Scores from the other sources alone": "Nur die Wertungen der anderen Quellen",
+  "Scores to show": "Angezeigte Wertungen",
+  "On a title's page. The ones a title does not have are left out": "Auf der Seite eines Titels. Was ein Titel nicht hat, wird weggelassen",
+  "Order of the scores": "Reihenfolge der Wertungen",
+  "Put them in the order you want": "Bring sie in die gewünschte Reihenfolge",
+  "The MDBList key is gone": "Der MDBList-Schlüssel ist entfernt",
+  "Scores from MDBList": "Wertungen von MDBList",
+  "Paste your MDBList API key. It is free: sign in and find it at": "Füge deinen MDBList-API-Schlüssel ein. Er ist kostenlos: Melde dich an, du findest ihn unter",
+  "MDBList didn’t accept this key.": "MDBList hat diesen Schlüssel nicht akzeptiert.",
+  "The TV could not reach MDBList. Try again in a moment.": "Der Fernseher konnte MDBList nicht erreichen. Versuche es gleich noch einmal.",
+  "The TV could not save the MDBList key.": "Der Fernseher konnte den MDBList-Schlüssel nicht speichern.",
+  "Open the page and paste your MDBList API key. Get one free at mdblist.com": "Öffne die Seite und füge deinen MDBList-API-Schlüssel ein. Kostenlos auf mdblist.com",
+  "Scan with your phone and paste your MDBList API key. Get one free at mdblist.com": "Scanne mit dem Handy und füge deinen MDBList-API-Schlüssel ein. Kostenlos auf mdblist.com",
+  "Titles now show their scores from every source": "Titel zeigen jetzt ihre Wertungen aus allen Quellen"
+}

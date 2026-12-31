@@ -41,7 +41,8 @@ static struct {
   char text[400];
 } typed;
 static unsigned hits;
-static int (*keyFn)(const char *key), (*traktFn)(const char *key), (*iptvFn)(const char *body);
+static int (*keyFn)(const char *key), (*traktFn)(const char *key), (*mdbFn)(const char *key),
+    (*iptvFn)(const char *body);
 
 /* the pages speak the app's language: its translations of these, taken when a screen asks for the server
    (the server thread never reads the dictionaries, which a language change rebuilds) */
@@ -73,6 +74,11 @@ static const char *PK[] = {
   "Trakt didn\xe2\x80\x99t accept this id.",
   "The TV could not reach Trakt. Try again in a moment.",
   "The TV could not save the Trakt Client ID.",
+  "Scores from MDBList",
+  "Paste your MDBList API key. It is free: sign in and find it at",
+  "MDBList didn\xe2\x80\x99t accept this key.",
+  "The TV could not reach MDBList. Try again in a moment.",
+  "The TV could not save the MDBList key.",
   "Live TV playlists",
   "Add a Live TV playlist",
   "Paste the link of your M3U playlist, or type your Xtream login. It stays on your TV.",
@@ -345,6 +351,31 @@ static void iptv_page(Buf *b) {
       "document.getElementById(\"c\").onclick=function(){send(\"xtream\\n\"+v(\"n\")+\"\\n\"+v(\"h\")+\"\\n\"+v(\"x\")+\"\\n\"+document.getElementById(\"w\").value);};"
       "</script></body></html>");
 }
+/* the rest of a key's page: where it is pasted, Save, and how that went */
+static void key_form(Buf *b, const char *what, const char *unreached, const char *unsaved, const char *refused) {
+  b_s(b, "<input id=\"k\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
+  hx(b, pt(what));
+  b_s(b, "\"><button id=\"b\">");
+  hx(b, pt("Save"));
+  b_s(b,
+      "</button><small id=\"s\"></small><script>"
+      "var k=document.getElementById(\"k\"),s=document.getElementById(\"s\");document.getElementById(\"b\").onclick=function(){s.textContent=");
+  js(b, pt("Checking\xe2\x80\xa6"));
+  b_s(b,
+      ";var x=new XMLHttpRequest();"
+      "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
+  js(b, pt("Saved. You can close this page."));
+  b_s(b, ":x.status===503?");
+  js(b, pt(unreached));
+  b_s(b, ":x.status===507?");
+  js(b, pt(unsaved));
+  b_s(b, ":");
+  js(b, pt(refused));
+  b_s(b, ";};"
+         "x.onerror=function(){s.textContent=");
+  js(b, pt("Can\xe2\x80\x99t reach the TV"));
+  b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
+}
 static void trakt_page(Buf *b) {
   head(b, pt("Ratings and reviews"));
   b_s(b, "<h1>");
@@ -362,28 +393,21 @@ static void trakt_page(Buf *b) {
   b_s(b, " ");
   hx(b, pt("It stays on your TV."));
   b_s(b, "</p>");
-  b_s(b, "<input id=\"k\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
-  hx(b, pt("Client ID"));
-  b_s(b, "\"><button id=\"b\">");
-  hx(b, pt("Save"));
+  key_form(b, "Client ID", "The TV could not reach Trakt. Try again in a moment.",
+           "The TV could not save the Trakt Client ID.", "Trakt didn\xe2\x80\x99t accept this id.");
+}
+static void mdblist_page(Buf *b) {
+  head(b, pt("Scores from MDBList"));
+  b_s(b, "<h1>");
+  hx(b, pt("Scores from MDBList"));
+  b_s(b, "</h1><p>");
+  hx(b, pt("Paste your MDBList API key. It is free: sign in and find it at"));
   b_s(b,
-      "</button><small id=\"s\"></small><script>"
-      "var k=document.getElementById(\"k\"),s=document.getElementById(\"s\");document.getElementById(\"b\").onclick=function(){s.textContent=");
-  js(b, pt("Checking\xe2\x80\xa6"));
-  b_s(b,
-      ";var x=new XMLHttpRequest();"
-      "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
-  js(b, pt("Saved. You can close this page."));
-  b_s(b, ":x.status===503?");
-  js(b, pt("The TV could not reach Trakt. Try again in a moment."));
-  b_s(b, ":x.status===507?");
-  js(b, pt("The TV could not save the Trakt Client ID."));
-  b_s(b, ":");
-  js(b, pt("Trakt didn\xe2\x80\x99t accept this id."));
-  b_s(b, ";};"
-         "x.onerror=function(){s.textContent=");
-  js(b, pt("Can\xe2\x80\x99t reach the TV"));
-  b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
+      " <a href=\"https://mdblist.com/preferences/\" target=\"_blank\" rel=\"noopener\" dir=\"ltr\">mdblist.com/preferences</a>. ");
+  hx(b, pt("It stays on your TV."));
+  b_s(b, "</p>");
+  key_form(b, "API key", "The TV could not reach MDBList. Try again in a moment.",
+           "The TV could not save the MDBList key.", "MDBList didn\xe2\x80\x99t accept this key.");
 }
 
 /* Collections: paste an export or pick its file; it is checked here, and the main thread takes it in */
@@ -592,7 +616,8 @@ static void handle(int fd) {
   char *target = sp1 + 1, *q = strchr(target, '?');
   if (q)
     *q++ = 0;
-  /* /t/<token>, then nothing, /q, /tmdb, /tmdb/set, /trakt, /trakt/set, /iptv or /iptv/set */
+  /* /t/<token>, then nothing, /q, /tmdb, /tmdb/set, /trakt, /trakt/set, /mdblist, /mdblist/set, /iptv or
+     /iptv/set */
   const char *rest = NULL;
   if (!strncmp(target, "/t/", 3) && strlen(target) >= 19 && !strncmp(target + 3, tok, 16)) {
     rest = target + 19;
@@ -603,9 +628,9 @@ static void handle(int fd) {
       if (!on)
         rest = NULL;
     } else if (*rest && strcmp(rest, "/q") && strcmp(rest, "/tmdb") && strcmp(rest, "/tmdb/set") &&
-               strcmp(rest, "/trakt") && strcmp(rest, "/trakt/set") && strcmp(rest, "/iptv") &&
-               strcmp(rest, "/iptv/set") && strcmp(rest, "/collections") && strcmp(rest, "/collections/set") &&
-               strcmp(rest, "/collections/clear"))
+               strcmp(rest, "/trakt") && strcmp(rest, "/trakt/set") && strcmp(rest, "/mdblist") &&
+               strcmp(rest, "/mdblist/set") && strcmp(rest, "/iptv") && strcmp(rest, "/iptv/set") &&
+               strcmp(rest, "/collections") && strcmp(rest, "/collections/set") && strcmp(rest, "/collections/clear"))
       rest = NULL;
   }
   if (!rest && !post && !strcmp(target, "/logs")) {
@@ -614,7 +639,8 @@ static void handle(int fd) {
       rest = "/logs";
     pthread_mutex_unlock(&mu);
   } /* the log has a plain address too: the token changes at every launch, and a test script must find it by itself */
-  int keyPost = rest && (!strcmp(rest, "/tmdb/set") || !strcmp(rest, "/trakt/set") || !strcmp(rest, "/iptv/set"));
+  int keyPost = rest && (!strcmp(rest, "/tmdb/set") || !strcmp(rest, "/trakt/set") || !strcmp(rest, "/mdblist/set") ||
+                         !strcmp(rest, "/iptv/set"));
   if (!rest || post != (keyPost || !strcmp(rest, "/collections/set") || !strcmp(rest, "/collections/clear"))) {
     reply(fd, 404, NULL, NULL, 0);
     return;
@@ -641,7 +667,8 @@ static void handle(int fd) {
     free(txt);
     return;
   }
-  if (strcmp(rest, "/q") && strcmp(rest, "/tmdb/set") && strcmp(rest, "/trakt/set") && strcmp(rest, "/iptv/set")) {
+  if (strcmp(rest, "/q") && strcmp(rest, "/tmdb/set") && strcmp(rest, "/trakt/set") && strcmp(rest, "/mdblist/set") &&
+      strcmp(rest, "/iptv/set")) {
     pthread_mutex_lock(&mu);
     hits++;
     pthread_mutex_unlock(&mu);
@@ -670,7 +697,10 @@ static void handle(int fd) {
     }
     key[n] = 0;
     pthread_mutex_lock(&mu);
-    int (*fn)(const char *) = rest[1] == 'i' ? iptvFn : rest[1] == 't' && rest[2] == 'm' ? keyFn : traktFn;
+    int (*fn)(const char *) = rest[1] == 'i'                     ? iptvFn
+                              : rest[1] == 'm'                   ? mdbFn
+                              : rest[1] == 't' && rest[2] == 'm' ? keyFn
+                                                                 : traktFn;
     pthread_mutex_unlock(&mu);
     int r = fn ? fn(key) : 0;
     reply(fd, r > 0 ? 204 : r == -2 ? 507 : r < 0 ? 503 : 400, NULL, NULL, 0);
@@ -693,6 +723,8 @@ static void handle(int fd) {
     tmdb_page(&b);
   else if (!strcmp(rest, "/trakt"))
     trakt_page(&b);
+  else if (!strcmp(rest, "/mdblist"))
+    mdblist_page(&b);
   else if (!strcmp(rest, "/iptv"))
     iptv_page(&b);
   else if (!strcmp(rest, "/collections"))
@@ -953,6 +985,11 @@ void httpd_set_key_handler(int (*fn)(const char *key)) {
 void httpd_set_iptv_handler(int (*fn)(const char *body)) {
   pthread_mutex_lock(&mu);
   iptvFn = fn;
+  pthread_mutex_unlock(&mu);
+}
+void httpd_set_mdblist_handler(int (*fn)(const char *key)) {
+  pthread_mutex_lock(&mu);
+  mdbFn = fn;
   pthread_mutex_unlock(&mu);
 }
 void httpd_set_trakt_handler(int (*fn)(const char *key)) {

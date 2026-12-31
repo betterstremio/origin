@@ -83,17 +83,17 @@ static struct {
   char tag[64], chip[MAXSW][40], title[300], info[200], syn[1100], still[512], logo[512], spost[160];
   int logoOn, layLogo;
   int synN, synMax, nShown;
-  const RevTile *tiles[6];
+  const RevTile *tiles[SC_N];
   char scoreS[16], votesS[64], when[REV_MAXC][48];
   int pct[10], nl[REV_MAXC], more[REV_MAXC];
   float cy[REV_MAXC], ch[REV_MAXC], listH;
   QT cyA[REV_MAXC];
   int animN;
-  double tileAt[6];
+  double tileAt[SC_N];
   int tileN;
   double apAt[8];
   unsigned apSig[8];
-  char tileV[6][16]; /* when each part first had something to show (it fades in from then) */
+  char tileV[SC_N][16]; /* when each part first had something to show (it fades in from then) */
   int tab, ntab, layTab, vis[REV_MAXC], nvis;
   char tabSrc[4][12];
   int tabN[4];
@@ -518,11 +518,15 @@ static int key(int k) {
   return 1;
 }
 /* ---- the layout: strings and heights, made again when something they show changed ---- */
-static void tiles_pick(void) {
+static void tiles_pick(void) { /* the ones the viewer wants, in their order (the main score's source too) */
+  int o[SC_N];
+  scores_order(o);
   R.nShown = 0;
-  for (int i = 0; i < R.rv->ntiles && R.nShown < 6; i++)
-    R.tiles[R.nShown++] = &R.rv->tiles[i];
-} /* every source, the main score's too */
+  for (int k = 0; k < SC_N; k++)
+    for (int i = 0; scores_on(o[k]) && i < R.rv->ntiles; i++)
+      if (R.rv->tiles[i].src == o[k])
+        R.tiles[R.nShown++] = &R.rv->tiles[i];
+}
 static void layout(void) {
   unsigned lg = i18n_gen(), lv = lib_version();
   if (R.lay && R.rvVer == R.rv->ver && R.lg == lg && R.lv == lv && R.layExp == R.expanded && R.laySel == R.sel &&
@@ -865,17 +869,12 @@ static float chip(float x, float y, const char *s, float f, int cur, int rtl) { 
   return w;
 }
 /* ---- each source as itself: its badge, its colours, its score as a share of the most it gives ---- */
-static float share_of(const char *val) { /* "8.0" of 10, "85%" or a Metascore "78" of 100 */
-  float v = (float)atof(val);
-  size_t n = strlen(val);
-  if (n && val[n - 1] == '%')
-    return v / 100;
-  return strchr(val, '.') || v <= 10 ? v / 10 : v / 100;
-}
 static uint32_t verdict_col(const char *src, float k) { /* the colour each source gives a score of this share */
   if (!strcmp(src, "Rotten Tomatoes"))
     return k >= 0.6f ? RGB(250, 50, 10) : RGB(10, 200, 85);
-  if (!strcmp(src, "Metacritic"))
+  if (!strcmp(src, "Popcornmeter"))
+    return k >= 0.6f ? RGB(255, 196, 37) : RGB(120, 170, 90);
+  if (!strncmp(src, "Metacritic", 10)) /* (the critics' and the users') */
     return k >= 0.61f ? RGB(102, 204, 51) : k >= 0.4f ? RGB(255, 204, 51) : RGB(255, 64, 64);
   if (!strcmp(src, "IMDb"))
     return RGB(245, 197, 24);
@@ -883,6 +882,12 @@ static uint32_t verdict_col(const char *src, float k) { /* the colour each sourc
     return k >= 0.7f ? RGB(33, 208, 122) : k >= 0.4f ? RGB(210, 213, 49) : RGB(219, 35, 96);
   if (!strcmp(src, "Trakt"))
     return RGB(237, 34, 36);
+  if (!strcmp(src, "Letterboxd"))
+    return RGB(0, 224, 84);
+  if (!strcmp(src, "Roger Ebert"))
+    return RGB(214, 60, 48);
+  if (!strcmp(src, "MyAnimeList"))
+    return RGB(70, 110, 200);
   return ACC;
 }
 /* the source's mark, h high, its left edge at x (its right with rtl); the width taken */
@@ -922,9 +927,32 @@ float revpanel_badge(float x, float y, float h, const char *src, float k, int rt
     }
     return w;
   }
-  if (!strcmp(src, "Metacritic")) {
+  if (!strcmp(src, "Popcornmeter")) { /* a striped box with popcorn over it */
+    float bw = r * 1.1f, bh = r * 1.05f, x0 = cx - bw / 2, y0 = cy - r * 0.12f;
+    for (int i = 0; i < 4; i++)
+      gfx_circle(x0 + bw * (i + 0.5f) / 4, y0 - r * (i == 1 || i == 2 ? 0.34f : 0.14f), r * 0.28f, c);
+    gfx_rrect(x0, y0, bw, bh, r * 0.12f, WHITE_A(255));
+    for (int i = 0; i < 3; i++)
+      gfx_rrect(x0 + bw * (0.06f + 0.34f * i), y0, bw * 0.2f, bh, r * 0.06f, RGB(214, 40, 40));
+    return w;
+  }
+  if (!strcmp(src, "Letterboxd")) { /* its three dots, one over the next */
+    static const float X[3] = { -0.52f, 0.52f, 0 };
+    const uint32_t C[3] = { RGB(255, 128, 0), RGB(64, 188, 244), RGB(0, 224, 84) };
+    for (int i = 0; i < 3; i++)
+      gfx_circle(cx + X[i] * r, cy, r * 0.46f, C[i]);
+    return w;
+  }
+  if (!strcmp(src, "Roger Ebert") || !strcmp(src, "MyAnimeList")) { /* its letters on its colour */
+    const char *l = *src == 'R' ? "RE" : "MAL";
+    float px = h * (*src == 'R' ? 0.46f : 0.36f);
+    gfx_circle(cx, cy, r, *src == 'R' ? RGB(168, 32, 26) : RGB(46, 81, 162));
+    text_draw(l, cx, cy - text_line_height(px) / 2, px, 900, WHITE_A(255), -0.2f, 0, ALIGN_CENTER);
+    return w;
+  }
+  if (!strncmp(src, "Metacritic", 10)) { /* the critics' in yellow; the users' in white */
     gfx_circle(cx, cy, r, RGB(10, 10, 12));
-    gfx_ring(bx, y, w, h, r, h * 0.08f, RGB(255, 204, 51));
+    gfx_ring(bx, y, w, h, r, h * 0.08f, src[10] ? WHITE_A(230) : RGB(255, 204, 51));
     text_draw("m", cx, cy - text_line_height(h * 0.62f) / 2 - h * 0.04f, h * 0.62f, 900, WHITE_A(255), 0, 0,
               ALIGN_CENTER);
     return w;
@@ -939,7 +967,7 @@ float revpanel_badge(float x, float y, float h, const char *src, float k, int rt
   gfx_circle(cx, cy, r, c);
   return w;
 }
-static float badge_w(float h, const char *src) {
+float revpanel_badge_w(float h, const char *src) {
   if (!strcmp(src, "IMDb"))
     return text_width("IMDb", h * 0.5f, 900, -0.4f) + h * 0.5f;
   if (!strcmp(src, "TMDB"))
@@ -959,25 +987,23 @@ static void arc(float cx, float cy, float r, float th, float k, uint32_t c) {
 /* one source: its mark in a ring that fills to its score in the source's colour (g: how far, as it comes in), the
    score under it; d the ring's size, cx its middle */
 void revpanel_draw_ring_only(float cx, float y, float d, const char *src, const char *val, float g) {
-  float k = share_of(val);
-  k = k < 0 ? 0 : k > 1 ? 1 : k;
+  float k = score_share(src, val);
   uint32_t c = verdict_col(src, k);
   float r = d / 2, th = d * 0.07f, cy = y + r;
   gfx_circle(cx, cy, r - th, WHITE_A(14));
   gfx_ring(cx - r, cy - r, d, d, r, th, WHITE_A(30));
   arc(cx, cy, r - th / 2, th, k * g, c);
   float roundMark = strcmp(src, "IMDb") && strcmp(src, "TMDB"), in = d - 2 * th - 6,
-        bh = roundMark ? in * 0.78f : in * 0.42f, bw = badge_w(bh, src);
+        bh = roundMark ? in * 0.78f : in * 0.42f, bw = revpanel_badge_w(bh, src);
   if (bw > in) {
     bh *= in / bw;
-    bw = badge_w(bh, src);
+    bw = revpanel_badge_w(bh, src);
   } /* the mark as big as the ring lets it */
   revpanel_badge(cx - bw / 2, cy - bh / 2, bh, src, k, 0);
 }
 void revpanel_draw_ring(float cx, float y, float d, const char *src, const char *val, float g) {
   revpanel_draw_ring_only(cx, y, d, src, val, g);
-  float k = share_of(val);
-  k = k < 0 ? 0 : k > 1 ? 1 : k;
+  float k = score_share(src, val);
   uint32_t c = verdict_col(src, k);
   if (!strcmp(src, "Metacritic")) {
     float vw = text_width(val, 22, 900, 0) + 16, vh = 30;
@@ -1115,7 +1141,7 @@ float revpanel_draw_comment(float x, float y, float w, const RevComment *c, int 
       snprintf(f + l, sizeof f - l, "%s%s", l ? "  \xc2\xb7  " : "",
                c->replies == 1 ? T("1 reply") : T1("{n} replies", "n", n));
     }
-    float fy = by + lines * CM_LH + 10, bh = text_line_height(20) - 4, bw = badge_w(bh, c->from);
+    float fy = by + lines * CM_LH + 10, bh = text_line_height(20) - 4, bw = revpanel_badge_w(bh, c->from);
     revpanel_badge(tx, fy + 2, bh, c->from, 0.8f, rtl); /* where it was written */
     text_draw(f[0] ? f : c->from, rtl ? tx - bw - 10 : tx + bw + 10, fy, 20, 500, dim, 0, w - 42 - bw, al);
   }
@@ -1277,7 +1303,7 @@ static void draw_left(float x, float top, int rtl) {
   double now = app_now();
   {
     int k = 0;
-    for (int i = 0; i < R.nShown && i < 6; i++)
+    for (int i = 0; i < R.nShown; i++)
       if (strcmp(R.tileV[i], R.tiles[i]->val) || i >= R.tileN) {
         snprintf(R.tileV[i], sizeof R.tileV[i], "%s", R.tiles[i]->val);
         R.tileAt[i] = fmax(now, R.openAt + 0.3) + 0.08 * k++;
@@ -1285,11 +1311,13 @@ static void draw_left(float x, float top, int rtl) {
     if (R.nShown > R.tileN)
       R.tileN = R.nShown;
   } /* (a ring comes in, or fills again, only when its score is new) */
-  float cw = LW / (n < 5 ? 5 : n);
+  /* (more than fit at their size: all smaller, and the marks say whose they are) */
+  float cw = LW / (n < 5 ? 5 : n), d = cw - 12 < RING_D ? cw - 12 : RING_D;
+  int small = n > 6;
   for (int i = 0; i < n; i++) {
     float cx = rtl ? x + LW - cw * (i + 0.5f) : x + cw * (i + 0.5f);
     if (i >= R.nShown) {
-      ph_circle(cx, y + RING_D / 2, RING_D / 2);
+      ph_circle(cx, y + RING_D / 2, d / 2);
       continue;
     }
     float u = (float)((now - R.tileAt[i]) / 0.8);
@@ -1298,11 +1326,12 @@ static void draw_left(float x, float top, int rtl) {
     const RevTile *t = R.tiles[i];
     gfx_opacity_push(a);
     gfx_offset_push(0, 10 * (1 - quint(a)));
-    revpanel_draw_ring_only(cx, y, RING_D, t->src, t->val, quint(u));
-    text_draw(t->val, cx, y + RING_D + 6, 28, 800, WHITE_A(255), -0.4f, cw - 8, ALIGN_CENTER);
-    {
-      float np = text_width(t->src, 18, 600, 0) > cw - 6 ? 15 : 18;
-      text_draw(t->src, cx, y + RING_D + 6 + text_line_height(28), np, 600, WHITE_A(175), 0, cw - 4, ALIGN_CENTER);
+    const char *nm = score_name(t->src);
+    revpanel_draw_ring_only(cx, y + (RING_D - d) / 2, d, nm, t->val, quint(u));
+    text_draw(t->val, cx, y + RING_D + 6, small ? 24 : 28, 800, WHITE_A(255), -0.4f, cw - 4, ALIGN_CENTER);
+    if (!small) {
+      float np = text_width(nm, 18, 600, 0) > cw - 6 ? 15 : 18;
+      text_draw(nm, cx, y + RING_D + 6 + text_line_height(28), np, 600, WHITE_A(175), 0, cw - 4, ALIGN_CENTER);
     } /* (a long name a size down, whole) */
     gfx_offset_pop();
     gfx_opacity_pop();

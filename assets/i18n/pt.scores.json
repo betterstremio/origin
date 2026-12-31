@@ -1,0 +1,21 @@
+{
+  "MDBList key": "Chave do MDBList",
+  "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it": "Com a sua própria chave: notas do Letterboxd, MyAnimeList e mais. OK para a mudar",
+  "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key": "Notas do Letterboxd, MyAnimeList e mais. Abra a página e cole a sua chave",
+  "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone": "Notas do Letterboxd, MyAnimeList e mais. OK para adicionar a sua chave a partir do telemóvel",
+  "Remove the MDBList key": "Remover a chave do MDBList",
+  "Scores from the other sources alone": "Só as notas das outras fontes",
+  "Scores to show": "Notas a mostrar",
+  "On a title's page. The ones a title does not have are left out": "Na página de um título. As que um título não tem ficam de fora",
+  "Order of the scores": "Ordem das notas",
+  "Put them in the order you want": "Coloque-as na ordem que quiser",
+  "The MDBList key is gone": "A chave do MDBList foi removida",
+  "Scores from MDBList": "Notas do MDBList",
+  "Paste your MDBList API key. It is free: sign in and find it at": "Cole a sua chave API do MDBList. É grátis: inicie sessão e encontre-a em",
+  "MDBList didn’t accept this key.": "O MDBList não aceitou esta chave.",
+  "The TV could not reach MDBList. Try again in a moment.": "A TV não conseguiu ligar-se ao MDBList. Tente novamente daqui a pouco.",
+  "The TV could not save the MDBList key.": "A TV não conseguiu guardar a chave do MDBList.",
+  "Open the page and paste your MDBList API key. Get one free at mdblist.com": "Abra a página e cole a sua chave API do MDBList. Obtenha uma grátis em mdblist.com",
+  "Scan with your phone and paste your MDBList API key. Get one free at mdblist.com": "Digitalize com o telemóvel e cole a sua chave API do MDBList. Obtenha uma grátis em mdblist.com",
+  "Titles now show their scores from every source": "Os títulos mostram agora as notas de todas as fontes"
+}

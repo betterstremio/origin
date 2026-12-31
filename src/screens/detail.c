@@ -35,6 +35,7 @@
 #include "screens/confirmcard.h"
 #include "core/parental.h"
 #include "core/rating.h"
+#include "core/scores.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1100,18 +1101,19 @@ static void dc_check(void) {
     char ml[200];
     const char *rel = js_str(D.meta, "releaseInfo", js_str(D.meta, "year", ""));
     const char *rt = js_str(D.meta, "runtime", "");
-    const char *ir = js_str(D.meta, "imdbRating", "");
+    int im = scores_on(SC_IMDB); /* (Settings > Keys > Scores to show) */
+    const char *ir = im ? js_str(D.meta, "imdbRating", "") : "";
     char irb[16] = "";
     /* the rating as a number too (some addons send 7.5, not "7.5"), else the one the card had (its line from the
      * catalog) */
     {
       const cJSON *n = cJSON_GetObjectItemCaseSensitive(D.meta, "imdbRating");
-      if (cJSON_IsNumber(n) && n->valuedouble > 0) {
+      if (im && cJSON_IsNumber(n) && n->valuedouble > 0) {
         snprintf(irb, sizeof irb, "%.1f", n->valuedouble);
         ir = irb;
       }
     }
-    if (!*ir) {
+    if (im && !*ir) {
       const char *q = strstr(D.p.it.metaLine, "IMDb ");
       if (q) {
         q += 5;

@@ -1,4 +1,5 @@
 #include "core/reviews.h"
+#include "core/scores.h"
 #include "core/trakt.h"
 #include "core/i18n.h"
 #include "core/tmdb.h"
@@ -13,14 +14,7 @@
 #include <time.h>
 
 #define KEEP 12
-enum { SRC_META, SRC_WIKI, SRC_TRATE, SRC_TCOMM, SRC_FIND, SRC_MVOTE, SRC_MREV };
-enum {
-  RK_TRAKT = 0,
-  RK_TMDB,
-  RK_IMDB,
-  RK_RT,
-  RK_MC
-}; /* the sources' order in the tiles, and who gives the main score */
+enum { SRC_META, SRC_WIKI, SRC_TRATE, SRC_TCOMM, SRC_FIND, SRC_MVOTE, SRC_MREV, SRC_MDB };
 static Reviews kept[KEEP];
 static int keptNext;
 static unsigned gen;
@@ -62,30 +56,25 @@ static void sent(Reviews *r, unsigned id, Ask *a) {
 }
 
 /* ---- what came ---- */
-static void tile(Reviews *r, int rank, const char *src, const char *val) {
-  for (int i = 0; i < r->ntiles; i++)
-    if (r->tiles[i].rank == rank) {
-      snprintf(r->tiles[i].val, sizeof r->tiles[i].val, "%s", val);
-      return;
-    }
-  if (r->ntiles >= 6)
+/* a source's score; MDBList's (mdb) stays when another answer has the same source */
+static void tile(Reviews *r, int src, int mdb, const char *val) {
+  int i = 0;
+  while (i < r->ntiles && r->tiles[i].src != src)
+    i++;
+  if (i == r->ntiles)
+    r->ntiles++;
+  else if (r->tiles[i].mdb && !mdb)
     return;
-  int at = r->ntiles;
-  while (at > 0 && r->tiles[at - 1].rank > rank) {
-    r->tiles[at] = r->tiles[at - 1];
-    at--;
-  } /* in the sources' fixed order */
-  RevTile *t = &r->tiles[at];
-  t->rank = rank;
-  snprintf(t->src, sizeof t->src, "%s", src);
+  RevTile *t = &r->tiles[i];
+  t->src = src;
+  t->mdb = mdb;
   snprintf(t->val, sizeof t->val, "%s", val);
-  r->ntiles++;
 }
 static void score(Reviews *r, int rank, float v, int votes, const char *src) {
   if (v <= 0)
     return;
-  if (r->scoreSrc[0] && rank > r->rank)
-    return;
+  if (r->scoreSrc[0] && (rank > r->rank || (rank == r->rank && !votes)))
+    return; /* (the same source again, saying less) */
   r->score = v;
   r->votes = votes;
   r->rank = rank;
@@ -183,8 +172,8 @@ static void trakt_ratings(Reviews *r, const cJSON *j) {
   r->hasDist = any;
   char s[12];
   snprintf(s, sizeof s, "%d%%", (int)(v * 10 + 0.5f));
-  tile(r, RK_TRAKT, "Trakt", s);
-  score(r, RK_TRAKT, v, votes, "Trakt");
+  tile(r, SC_TRAKT, 0, s);
+  score(r, SC_TRAKT, v, votes, "Trakt");
 }
 static void trakt_comments(Reviews *r, const cJSON *j) {
   const cJSON *c;
@@ -210,8 +199,8 @@ static void tmdb_vote(Reviews *r, const cJSON *j) {
     return;
   char s[12];
   snprintf(s, sizeof s, "%.1f", v);
-  tile(r, RK_TMDB, "TMDB", s);
-  score(r, RK_TMDB, v, (int)js_num(j, "vote_count", 0), "TMDB");
+  tile(r, SC_TMDB, 0, s);
+  score(r, SC_TMDB, v, (int)js_num(j, "vote_count", 0), "TMDB");
 }
 static void tmdb_reviews(Reviews *r, const cJSON *j) {
   const cJSON *c;
@@ -231,13 +220,27 @@ static void wiki(Reviews *r, const cJSON *j) {
     const char *q = strrchr(by, '/');
     q = q ? q + 1 : by;
     if (!strcmp(q, "Q105584") && n && v[n - 1] == '%')
-      tile(r, RK_RT, "Rotten Tomatoes", v);
+      tile(r, SC_RT, 0, v);
     else if (!strcmp(q, "Q150248") && n > 4 && !strcmp(v + n - 4, "/100")) {
       char s[12];
       snprintf(s, sizeof s, "%.*s", (int)(n - 4), v);
-      tile(r, RK_MC, "Metacritic", s);
+      tile(r, SC_MC, 0, s);
     }
   }
+}
+static void on_mdblist(const Scores *l, void *ud) {
+  Ask *a = ud;
+  Reviews *r = find(a->key);
+  if (r) {
+    r->pending--;
+    for (int i = 0; l && i < SC_N; i++)
+      if (l->val[i][0])
+        tile(r, i, 1, l->val[i]);
+    if (l) /* (with how many voted, which the details do not say) */
+      score(r, SC_IMDB, (float)atof(l->val[SC_IMDB]), l->votes[SC_IMDB], "IMDb");
+    touched(r);
+  }
+  free(a);
 }
 /* ---- the sources, asked ---- */
 static void on_net(int st, const unsigned char *body, size_t len, void *ud) {
@@ -378,8 +381,8 @@ static void meta_in(Reviews *r, const cJSON *m) {
   if (ir > 0) {
     char s[12];
     snprintf(s, sizeof s, "%.1f", ir);
-    tile(r, RK_IMDB, "IMDb", s);
-    score(r, RK_IMDB, ir, 0, "IMDb");
+    tile(r, SC_IMDB, 0, s);
+    score(r, SC_IMDB, ir, 0, "IMDb");
   }
   int tid = (int)js_num(m, "moviedb_id", 0);
   if (!tid && !strncmp(w.id, "tmdb:", 5))
@@ -408,6 +411,14 @@ static void start(Reviews *r) {
   Who w;
   who_of(r, &w);
   r->asked = 1;
+  if (!w.s && !w.e) { /* (MDBList has the title's, not a season's or an episode's) */
+    Ask *a = ask_new(r, SRC_MDB);
+    r->pending++;
+    if (!mdblist_ask(w.type, w.id, on_mdblist, a)) {
+      r->pending--;
+      free(a);
+    }
+  }
   if (sb_is_imdb(w.id)) {
     if (!w.s && !w.e)
       ask_wiki(r);
@@ -466,10 +477,11 @@ const Reviews *reviews_get(const char *type, const char *id, int season, int epi
   /* (the language too: a season's description comes in it) */
   snprintf(key, sizeof key, "%.15s|%.63s|%d|%d|%s", type, id, season, episode, i18n_lang());
   {
-    static unsigned tg, kg;
+    static unsigned tg, kg, mg;
     static int seen;
-    unsigned t2 = trakt_generation(), k2 = tmdb_generation(); /* a key came or went: all is asked again */
-    if (seen && (t2 != tg || k2 != kg)) {
+    unsigned t2 = trakt_generation(), k2 = tmdb_generation(),
+             m2 = mdblist_generation(); /* a key came or went: all is asked again */
+    if (seen && (t2 != tg || k2 != kg || m2 != mg)) {
       for (int i = 0; i < KEEP; i++) {
         free(kept[i].c);
         memset(&kept[i], 0, sizeof kept[i]);
@@ -479,6 +491,7 @@ const Reviews *reviews_get(const char *type, const char *id, int season, int epi
     seen = 1;
     tg = t2;
     kg = k2;
+    mg = m2;
   }
   Reviews *r = find(key);
   if (!r) {

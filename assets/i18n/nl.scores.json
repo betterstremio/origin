@@ -1,0 +1,21 @@
+{
+  "MDBList key": "MDBList-sleutel",
+  "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it": "Met je eigen sleutel: scores van Letterboxd, MyAnimeList en meer. OK om hem te wijzigen",
+  "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key": "Scores van Letterboxd, MyAnimeList en meer. Open de pagina en plak je sleutel",
+  "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone": "Scores van Letterboxd, MyAnimeList en meer. OK om je sleutel vanaf je telefoon toe te voegen",
+  "Remove the MDBList key": "MDBList-sleutel verwijderen",
+  "Scores from the other sources alone": "Alleen de scores van de andere bronnen",
+  "Scores to show": "Scores om te tonen",
+  "On a title's page. The ones a title does not have are left out": "Op de pagina van een titel. Wat een titel niet heeft, wordt weggelaten",
+  "Order of the scores": "Volgorde van de scores",
+  "Put them in the order you want": "Zet ze in de volgorde die je wilt",
+  "The MDBList key is gone": "De MDBList-sleutel is verwijderd",
+  "Scores from MDBList": "Scores van MDBList",
+  "Paste your MDBList API key. It is free: sign in and find it at": "Plak je MDBList-API-sleutel. Hij is gratis: log in en vind hem op",
+  "MDBList didn’t accept this key.": "MDBList accepteerde deze sleutel niet.",
+  "The TV could not reach MDBList. Try again in a moment.": "De tv kon MDBList niet bereiken. Probeer het zo opnieuw.",
+  "The TV could not save the MDBList key.": "De tv kon de MDBList-sleutel niet opslaan.",
+  "Open the page and paste your MDBList API key. Get one free at mdblist.com": "Open de pagina en plak je MDBList-API-sleutel. Gratis te krijgen op mdblist.com",
+  "Scan with your phone and paste your MDBList API key. Get one free at mdblist.com": "Scan met je telefoon en plak je MDBList-API-sleutel. Gratis te krijgen op mdblist.com",
+  "Titles now show their scores from every source": "Titels tonen nu hun scores van alle bronnen"
+}
