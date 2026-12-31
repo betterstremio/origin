@@ -575,7 +575,7 @@ int card_is_channel(const Item *it) {
 int card_fit(const Item *it, int wide) {
   return it->video             ? 1 /* (a video's picture, or its channel's face: never on a logo's light plate) */
          : card_is_channel(it) ? FIT_CONTAIN /* a channel's logo is contained */
-         : wide                ? 1
+         : wide || it->crop    ? 1
                                : 0;
 }
 static int card_episode(const Item *it, int *se, int *ep) {
@@ -952,9 +952,9 @@ void lift_end(unsigned long long key, float x, float y, float w, float h, float 
 }
 /* a remote key drawn as on the remote, then what it does: OK, Back and Down round, the colour keys a small rounded
    block with two dots; K_NONE the words alone (a desktop's hint for the mouse has no remote key). y is the line's
-   middle. Returns the width taken. */
+   middle. Returns the width taken. A phone has no such keys: the words alone. */
 float key_hint(float x, float y, int key, const char *label, uint32_t col, int alignRight) {
-  if (key == K_NONE) {
+  if (key == K_NONE || (form_touch() && label && *label)) {
     float w = label && *label ? text_width(label, 22, 600, 0) : 0;
     if (w > 0)
       text_draw(label, alignRight ? x - w : x, y - text_line_height(22) / 2.0f, 22, 600, col, 0, 0, ALIGN_LEFT);

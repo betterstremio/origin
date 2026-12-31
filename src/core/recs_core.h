@@ -75,6 +75,9 @@ int recs_is_anime(const RecCand *c);
 int recs_tried(double fracWatched, int markedWatched, int isSeries);
 /* a seed's weight from what the library says */
 double recs_seed_weight(double ageDays, double fracWatched, int markedWatched, int isSeries, int episodesWatched);
+/* where a title of weight nw goes among the n <= RECS_MAX_SEEDS kept so far: n while there is room, then the place of
+   the weakest when that one weighs less, -1 for none. The library is not in any order: all of it has to be looked at */
+int recs_seed_slot(const double *w, int n, double nw);
 /* one key for a TMDB id and its kind (movie and tv ids overlap) */
 int recs_key(int tmdb, char kind);
 /* a TMDB result array (/recommendations, /similar, /discover, /trending) into candidates; kind 0 = read

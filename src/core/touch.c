@@ -34,10 +34,14 @@ void touch_cutoff_retire(unsigned seen) {
 }
 
 /* ---- the scroller ---- */
+static int stillPage;
+void scroller_still(int on) {
+  stillPage = on;
+}
 void scroller_limits(Scroller *s, float min, float max) {
   /* a film opens: the page under it is drawn once more on the player's canvas, far taller than the phone's. Everything
      fits in there, and the page would come back scrolled to its top: what it had stays */
-  if (form_touch() && gfx_touch_dp() <= 0)
+  if (stillPage || (form_touch() && gfx_touch_dp() <= 0))
     return;
   s->min = min;
   s->max = max < min ? min : max;
