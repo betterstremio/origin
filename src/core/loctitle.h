@@ -76,9 +76,13 @@ static inline LocTitle loc_title(const cJSON *d, const char *kind, const char *l
       r.exact = 1;
     }
   }
-  /* translated for that country, with no title of its own: the original stays. (Only an English one: of a title in
-     another script the empty place says no more than that nobody filled it in.) */
-  if (!r.exact && sameTitle && !strcmp(js_str(d, "original_language", ""), "en") && *loc_original(d, kind)) {
+  /* No title of that country's own: the original stays when it is in the viewer's language (of a Spanish film Spain's
+     place is empty, and another country's title is of no use), or when the country has its story (an empty title then
+     means the same one). That only for an English film: of a title in another script the empty place says no more than
+     that nobody filled it in. */
+  const char *made = js_str(d, "original_language", "");
+  if (!r.exact && *loc_original(d, kind) &&
+      ((strlen(made) == 2 && !strncmp(made, lang, 2)) || (sameTitle && !strcmp(made, "en")))) {
     r.name = loc_original(d, kind);
     r.exact = r.original = 1;
   }
