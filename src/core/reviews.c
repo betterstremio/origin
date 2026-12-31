@@ -588,6 +588,9 @@ static void on_meta(cJSON *m, void *ud) {
   Reviews *r = find_asked(a);
   if (r) {
     r->pending--;
+    if (r->traktLater)
+      ask_trakt(r, ~0u);
+    r->traktLater = 0;
     if (m)
       meta_in(r, m);
     else
@@ -615,7 +618,9 @@ static void start(Reviews *r) {
   if (sb_is_imdb(w.id)) {
     if (!w.s && !w.e)
       ask_wiki(r);
-    ask_trakt(r, ~0u);
+    r->traktLater = !strcmp(w.type, "anime") && !w.s && !w.e && !sb_meta_cached(w.type, w.id);
+    if (!r->traktLater)
+      ask_trakt(r, ~0u);
   }
   ask_meta(r);
   touched(r);

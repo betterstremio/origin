@@ -67,11 +67,14 @@ const char *i18n_lang(void) {
 int sb_is_imdb(const char *id) {
   return id && id[0] == 't' && id[1] == 't';
 }
+static cJSON *comes; /* the details, when they are asked for */
 cJSON *sb_meta_cached(const char *type, const char *id) {
   return cached;
 }
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
-  cb(NULL, ud);
+  cached = comes;
+  comes = NULL;
+  cb(cached, ud);
 }
 
 static void who(const cJSON *m, const char *id, const char *vid, int s, int e, const char *wid, int ws, int we, int is,
@@ -210,6 +213,17 @@ int main(void) {
   reviews_get("anime", "tt0245429", 0, 0);
   assert(strstr(asked, "/movie/129\n") && strstr(asked, "/movies/tt0245429/") && !strstr(asked, "/tv/"));
   cJSON_Delete(cached);
+  /* its details not here yet: Trakt waits for them */
+  cached = NULL;
+  comes = cJSON_Parse("{\"id\":\"tt0388630\",\"videos\":[{\"season\":1},{\"season\":1}]}");
+  asked[0] = 0;
+  reviews_get("anime", "tt0388630", 0, 0);
+  assert(cached && strstr(asked, "/shows/tt0388630/") && !strstr(asked, "/movies/"));
+  cJSON_Delete(cached);
+  cached = NULL;
+  asked[0] = 0;
+  reviews_get("anime", "tt0388631", 0, 0); /* (they do not come) */
+  assert(strstr(asked, "/movies/tt0388631/"));
   /* a source that failed is asked again, and only that one; what came is kept and comes once */
   hold = 1;
   cached = cJSON_Parse("{\"id\":\"tt0000007\",\"moviedb_id\":7}");
