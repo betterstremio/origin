@@ -41,4 +41,10 @@ static inline void epid_write(char *out, size_t cap, const char *id, int season,
   else
     snprintf(out, cap, "%s", id);
 }
+/* the season to look for in the names of a pack's files (core/epfile.h): an anime id's details say 1 for every title, a
+   third season too, so none is known */
+static inline int epid_pack_season(const char *vid, int season) {
+  long s, e;
+  return epid_read(vid, &s, &e) == EPID_ANIME ? -1 : season;
+}
 #endif
