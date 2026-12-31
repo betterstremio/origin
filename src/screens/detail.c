@@ -1948,6 +1948,7 @@ static void tick(float dt) {
       DetailParams p;
       memset(&p, 0, sizeof p);
       p.it = it;
+      app_title_set(&p);
       enter(&p);
     }
     it = meta_item();

@@ -85,6 +85,8 @@ int app_away_ticks(void); /* 1 while away with a film or a Watch Together room i
 int app_away_sound(void); /* 1 while away with the film going on as sound (Play in the background) */
 void app_register(Scr s, Screen *sc);
 void app_go(Scr s, const void *params, int noStack);
+void app_title_set(
+    const DetailParams *p); /* the title page went on to another title by itself: Back knows it by this */
 void app_go_tab(Scr s); /* a tab: the stack of pages starts again from it */
 void app_back(void);
 int app_swipe_back_ok(void); /* a phone: Back has somewhere to go (the edge swipe is armed) */

@@ -129,9 +129,34 @@ void app_play_from_start(const Item *it) {
   p.openStreams = p.reopenStreams = p.fromStart = 1;
   app_go(SCR_DETAIL, &p, 0);
 }
-static Scr backStack[8];
-static float backX[8], backY[8];
-static int nback; /* with where each screen was left from */
+#define BACK_MAX 8
+typedef struct {
+  Scr scr;
+  float x, y; /* where the screen was left from */
+  DetailParams title; /* a title page: whose it was (each title opened from another one is a page of its own) */
+  CatParams cat; /* a catalogue's "See all": which one */
+} BackPage;
+static BackPage back[BACK_MAX];
+static int nback;
+static DetailParams titleNow; /* the title page's title */
+/* the way back as it was when Settings or Search was opened over a page: Back from them returns to that page with it */
+static struct {
+  BackPage pages[BACK_MAX];
+  int n, fresh;
+  DetailParams title;
+  CatParams cat;
+} way;
+static void way_keep(int over) {
+  way.fresh = over; /* (kept now: the page that opens does not keep it again, with nothing behind it by then) */
+  if (!over)
+    return;
+  memcpy(way.pages, back, sizeof back);
+  way.n = nback;
+  way.title = titleNow;
+  way.cat = *catgrid_now();
+}
+static int goingBack; /* a page entered by Back */
+static int fromOutside; /* a link from outside the app is being opened */
 static Timer1 xin; /* the entrance fade of the screen just entered */
 /* where the screen coming in comes from: a tab slides in from the side you moved to, a title page grows out of the
    poster you pressed (Similar, a person's films: out of the button or the face), Search and Settings out of their
@@ -1042,9 +1067,11 @@ void topnav_switch(int i) {
       nav_slide(i >= cs ? 1 : -1);
   }
   topNav.idx = i;
+  way_keep((i == NAV_SEARCH || i == NAV_SET) && SCR != SCR_SET && SCR != SCR_SEARCH);
   nback = 0;
   topNav.active = 1;
   app_go(chipScr(i), NULL, 1);
+  way.fresh = 0;
   topNav.active = 1;
   topnav_paint();
 }
@@ -1125,6 +1152,7 @@ static int topnav_key(int k) {
         navf.x = topNav.chipX[NAV_SEARCH] + BAR_H / 2;
         navf.y = BAR_Y;
         search_set_live_only(bodyLive); /* from Live TV, Search looks among the channels (the chip turns it off) */
+        nback = 0; /* (as any item of the bar) */
         app_go(SCR_SEARCH, NULL, 1);
         topnav_enter_content();
         return 1;
@@ -1718,6 +1746,26 @@ static int disc_cur(void) {
 #if SB_WINDOWED
 static unsigned pageNo; /* one more each time a page opens (app_pointer_stale) */
 #endif
+static int title_scr(Scr s) {
+  return s == SCR_DETAIL || s == SCR_SIM;
+}
+static int same_title(const DetailParams *a, const DetailParams *b) {
+  return !strcmp(a->it.id, b->it.id) && !strcmp(a->it.type, b->it.type);
+}
+/* what a page left earlier is opened with again: its title or its catalogue, NULL when it still shows that one */
+static const void *page_params(Scr s, const DetailParams *title, const CatParams *cat) {
+  const CatParams *now = catgrid_now();
+  if (s == SCR_CAT && (cat->tmdbCol != now->tmdbCol || strcmp(cat->def.url, now->def.url)))
+    return cat;
+  return s == SCR_DETAIL && !same_title(title, &titleNow) ? title : NULL;
+}
+/* whose the title page is; what it was opened to do (streams, an episode) is done once and not again by Back */
+void app_title_set(const DetailParams *p) {
+  if (p != &titleNow)
+    titleNow = *p;
+  titleNow.openStreams = titleNow.reopenStreams = titleNow.similar = 0;
+  titleNow.it.videoId[0] = 0;
+}
 void app_go(Scr s, const void *params, int noStack) {
   if (kids_active() && app_splash_done)
     return;
@@ -1744,7 +1792,9 @@ void app_go(Scr s, const void *params, int noStack) {
   int gone = (s == SCR_DISC && !app_disc_tab_on(disc_cur())) || (s == SCR_VIDS && !app_disc_tab_on(6));
   if (gone)
     s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
-  if (!noStack && (SCR != s || (s == SCR_SIM && params))) { /* (from one title's similar ones to another's too) */
+  const DetailParams *title = s == SCR_DETAIL ? params : NULL;
+  int next = SCR == SCR_DETAIL && title && !same_title(title, &titleNow); /* from title to title */
+  if (!noStack && (SCR != s || next || (s == SCR_SIM && params)) && !(fromOutside && title_scr(SCR))) {
     float ox, oy;
     int has = 1;
     if (navf.kind == NAV_ZOOM) {
@@ -1752,15 +1802,17 @@ void app_go(Scr s, const void *params, int noStack) {
       oy = navf.y;
     } else
       has = scr_origin(&ox, &oy); /* nothing focused: a plain fade in, Back toward the middle */
-    if (nback == 8) {
-      memmove(backStack, backStack + 1, 7 * sizeof *backStack);
-      memmove(backX, backX + 1, 7 * sizeof *backX);
-      memmove(backY, backY + 1, 7 * sizeof *backY);
-      nback = 7;
+    if (nback == BACK_MAX)
+      memmove(back, back + 1, (size_t)--nback * sizeof *back);
+    back[nback].x = ox;
+    back[nback].y = oy;
+    if (SCR == SCR_DETAIL) {
+      back[nback].title = titleNow;
+      back[nback].title.similar = next && form_touch(); /* (a phone's Similar row is on the page: back to it) */
     }
-    backX[nback] = ox;
-    backY[nback] = oy;
-    backStack[nback++] = SCR;
+    if (SCR == SCR_CAT)
+      back[nback].cat = *catgrid_now();
+    back[nback++].scr = SCR;
     if (navf.kind == NAV_NONE && has &&
         (s == SCR_DETAIL || s == SCR_SIM || s == SCR_CAT || s == SCR_COL || s == SCR_CHAN)) {
       navf.kind = NAV_ZOOM;
@@ -1768,14 +1820,23 @@ void app_go(Scr s, const void *params, int noStack) {
       navf.y = oy;
     }
   }
+  if (s == SCR_HOME || s == SCR_LOGIN)
+    nback = 0; /* the first page: nothing is behind it, however it was reached */
+  if (title)
+    app_title_set(title);
   topNav.active = 0;
   Scr old = SCR;
   if (old != s)
     hold_drop();
-  if ((s == SCR_SET || s == SCR_SEARCH) && old != SCR_SET && old != SCR_SEARCH && old != SCR_LOGIN) {
+  if ((s == SCR_SET || s == SCR_SEARCH) && !goingBack && old != SCR_SET && old != SCR_SEARCH && old != SCR_LOGIN) {
     colorFrom = old;
     colorFromSet = 1;
-  } /* where Settings / Search were opened from */
+    if (!way.fresh) {
+      way_keep(1);
+      way.n -= !noStack && nback && back[nback - 1].scr == old; /* (that page itself is not behind it) */
+    }
+    way.fresh = 0;
+  } /* where Settings / Search were opened from (Back to them from a title opened there leaves it as it is) */
   xoutT.on = 0;
   if (old != s && app_splash_done && navf.kind == NAV_BACKZ && screens[old] && screens[old]->out) {
     xoutScr = old;
@@ -1821,17 +1882,40 @@ void app_go(Scr s, const void *params, int noStack) {
 }
 /* Settings or Search, left for the page it was opened from (its colour key again, or Back on Settings) */
 static void color_back(int t) {
+  static DetailParams title;
+  static CatParams cat;
   Scr p = colorFrom;
   colorFromSet = 0;
+  nback = way.n;
+  memcpy(back, way.pages, sizeof back);
+  title = way.title;
+  cat = way.cat;
   int ci = tab_of(p);
   topnav_flush(1);
   navf.kind = NAV_BACKZ;
   navf.x = topNav.chipX[t] + topNav.chipW[t] / 2;
   navf.y = BAR_Y;
   topNav.idx = ci >= 0 && ci <= NAV_LIB && chipOn(ci) ? ci : NAV_HOME;
-  app_go(p, NULL, 1);
+  app_go(p, page_params(p, &title, &cat), 1);
   topNav.active = 0;
   topnav_paint();
+}
+/* Back to the page before this one: 0 when there is none */
+static int back_step(void) {
+  if (!nback)
+    return 0;
+  static DetailParams title; /* (its place in the stack may be taken while the page opens) */
+  static CatParams cat;
+  Scr prev = back[--nback].scr;
+  title = back[nback].title;
+  cat = back[nback].cat;
+  navf.kind = NAV_BACKZ;
+  navf.x = back[nback].x;
+  navf.y = back[nback].y;
+  goingBack = 1;
+  app_go(prev, prev == SCR_DETAIL ? (const void *)&title : page_params(prev, &title, &cat), 1);
+  goingBack = 0;
+  return 1;
 }
 /* a phone's tab: the stack of pages starts again from it */
 void app_go_tab(Scr s) {
@@ -1853,14 +1937,8 @@ void app_back(void) {
       return;
     if (SCR == SCR_LOGIN)
       return;
-    if (nback) {
-      Scr prev = backStack[--nback];
-      navf.kind = NAV_BACKZ;
-      navf.x = backX[nback];
-      navf.y = backY[nback];
-      app_go(prev, NULL, 1);
+    if (back_step())
       return;
-    }
     if (SCR != SCR_HOME) {
       app_go(SCR_HOME, NULL, 1);
       return;
@@ -1901,14 +1979,8 @@ void app_back(void) {
       exit_ask();
     return;
   }
-  if (nback) {
-    Scr prev = backStack[--nback];
-    navf.kind = NAV_BACKZ;
-    navf.x = backX[nback];
-    navf.y = backY[nback];
-    app_go(prev, NULL, 1);
+  if (back_step())
     return;
-  }
   if (ci >= 0) {
     topnav_focus();
     return;
@@ -2093,7 +2165,12 @@ void app_link_tick(void) {
     app_overlay->key(K_BACK); /* (what is open in it first, then it, then the one under it) */
   if (app_overlay && app_overlay->light)
     app_overlay = NULL; /* (a phone's sheet, still on its way out) */
+  /* it starts afresh: Back from its title leads where Back from the titles opened before would have ended */
+  while (nback && title_scr(back[nback - 1].scr))
+    nback--;
+  fromOutside = 1;
   app_open_external(t, "");
+  fromOutside = 0;
 }
 void app_open_item(const Item *it) {
   if (SCR == SCR_SEARCH)

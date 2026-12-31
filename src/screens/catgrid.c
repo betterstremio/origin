@@ -164,6 +164,9 @@ static void load(void) {
   tween_set(&G.gridY, 0);
   page_ask();
 }
+const CatParams *catgrid_now(void) {
+  return &G.p;
+}
 static void again(int i, int b) {
   (void)i;
   (void)b;
