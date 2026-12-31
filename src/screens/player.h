@@ -95,6 +95,8 @@ void player_next_subs(const char *const *urls, const char *const *langs, int n);
 void player_next_art(const char *name, const char *poster, const char *bg,
                      const char *logo); /* the next play's title and pictures while its details load (a phone's) */
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos);
+/* the id of a phone's video that came without one: nothing is kept of where it was left */
+#define PLAYER_NO_TITLE "cast"
 void player_cast(int cmd,
                  double pos); /* ... and 5 the next episode, 6 the one before (the system's Next and Previous) */
 int player_episode_steps(void); /* 1: there is a next episode, 2: one before (both: 3); 0 when no series plays */

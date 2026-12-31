@@ -26,20 +26,23 @@
 #define SEND_FLAGS 0
 #endif
 #define MAXC 4
-#define INCAP 65536
-#define OUTCAP 32768
+#define INCAP 65536 /* the longest message of a phone that has not paired yet */
+#define MSGCAP                                                                                             \
+  (1024 * 1024) /* the longest of one that has, and what may wait to be sent to it: a film has hundreds of \
+                   subtitles, each with its address */
+#define KEEP_S 60 /* how long a play waits for what is against it */
 #define MAXTOK 8
 
 typedef struct {
   int fd, ws, auth;
   char *in;
-  int inN;
+  int inN, inCap;
   char *out;
-  int outN;
+  int outN, outCap;
   int lastS;
   double lastAt, heardAt, pingAt;
   char *msg;
-  int msgN, msgOp;
+  int msgN, msgCap, msgOp;
   unsigned trHash;
 } Client; /* trHash: the tracks last told */ /* msg: a message arriving in fragments */
 static CastHooks H;
@@ -49,6 +52,12 @@ static Client C[MAXC];
 static char tvId[40], mac[24], code[8];
 static int codeFor = -1, wrong, lockouts; /* wrong: misses since the last lock or pairing; lockouts: locks in a row */
 static double codeAt, lockUntil, lockAt;
+/* a play that cannot start yet (H.wait says why): the last one, as it came, while its phone is there */
+static struct {
+  char *msg, title[256], why[160];
+  int from; /* the phone's place in C */
+  double at, seek; /* seek: a jump made meanwhile, -1 none */
+} later;
 
 static double mono(void) {
   struct timespec t;
@@ -87,6 +96,8 @@ static void ids(void) {
     snprintf(tvId, sizeof tvId, "%.8s-%.4s-%.4s-%.4s-%.12s", x, x + 8, x + 12, x + 16, x + 20);
     H.set("castId", tvId);
   }
+}
+static void mac_read(void) {
   mac[0] = 0;
   struct ifaddrs *ifs = NULL;
   if (getifaddrs(&ifs) != 0)
@@ -139,6 +150,23 @@ static void token_new(char out[33]) {
 }
 
 /* ---- sending ---- */
+/* The buffers start small and grow as a message needs them, up to most; a phone that goes takes its own with it. They
+   always keep a byte more than asked for (the 0 after a text). 0: too long, or no memory */
+static int room(char **b, int *cap, int need, int most) {
+  if (need < *cap)
+    return 1;
+  if (need > most)
+    return 0;
+  int n = *cap ? *cap : 4096;
+  while (n <= need)
+    n *= 2;
+  char *p = realloc(*b, (size_t)n);
+  if (!p)
+    return 0;
+  *b = p;
+  *cap = n;
+  return 1;
+}
 static void flush(Client *c) {
   while (c->outN > 0) {
     ssize_t k = send(c->fd, c->out, (size_t)c->outN, SEND_FLAGS);
@@ -148,42 +176,48 @@ static void flush(Client *c) {
     c->outN -= (int)k;
   }
 }
-static void put(Client *c, const void *b, int n) {
-  if (c->outN + n > OUTCAP)
-    return; /* (a phone not reading: dropped, never waited on) */
+static int cap_of(const Client *c) {
+  return c->auth ? MSGCAP : INCAP;
+}
+static int put(Client *c, const void *b, int n) {
+  if (!room(&c->out, &c->outCap, c->outN + n, cap_of(c)))
+    return 0; /* (a phone not reading: dropped, never waited on) */
   memcpy(c->out + c->outN, b, (size_t)n);
   c->outN += n;
   flush(c);
+  return 1;
 }
-static void send_frame(Client *c, int op, const char *s, int n) {
-  unsigned char h[10];
+/* 0: not sent (the whole frame or nothing) */
+static int send_frame(Client *c, int op, const char *s, int n) {
+  unsigned char h[10] = { (unsigned char)(0x80 | op) };
   int hl = 2;
-  h[0] = 0x80 | op;
   if (n < 126)
     h[1] = (unsigned char)n;
   else if (n < 65536) {
     h[1] = 126;
-    h[2] = n >> 8;
-    h[3] = n & 255;
+    h[2] = (unsigned char)(n >> 8);
+    h[3] = (unsigned char)(n & 255);
     hl = 4;
-  } else
-    return;
-  if (c->outN + hl + n > OUTCAP)
-    return;
-  put(c, h, hl);
-  put(c, s, n);
+  } else {
+    h[1] = 127; /* (eight bytes of length, the upper four 0) */
+    for (int i = 0; i < 4; i++)
+      h[6 + i] = (unsigned char)((unsigned)n >> (24 - 8 * i));
+    hl = 10;
+  }
+  if (n > MSGCAP - hl || !room(&c->out, &c->outCap, c->outN + hl + n, cap_of(c)))
+    return 0;
+  return put(c, h, hl) && put(c, s, n);
 }
 static void send_close(Client *c, int code) {
   char b[2] = { (char)(code >> 8), (char)(code & 255) };
   send_frame(c, 8, b, 2);
 }
-static void send_json(Client *c, cJSON *j) {
+static int send_json(Client *c, cJSON *j) {
   char *s = cJSON_PrintUnformatted(j);
-  if (s) {
-    send_frame(c, 1, s, (int)strlen(s));
-    free(s);
-  }
+  int ok = s && send_frame(c, 1, s, (int)strlen(s));
+  free(s);
   cJSON_Delete(j);
+  return ok;
 }
 static void send_t(Client *c, const char *t) {
   cJSON *j = cJSON_CreateObject();
@@ -212,13 +246,21 @@ static void pairing_end(void) {
       H.pairing("");
   }
 }
+static void later_drop(void) {
+  free(later.msg);
+  memset(&later, 0, sizeof later);
+}
 static void drop(Client *c) {
   int was = c->auth, idx = (int)(c - C);
   flush(c);
   close(c->fd);
+  free(c->in);
+  free(c->out);
+  free(c->msg);
+  memset(c, 0, sizeof *c);
   c->fd = -1;
-  c->auth = c->ws = 0;
-  c->inN = c->outN = 0;
+  if (later.msg && later.from == idx)
+    later_drop();
   if (codeFor == idx)
     pairing_end();
   if (was && H.connected)
@@ -239,6 +281,24 @@ static const char *js(const cJSON *o, const char *k) {
 static double jn(const cJSON *o, const char *k) {
   const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
   return cJSON_IsNumber(v) ? v->valuedouble : 0;
+}
+/* a play while H.wait has a reason against it: kept and its phone told why. 1: not to be played now */
+static int keep_play(Client *c, const char *s, const char *title) {
+  later_drop(); /* (the last one counts) */
+  const char *why = H.wait ? H.wait() : NULL;
+  if (!why)
+    return 0;
+  if (*why)
+    send_err(c, why);
+  if (!(later.msg = strdup(s)))
+    return 1;
+  later.from = (int)(c - C);
+  later.at = mono();
+  later.seek = -1;
+  snprintf(later.title, sizeof later.title, "%s", title);
+  snprintf(later.why, sizeof later.why, "%s", why);
+  fprintf(stderr, "[cast] play \"%s\" waits%s%s\n", title, *why ? ": " : "", why);
+  return 1;
 }
 static void on_msg(Client *c, const char *s) {
   if (H.accept_commands && !H.accept_commands())
@@ -319,7 +379,13 @@ static void on_msg(Client *c, const char *s) {
       drop(c);
     }
   } else if (c->auth) {
-    if (!strcmp(t, "play")) {
+    if (later.msg && (!strcmp(t, "stop") || (!strcmp(t, "key") && !strcmp(js(j, "k"), "home"))))
+      later_drop(); /* (and on to what is open, as ever) */
+    if (later.msg && !strcmp(t, "seek"))
+      later.seek = jn(j, "pos") > 0 ? jn(j, "pos") : 0; /* of the video that waits */
+    else if (!strcmp(t, "play") && *js(j, "url") && keep_play(c, s, js(j, "title"))) {
+      /* (later_tick plays it) */
+    } else if (!strcmp(t, "play")) {
       CastSub subs[16];
       int ns = 0;
       const cJSON *sl = cJSON_GetObjectItemCaseSensitive(j, "subs"), *e;
@@ -379,8 +445,7 @@ static void on_msg(Client *c, const char *s) {
       char *tr = H.tracks ? H.tracks() : NULL; /* asked: the tracks now, or empty lists when nothing plays */
       const char *empty = "{\"t\":\"tracks\",\"subs\":[],\"audio\":[],\"sub\":\"off\",\"aud\":\"\"}";
       const char *m = tr ? tr : empty;
-      send_frame(c, 1, m, (int)strlen(m));
-      c->trHash = tr ? fnv(tr) : 0;
+      c->trHash = send_frame(c, 1, m, (int)strlen(m)) && tr ? fnv(tr) : 0;
       free(tr);
     } else if (!strcmp(t, "subdelay")) {
       if (H.track) {
@@ -476,6 +541,7 @@ static void frames(Client *c) {
     int fin = b[0] & 128, op = b[0] & 15, masked = b[1] & 128;
     uint64_t n = b[1] & 127;
     int hl = 2;
+    int most = cap_of(c) - 16; /* (a play comes with every subtitle the phone's addons found) */
     if (b[0] & 0x70) {
       send_close(c, 1002);
       drop(c);
@@ -487,17 +553,20 @@ static void frames(Client *c) {
       n = (uint64_t)b[2] << 8 | b[3];
       hl = 4;
     } else if (n == 127) {
-      send_close(c, 1009);
-      drop(c);
-      return;
+      if (c->inN < 10)
+        return;
+      n = 0;
+      for (int i = 2; i < 10; i++)
+        n = n << 8 | b[i];
+      hl = 10;
     }
     if (!masked) {
       send_close(c, 1002);
       drop(c);
       return;
     } /* a client's frames are masked (5.1) */
-    if (n > INCAP - 16 || (op >= 8 && (n > 125 || !fin))) {
-      send_close(c, n > INCAP - 16 ? 1009 : 1002);
+    if (n > (uint64_t)most || (op >= 8 && (n > 125 || !fin))) {
+      send_close(c, n > (uint64_t)most ? 1009 : 1002);
       drop(c);
       return;
     }
@@ -506,8 +575,6 @@ static void frames(Client *c) {
     unsigned char *mk = b + hl, *p = b + hl + 4;
     for (uint64_t i = 0; i < n; i++)
       p[i] ^= mk[i & 3];
-    char save = (char)p[n];
-    p[n] = 0;
     c->heardAt = mono();
     if (op == 8) {
       if (n >= 2)
@@ -529,9 +596,7 @@ static void frames(Client *c) {
         drop(c);
         return;
       }
-      if (!c->msg)
-        c->msg = malloc(INCAP + 1);
-      if (!c->msg || c->msgN + (int)n > INCAP) {
+      if (!room(&c->msg, &c->msgCap, c->msgN + (int)n, most)) {
         send_close(c, 1009);
         drop(c);
         return;
@@ -550,10 +615,9 @@ static void frames(Client *c) {
       drop(c);
       return;
     }
-    p[n] = (unsigned char)save;
     int used = hl + 4 + (int)n;
     if (c->fd < 0)
-      return;
+      return; /* (gone while its message was read, and its buffers with it) */
     memmove(c->in, c->in + used, (size_t)(c->inN - used));
     c->inN -= used;
   }
@@ -579,10 +643,8 @@ static void tracks(double now) {
         break;
       h = fnv(s);
     }
-    if (c->trHash != h) {
-      c->trHash = h;
-      send_frame(c, 1, s, (int)strlen(s));
-    }
+    if (c->trHash != h && send_frame(c, 1, s, (int)strlen(s)))
+      c->trHash = h; /* (not sent: tried again) */
   }
   free(s);
 }
@@ -599,10 +661,13 @@ static void states(double now) {
       s = H.state ? H.state(&pos, &du, title, sizeof title) : CAST_IDLE;
       if (s < 0 || s > 5)
         s = 0;
+      if (s == CAST_IDLE && later.msg) { /* nothing open: the one that waits is what the phone is told about */
+        s = CAST_LOADING;
+        snprintf(title, sizeof title, "%s", later.title);
+      }
     }
     if (s == c->lastS && (s == CAST_IDLE || s == CAST_ENDED || s == CAST_ERROR || now - c->lastAt < 1.0))
       continue;
-    c->lastS = s;
     c->lastAt = now;
     cJSON *j = cJSON_CreateObject();
     cJSON_AddStringToObject(j, "t", "state");
@@ -610,8 +675,35 @@ static void states(double now) {
     cJSON_AddNumberToObject(j, "pos", (int)(pos * 10) / 10.0);
     cJSON_AddNumberToObject(j, "dur", (int)du);
     cJSON_AddStringToObject(j, "title", title);
-    send_json(c, j);
+    c->lastS = send_json(c, j) ? s : -1;
   }
+}
+/* the play that waits: started once nothing is against it, let go after a minute. A new reason (the app is in front
+   again, and now asks who is watching) is told too, and has a minute of its own */
+static void later_tick(double now) {
+  if (!later.msg)
+    return;
+  const char *why = H.wait ? H.wait() : NULL;
+  Client *c = &C[later.from];
+  if (why && strncmp(why, later.why, sizeof later.why - 1)) {
+    snprintf(later.why, sizeof later.why, "%s", why);
+    later.at = now;
+    if (*why)
+      send_err(c, why);
+  } else if (why && now - later.at > KEEP_S) {
+    fprintf(stderr, "[cast] the play that waited is let go\n");
+    later_drop();
+  }
+  if (why)
+    return;
+  char *msg = later.msg;
+  double seek = later.seek;
+  later.msg = NULL;
+  later_drop();
+  on_msg(c, msg);
+  free(msg);
+  if (seek >= 0 && H.cmd)
+    H.cmd(3, seek);
 }
 
 static void sockets_open(void) {
@@ -656,11 +748,26 @@ int cast_start(const CastHooks *h) {
   for (int i = 0; i < MAXC; i++)
     C[i].fd = -1;
   ids();
+  mac_read();
   sockets_open();
   on = udp >= 0 || lis >= 0;
   fprintf(stderr, "[cast] receiver: discovery %s, control %s, mac %s\n", udp >= 0 ? "on" : "off",
           lis >= 0 ? "on" : "off", mac[0] ? "known" : "unknown");
   return lis >= 0;
+}
+/* what a phone that looks for TVs is told, a line of JSON */
+static char *about(void) {
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "id", tvId);
+  cJSON_AddStringToObject(o, "name", H.name ? H.name() : "TV");
+  cJSON_AddStringToObject(o, "plat", H.plat);
+  cJSON_AddStringToObject(o, "ver", H.ver);
+  cJSON_AddNumberToObject(o, "port", CAST_WS_PORT);
+  cJSON_AddStringToObject(o, "mac", mac);
+  cJSON_AddBoolToObject(o, "paired", H.get("castTokens", "")[0] != 0);
+  char *t = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  return t;
 }
 void cast_tick(void) {
   if (!on)
@@ -685,13 +792,15 @@ void cast_tick(void) {
       b[n] = 0;
       if (strncmp(b, "SBORIGIN?", 9) || !lan(&from))
         continue;
-      char r[400];
-      int rn = snprintf(
-          r, sizeof r,
-          "{\"id\":\"%s\",\"name\":\"%s\",\"plat\":\"%s\",\"ver\":\"%s\",\"port\":%d,\"mac\":\"%s\",\"paired\":%s}\n",
-          tvId, H.name ? H.name() : "TV", H.plat, H.ver, CAST_WS_PORT, mac,
-          H.get("castTokens", "")[0] ? "true" : "false");
-      sendto(udp, r, (size_t)rn, 0, (struct sockaddr *)&from, fl);
+      static double macAt;
+      if (!mac[0] && now >= macAt) { /* (the network came after the start) */
+        macAt = now + 5;
+        mac_read();
+      }
+      char *r = about();
+      if (r)
+        sendto(udp, r, strlen(r), 0, (struct sockaddr *)&from, fl);
+      free(r);
     }
   if (lis >= 0)
     for (int k = 0; k < 2; k++) {
@@ -720,14 +829,6 @@ void cast_tick(void) {
       setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
       Client *c = &C[slot];
-      if (!c->in)
-        c->in = malloc(INCAP + 1);
-      if (!c->out)
-        c->out = malloc(OUTCAP);
-      if (!c->in || !c->out) {
-        close(fd);
-        continue;
-      }
       c->fd = fd;
       c->ws = c->auth = 0;
       c->inN = c->outN = 0;
@@ -741,11 +842,11 @@ void cast_tick(void) {
     if (c->fd < 0)
       continue;
     for (;;) {
-      if (c->inN >= INCAP) {
+      if (!room(&c->in, &c->inCap, c->inN + 1, cap_of(c))) {
         drop(c);
         break;
       }
-      ssize_t n = recv(c->fd, c->in + c->inN, (size_t)(INCAP - c->inN), 0);
+      ssize_t n = recv(c->fd, c->in + c->inN, (size_t)(c->inCap - 1 - c->inN), 0);
       if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
         drop(c);
         break;
@@ -782,6 +883,7 @@ void cast_tick(void) {
   }
   if (codeFor >= 0 && now - codeAt > 120)
     pairing_end(); /* a code not typed in two minutes goes */
+  later_tick(now);
   states(now);
   tracks(now);
 }

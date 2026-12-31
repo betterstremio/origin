@@ -396,6 +396,9 @@ static int edit(int cmd) {
   return 0;
 #endif
 }
+int login_loading(void) {
+  return SCR == SCR_LOGIN && (L.done || L.loadingProfiles);
+}
 int login_back_leaves(void) {
   return !L.done && !L.editing && !L.osk.open && !(L.adding && !L.loadingProfiles);
 }
