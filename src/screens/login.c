@@ -95,6 +95,11 @@ static void qr_failed(const char *why) {
   L.qrFails++;
   reveal();
 }
+/* no code came: a TV has its fields; a phone shows no code, and "Sign in with your browser" is what is missing there */
+static const char *no_code(void) {
+  return form_touch() ? L.svc ? T("Couldn’t reach Nuvio") : T("Couldn’t reach Stremio")
+                      : T("QR unavailable — use email");
+}
 static void on_create(int status, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   (void)ud;
@@ -103,7 +108,7 @@ static void on_create(int status, const unsigned char *body, size_t len, void *u
   cJSON *j = status == 200 ? net_json(body) : NULL;
   const char *code = js_str(j, "code", NULL), *link = js_str(j, "link", NULL);
   if (!code || !*code) {
-    qr_failed(T("QR unavailable — use email"));
+    qr_failed(no_code());
     cJSON_Delete(j);
     return;
   }
@@ -123,7 +128,7 @@ static void on_nv_qr(int ok, const char *err, void *ud) {
   if (!L.svc)
     return;
   if (!ok) {
-    qr_failed(T(err && *err ? err : "QR unavailable \xe2\x80\x94 use email"));
+    qr_failed(err && *err ? T(err) : no_code());
     return;
   }
   snprintf(L.code, sizeof L.code, "%s", nv_qr_code());
@@ -393,6 +398,8 @@ static int edit(int cmd) {
 int login_back_leaves(void) {
   return !L.done && !L.editing && !L.osk.open && !(L.adding && !L.loadingProfiles);
 }
+static void ph_field(int z, int b);
+static void ph_signin(int a, int b);
 static int key(int k) {
   if (L.done || L.asking)
     return 1;
@@ -401,6 +408,17 @@ static int key(int k) {
     SDL_StopTextInput();
     return 1;
   } /* a phone: Back puts the keyboard away */
+  if (form_touch() && L.editing && k == K_OK) { /* its Next opens the password, its Done signs in */
+    if (L.zone == 0)
+      ph_field(1, 0);
+    else if (L.email[0] && L.pass[0])
+      ph_signin(0, 0);
+    else {
+      L.editing = 0;
+      SDL_StopTextInput();
+    }
+    return 1;
+  }
   if (L.editing && nkb_on() && !L.osk.open) { /* the TV's system keyboard types; a key that gets here is Done, or the
                                                  keyboard is gone and this key is the app's again */
     nkb_close();
