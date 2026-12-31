@@ -51,4 +51,5 @@
 #define SB_SYSTEM_TEXT_SCALE 1 /* plat_text_scale: a phone's pages grow with the system's text size (core/form.c) */
 #define SB_SYSTEM_DENSITY 1 /* plat_density: the system's display size can change while the app runs (core/form.c) */
 #define SB_SCREEN_READER 1 /* plat_screen_reader, plat_announce: the focused item is read out (core/a11y.c) */
+#define SB_HAS_VOICES 1 /* Settings > Audio > Clearer voices: this player folds surround down to stereo itself */
 #endif

@@ -55,6 +55,9 @@ void video_silent_start(void); /* the next load plays once the TV says volume 0 
 int video_silent_ready(void); /* 1 when no volume-0 request waits for the TV's answer (always 1 off webOS) */
 unsigned video_load_generation(void); /* changes whenever the stream is loaded afresh, a reload after a pipeline death
                                          included (webOS; always 0 elsewhere) */
+#ifndef SB_HAS_VOICES
+#define SB_HAS_VOICES 0
+#endif
 #if SB_AUDIO_DELAY
 /* the languages to hear, best first ("spa,eng", "" for the file's own choice), for the next load only: a track changed
    once the film runs is a moment of the wrong language and then of silence, as long as the server takes to answer */
