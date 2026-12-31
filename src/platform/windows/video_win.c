@@ -6,6 +6,7 @@
    never waits for it. Every call into mpv from here is asynchronous: the drawing thread never waits on mpv. What mpv
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
+#include "core/cutoff.h"
 #include "core/logurl.h"
 #include "core/store.h"
 #include "core/refill.h"
@@ -63,6 +64,7 @@ static int pending;
 static double seekTarget = -1;
 static int seekSent, seekExact;
 static Uint32 loadAt;
+static CutOff cut;
 static Refill refill;
 static double refillSet; /* the "cache-pause-wait" mpv has */
 static struct {
@@ -405,6 +407,7 @@ static void reset_state(void) {
   seekExact = 0;
   lastCrop[0] = 0;
   show(0);
+  co_reset(&cut);
   memset(&refill, 0, sizeof refill);
 }
 static char wantA[80]; /* video_audio_langs */
@@ -571,6 +574,16 @@ static VidState state_now(void) {
 VidState video_state(void) {
   return state_now();
 } /* (a pause asked for a moment ago counts already) */
+int video_cut_off(double *at) {
+  if (!S.eof || !co_end(&cut, S.buf, at))
+    return 0;
+  *at += timed.on ? timed.off : 0;
+  return 1;
+}
+int video_refused(double *at) {
+  *at = seekTarget >= 0 ? seekTarget : cut.jump >= 0 ? cut.jump + (timed.on ? timed.off : 0) : -1;
+  return cut.refused;
+}
 const char *video_error(void) {
   return S.err;
 }
@@ -895,6 +908,8 @@ static void on_prop(mpv_event_property *p, int id) {
   case P_TIME:
     if (!none) {
       S.t = d;
+      if (seekTarget < 0 && !S.seeking && !S.eof)
+        co_time(&cut, d);
       S.reported = d;
       static double pauseAt = -2;
       if (pauseAt == -2)
@@ -924,6 +939,7 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   case P_BUF:
     S.buf = d;
+    co_read(&cut, d);
     break;
   case P_KEPT:
     S.from = kept_from(none ? NULL : (mpv_node *)p->data, S.t);
@@ -1063,6 +1079,7 @@ void video_pump(void) {
         on_prop(e->data, (int)e->reply_userdata);
       break;
     case MPV_EVENT_LOG_MESSAGE:
+      co_log(&cut, ((mpv_event_log_message *)e->data)->text, S.buf);
       log_mpv(e->data);
       break;
     default:
@@ -1076,6 +1093,7 @@ void video_pump(void) {
     cmd(R_OTHER, a);
     seekSent = 1;
     S.seeking = 1;
+    co_jump(&cut, seekTarget, S.buf);
     fprintf(stderr, "[video] seek to %.1f s\n", seekTarget);
   }
   if (seekSent && !S.seeking) {

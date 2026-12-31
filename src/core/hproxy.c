@@ -9,6 +9,7 @@
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
+#include <stdatomic.h>
 #include <time.h>
 #include <sys/resource.h>
 #include <stdio.h>
@@ -36,6 +37,11 @@
 typedef struct {
   unsigned id;
   char url[4096], req[SB_HDRS_MAX], resp[256];
+  int plain; /* a stream without headers of its own, here because its server allows one connection at a time */
+  int oneLine; /* ... and a line of before may still count there: the first refusal is waited out for a moment, once a
+                  load */
+  char to[4096]; /* (plain) where its link led: asked for there until that place says no */
+  Uint32 left; /* when a transfer of it ended last (0 none): its server may count it for a moment more */
   NetJar *jar; /* what the stream's servers set (a request holds a reference of its own); NULL until one is made */
 } Ent;
 static Ent ents[NENT];
@@ -67,7 +73,108 @@ typedef struct {
   char *body, held[3072], base[4096];
   size_t bn, heldN;
   unsigned id;
+  /* what is sent is the film itself (1), from a place to its end (2: a player's way, the subtitle reader asks for
+     parts) */
+  int film;
+  unsigned turn; /* the later of two is the place the viewer wants */
+  int own; /* the first refusal was this player's own doing */
+  int tries, busy; /* how often it was refused; this answer is not passed on */
+  const char *from; /* what is asked for: the stream's link, or where it led */
+  int gone; /* where it led is no more: the link again */
+  atomic_int over; /* a later one takes its place */
 } Conn;
+/* The films being sent, and parts of them. A player opens the place of a jump before it lets go of the last one, and a
+   server that allows one connection at a time refuses it (429, 503) for as long as the old one runs: the old one ends
+   here, and the place is asked for again. */
+static Conn *running[16];
+static unsigned turns;
+static void film_begin(Conn *c) {
+  pthread_mutex_lock(&mu);
+  c->turn = ++turns;
+  for (size_t i = 0; i < sizeof running / sizeof *running; i++)
+    if (!running[i]) {
+      running[i] = c;
+      break;
+    }
+  pthread_mutex_unlock(&mu);
+}
+static void film_end(Conn *c) {
+  pthread_mutex_lock(&mu);
+  for (size_t i = 0; i < sizeof running / sizeof *running; i++)
+    if (running[i] == c)
+      running[i] = NULL;
+  for (int i = 0; i < NENT; i++)
+    if (ents[i].id == c->id && c->sent && (c->status == 200 || c->status == 206))
+      ents[i].left = SDL_GetTicks() | 1;
+  pthread_mutex_unlock(&mu);
+}
+/* this stream's transfers from before this one; stop: they end */
+static int films_before(const Conn *c, int stop) {
+  int n = 0;
+  pthread_mutex_lock(&mu);
+  for (size_t i = 0; i < sizeof running / sizeof *running; i++) {
+    Conn *o = running[i];
+    if (!o || o->id != c->id || (int)(c->turn - o->turn) <= 0)
+      continue;
+    n++;
+    if (stop) {
+      atomic_store(&o->over, 1);
+      shutdown(o->fd, SHUT_RDWR); /* (it waits for its player to read on) */
+    }
+  }
+  pthread_mutex_unlock(&mu);
+  return n;
+}
+static Ent *ent_of(unsigned id) { /* (under mu) */
+  for (int i = 0; i < NENT; i++)
+    if (ents[i].id == id)
+      return &ents[i];
+  return NULL;
+}
+static void led_to(unsigned id, const char *url) {
+  pthread_mutex_lock(&mu);
+  Ent *e = ent_of(id);
+  if (e)
+    snprintf(e->to, sizeof e->to, "%s", url);
+  pthread_mutex_unlock(&mu);
+}
+/* A refusal that is not this player's own doing is the server's word, and passed on: FFmpeg waits and asks again by
+   itself, and four requests for each of its own would only keep a busy server busy */
+#define BUSY_TRIES 3
+static int busy_again(Conn *c) {
+  if (!c->tries) {
+    c->own = films_before(c, 0) > 0;
+    pthread_mutex_lock(&mu);
+    const Ent *e = ent_of(c->id);
+    c->own |= e && e->left && SDL_GetTicks() - e->left < 3000;
+    pthread_mutex_unlock(&mu);
+  }
+  return c->tries < (c->own || c->e->oneLine ? BUSY_TRIES : 0);
+}
+/* 1: the place can be asked for again */
+static int films_make_way(Conn *c) {
+  static const int waits[BUSY_TRIES] = { 200, 800, 2000 }; /* ms: a server takes a moment to count a line as gone */
+  if (c->gone) {
+    led_to(c->id, "");
+    c->from = c->e->url;
+    c->gone = 0;
+  } else {
+    films_before(c, 1);
+    for (int i = 0; i < 60 && films_before(c, 0); i++)
+      SDL_Delay(50);
+    SDL_Delay((Uint32)waits[c->tries++]);
+    pthread_mutex_lock(&mu);
+    Ent *e = ent_of(c->id);
+    if (e)
+      e->oneLine = 0;
+    pthread_mutex_unlock(&mu);
+  }
+  c->busy = c->failed = 0;
+  c->status = 0;
+  c->hl = 0;
+  snprintf(c->base, sizeof c->base, "%s", c->from);
+  return !atomic_load(&c->over);
+}
 #define PL_MAX (2 << 20) /* a bigger "playlist" is passed on as it is */
 static const char *const PASS[] = {
   "content-type:", "content-length:", "content-range:", "accept-ranges:", "last-modified:", "etag:", NULL
@@ -147,6 +254,13 @@ static void on_hdr(const char *line, void *ud) {
   if (line[0] == '\r' || line[0] == '\n') {
     if (c->status < 200 || (c->status >= 300 && c->status < 400))
       return; /* the end of a redirect's head */
+    c->gone = c->from != c->e->url && c->status >= 400 && c->status != 429 && c->status != 503 && c->status != 416;
+    if (c->gone || (c->film == 2 && (c->status == 429 || c->status == 503) && busy_again(c))) {
+      c->busy = c->failed = 1;
+      return;
+    }
+    if (c->film && c->e->plain && c->from == c->e->url && c->status < 300 && strcmp(c->base, c->from))
+      led_to(c->id, c->base);
     const char *q = c->base + strcspn(c->base, "?#");
     int named = q - c->base >= 5 && (!strncasecmp(q - 5, ".m3u8", 5) || !strncasecmp(q - 4, ".m3u", 4));
     if (!c->head && (c->status == 200 || (c->status == 206 && all_of_it(c))) && (c->plType || named)) {
@@ -216,7 +330,7 @@ static int pl_flush(Conn *c) { /* not a playlist after all: its head and what ca
 }
 static int on_body(const unsigned char *p, size_t n, void *ud) {
   Conn *c = ud;
-  if (c->failed)
+  if (c->failed || atomic_load(&c->over))
     return 0;
   if (!p)
     return 1;
@@ -1407,7 +1521,21 @@ static void *serve(void *a) {
       c.head = !strcmp(method, "HEAD");
       c.id = id;
       snprintf(c.base, sizeof c.base, "%s", e.url);
-      int st = net_pipe_jar(e.url, hdrs, c.head, on_hdr, on_body, &c, 60, e.jar);
+      const char *part = strcasestr(req, "\r\nrange: bytes=");
+      if (part)
+        part += strcspn(part + 2, "-") + 3; /* ("bytes=5000-": to the end) */
+      c.film = c.head || sub[0] ? 0 : !part || *part == '\r' ? 2 : 1;
+      c.from = c.film && e.plain && e.to[0] ? e.to : e.url;
+      snprintf(c.base, sizeof c.base, "%s", c.from);
+      if (c.film)
+        film_begin(&c);
+      int st = net_pipe_jar(c.from, hdrs, c.head, on_hdr, on_body, &c, 60, e.jar);
+      if (c.film && !c.busy && st <= 0 && !c.sent && c.from != e.url && !atomic_load(&c.over))
+        c.busy = c.gone = 1; /* (nobody there any more) */
+      while (c.busy && films_make_way(&c))
+        st = net_pipe_jar(c.from, hdrs, c.head, on_hdr, on_body, &c, 60, e.jar);
+      if (c.film)
+        film_end(&c);
       net_jar_unref(e.jar);
       if (c.pl && !c.failed && (st == 200 || st == 206))
         pl_send(&c); /* (one cut short is not sent: the player asks again) */
@@ -1545,6 +1673,9 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
     e = &ents[entAt];
     entAt = (entAt + 1) % NENT;
     e->id = nextId++;
+    e->oneLine = e->plain = 0;
+    e->to[0] = 0;
+    e->left = 0;
     net_jar_unref(e->jar); /* (the stream it had is the one before eight others) */
     e->jar = NULL;
     snprintf(e->url, sizeof e->url, "%s", url);
@@ -1560,6 +1691,16 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
   if (nl > 120)
     nl = 0;
   snprintf(out, cap, "http://127.0.0.1:%d/s/%u/%.*s", port, e->id, (int)nl, sl);
+  pthread_mutex_unlock(&mu);
+  return 1;
+}
+int hproxy_url_one_line(const char *url, char *out, size_t cap) {
+  if (!hproxy_url(url, NULL, NULL, out, cap))
+    return 0;
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < NENT; i++)
+    if (ents[i].id && !strcmp(ents[i].url, url) && !ents[i].req[0] && !ents[i].resp[0])
+      ents[i].oneLine = ents[i].plain = 1;
   pthread_mutex_unlock(&mu);
   return 1;
 }

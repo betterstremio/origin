@@ -10,6 +10,8 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <sys/socket.h>
 #include <zlib.h>
 
@@ -184,6 +186,85 @@ static int listen_any(int *port) {
   *port = ntohs(a.sin_port);
   return s;
 }
+/* ---- a server that allows one connection at a time: a long film, or 503 ---- */
+static atomic_int oneHeld, linkAsked, refusals;
+static void *one_answer(void *a) {
+  int fd = (int)(intptr_t)a;
+  char req[4096];
+  static const char zero[8192];
+  size_t got = 0;
+  ssize_t k;
+  req[0] = 0;
+  while (got < sizeof req - 1 && !strstr(req, "\r\n\r\n") && (k = recv(fd, req + got, sizeof req - 1 - got, 0)) > 0)
+    req[got += (size_t)k] = 0;
+  if (strstr(req, " /go")) { /* a link that leads to the film */
+    char r[200];
+    snprintf(r, sizeof r, "HTTP/1.1 302 Found\r\nLocation: /%s.mkv\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+             atomic_fetch_add(&linkAsked, 1) ? "film" : "old");
+    send(fd, r, strlen(r), 0);
+    close(fd);
+    return NULL;
+  }
+  if (strstr(req, " /old") && atomic_load(&linkAsked) == 1 && strstr(req, "bytes=7")) { /* (good for a while) */
+    static const char gone[] = "HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    send(fd, gone, sizeof gone - 1, 0);
+    close(fd);
+    return NULL;
+  }
+  if (atomic_fetch_add(&oneHeld, 1)) {
+    atomic_fetch_add(&refusals, 1);
+    static const char no[] = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    send(fd, no, sizeof no - 1, 0);
+  } else {
+    static const char yes[] = "HTTP/1.1 206 Part\r\nContent-Range: bytes 0-99999999/100000000\r\n"
+                              "Content-Length: 100000000\r\nConnection: close\r\n\r\n";
+    int ok = send(fd, yes, sizeof yes - 1, 0) > 0;
+    for (int i = 0; ok && i < 100000000 / (int)sizeof zero; i++)
+      ok = send(fd, zero, sizeof zero, 0) > 0;
+  }
+  close(fd);
+  atomic_fetch_sub(&oneHeld, 1);
+  return NULL;
+}
+static void *one_main(void *a) {
+  for (;;) {
+    int fd = accept((int)(intptr_t)a, NULL, NULL);
+    pthread_t t;
+    if (fd < 0)
+      continue;
+#ifdef SO_NOSIGPIPE
+    int on = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+    pthread_create(&t, NULL, one_answer, (void *)(intptr_t)fd);
+    pthread_detach(t);
+  }
+  return NULL;
+}
+/* a player that has the film open from its start and does not read on (paused, or its buffer is full) */
+static int hold(const char *url) {
+  int port = 0;
+  char path[2000], req[2200], b[64];
+  if (sscanf(url, "http://127.0.0.1:%d%1999s", &port, path) != 2)
+    return -1;
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  a.sin_port = htons((unsigned short)port);
+  if (connect(s, (struct sockaddr *)&a, sizeof a))
+    return -1;
+  int k = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: x\r\nRange: bytes=0-\r\n\r\n", path);
+  send(s, req, (size_t)k, 0);
+  recv(s, b, sizeof b, 0);
+  return s;
+}
+static void *let_go(void *a) {
+  usleep(600000);
+  close((int)(intptr_t)a);
+  return NULL;
+}
 /* what the player gets for url: the status, the head and the body in out */
 static int ask(const char *url, const char *range, char *out, size_t cap) {
   int port, st = 0;
@@ -324,6 +405,45 @@ int main(void) {
   hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
   verdict("a part of a playlist is passed on as it is",
           ask(local, "bytes=0-9", ans, sizeof ans) == 206 && strstr(ans, "\r\n\r\n#EXTM3U\n#E") && !strstr(ans, "/u/"));
+  int op, o = listen_any(&op), film, st;
+  if (o < 0 || pthread_create(&t, NULL, one_main, (void *)(intptr_t)o))
+    return 1;
+  signal(SIGPIPE, SIG_IGN);
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/film.mkv", op);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  film = hold(local);
+  st = ask(local, "bytes=0-99", ans, sizeof ans);
+  verdict("one connection at a time: a part asked for beside the film is refused, the film goes on",
+          st == 503 && atomic_load(&oneHeld) == 1);
+  verdict("a jump ends the old transfer and gets its place", ask(local, "bytes=5000-", ans, sizeof ans) == 206);
+  close(film);
+  for (int i = 0; i < 100 && atomic_load(&oneHeld); i++)
+    usleep(50000);
+  film = hold(url); /* (a line the app does not know of, which ends soon) */
+  verdict("a server that is busy says so at once", ask(local, "bytes=0-", ans, sizeof ans) == 503);
+  hproxy_url_one_line(url, local, sizeof local);
+  pthread_create(&t, NULL, let_go, (void *)(intptr_t)film);
+  verdict("one known for it is asked again for a moment", ask(local, "bytes=0-", ans, sizeof ans) == 206);
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/go", op);
+  hproxy_url_one_line(url, local, sizeof local);
+  int there = ask(local, "bytes=0-", ans, sizeof ans) == 206 && ask(local, "bytes=5000-", ans, sizeof ans) == 206;
+  verdict("a link that leads elsewhere is asked once, its place after that", there && atomic_load(&linkAsked) == 1);
+  verdict("and again when that place is gone",
+          ask(local, "bytes=7000-", ans, sizeof ans) == 206 && atomic_load(&linkAsked) == 2);
+  for (int i = 0; i < 100 && atomic_load(&oneHeld); i++)
+    usleep(50000);
+  hproxy_url_one_line(url, local, sizeof local);
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/film.mkv", op);
+  film = hold(url);
+  for (int i = 0; i < 100 && !atomic_load(&oneHeld); i++)
+    usleep(20000);
+  atomic_store(&refusals, 0);
+  st = ask(local, "bytes=0-", ans, sizeof ans);
+  int first = atomic_load(&refusals);
+  st = st == 503 ? ask(local, "bytes=0-", ans, sizeof ans) : 0;
+  verdict("a server that stays busy is waited for once, not at each request",
+          st == 503 && first == 4 && atomic_load(&refusals) == 5);
+  close(film);
   cookies(sp);
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;

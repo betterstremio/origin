@@ -5,6 +5,7 @@
 #define SB_NATIVE_TEXT_FIRST 1
 #define SB_TEXT_SELECTION_ACK 1
 #define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
+#define SB_CUT_OFF 1 /* video_cut_off (core/video.h) */
 #define SB_TEXT_LOOK 1 /* video_text_look (core/video.h): the subtitles mpv draws take the viewer's style */
 #define SB_GAMEPAD 1
 #define SB_NOWPLAYING \
