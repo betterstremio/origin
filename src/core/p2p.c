@@ -1135,8 +1135,8 @@ void p2p_pump(void) {
     if (A.ih[0]) {
       watch_room(t);
       rest_watch(t, video_state());
-      mobile_watch(t, plat_mobile_data);
     }
+    mobile_watch(t, plat_mobile_data); /* (also while the film is still loading: it sends then too) */
   }
   watch_usb(t);
   if (!R.on) {

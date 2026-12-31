@@ -1,6 +1,12 @@
 /* Which file of a P2P stream plays (core/p2p.c): the engine is a table here, whose files the test sets. */
 #undef SB_P2P_DISK_ONLY
 #define SB_P2P_DISK_ONLY 1 /* (nothing of a running app in /tmp is swept) */
+#include "platform/plat.h"
+static int phoneData; /* the phone is on its own data */
+static int phone_data(void) {
+  return phoneData;
+}
+#define plat_mobile_data phone_data
 #include "core/p2p.c"
 
 static sbe_file list[2000];
@@ -206,6 +212,19 @@ int main(void) {
   check("... and plays again: little", (int)up, 64 * 1024);
   mobile_watch(t += 10, no);
   check("back on Wi-Fi: sends as before", (int)up, full);
+  /* it counts from the start: no list of files yet, and the engine sends already */
+  phoneData = 1;
+  nlist = -1;
+  up = (uint64_t)full;
+  p2p_resolve_local("p2p://0123456789abcdef0123456789abcdef01234567/3?", on_stream, NULL);
+  for (int i = 0; i < 4; i++)
+    p2p_pump();
+  check("on mobile data while the film loads: little", R.on && !A.ih[0] ? (int)up : -1, 64 * 1024);
+  pack(12, ".mkv");
+  for (int i = 0; i < 4 && R.on; i++)
+    p2p_pump();
+  check("... and once it is ready", (int)up, 64 * 1024);
+  p2p_player_closed();
   puts(failed ? "p2p: FAILED" : "p2p: all passed");
   return failed != 0;
 }
