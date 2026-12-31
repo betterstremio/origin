@@ -70,6 +70,15 @@ int main(void) {
   Stream pk3 = pk1;
   pk3.cache = STREAM_CACHE_PENDING;
   CHECK(sb_stream_refresh_first(&pk3, dup, 2) && !strcmp(pk3.title, "z")); /* first listing wins */
+  /* the order among those in the same words, where the addon does not name the file */
+  Stream l[4] = { mk("T", "https://t.example/1", "", STREAM_CACHE_UNKNOWN, "1080p"),
+                  mk("T", "https://t.example/2", "", STREAM_CACHE_UNKNOWN, "720p"),
+                  mk("T", "https://t.example/3", "", STREAM_CACHE_UNKNOWN, "1080p"),
+                  mk("T", "https://t.example/4", "a.mkv", STREAM_CACHE_UNKNOWN, "1080p") };
+  CHECK(!sb_stream_nth(l, 0, &l[0]) && !sb_stream_nth(l, 1, &l[1]) && sb_stream_nth(l, 2, &l[2]) == 1);
+  CHECK(sb_stream_nth(l, 3, &l[3]) == 2); /* (a name without a size tells no file) */
+  l[3].size = 1000;
+  CHECK(!sb_stream_nth(l, 3, &l[3]));
   char ih[41];
   CHECK(sb_magnet_hash("c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=x", ih) &&
         !strcmp(ih, "c12fe1c06bba254a9dc9f519b335aa7c1367a88a"));

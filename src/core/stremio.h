@@ -288,6 +288,7 @@ typedef struct {
   double size;
   int notWeb, nsubs;
   unsigned long long addonKey;
+  int nth; /* how many before it in the addon's answer have the same name and title (0 when its file is named) */
   StreamCache cache;
   int debridVerified; /* the addon said so itself (behaviorHints.cached), not a label's guess */
   int picked; /* the viewer chose it from a list of sources; an app's own choice never sets it */

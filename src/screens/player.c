@@ -1052,9 +1052,9 @@ static void fail(const char *t) {
   if (P.canNext && sb_live_play(P.type, P.id, P.vid))
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
   else if (P.canNext && had_played())
-    best_skip_link(&P.st); /* OK asks for a fresh link to the same file first */
+    best_skip_link(&P.st, P.vid); /* OK asks for a fresh link to the same stream first */
   else if (P.canNext)
-    best_skip(&P.st); /* OK picks the best of the others */
+    best_skip(&P.st, P.vid); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
   if (P.isTrailer && !P.pictured && !net_link_down())
     autoGo = trailer_refused(P.url) && detail_trailer_more(P.id); /* (the title's next one, by itself) */

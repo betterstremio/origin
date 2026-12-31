@@ -4470,6 +4470,7 @@ static void stream_from_saved(Stream *out, const cJSON *s) {
   copy_str(out->title, sizeof out->title, js_str(s, "title", ""));
   out->p2p = !strncmp(out->url, "p2p://", 6);
   out->addonKey = strtoull(js_str(s, "addonKey", ""), NULL, 16);
+  out->nth = (int)js_num(s, "nth", 0);
   out->debridVerified = js_bool(s, "debrid", 0);
   int cache = (int)js_num(s, "cache", STREAM_CACHE_UNKNOWN);
   if (cache == STREAM_CACHE_READY || cache == STREAM_CACHE_PENDING)
@@ -4495,6 +4496,8 @@ static void stream_to_saved(const Stream *s, cJSON *o) {
     snprintf(key, sizeof key, "%llx", s->addonKey);
     cJSON_AddStringToObject(o, "addonKey", key);
   }
+  if (s->nth)
+    cJSON_AddNumberToObject(o, "nth", s->nth);
   if (s->cache != STREAM_CACHE_UNKNOWN)
     cJSON_AddNumberToObject(o, "cache", s->cache);
   if (s->debridVerified)
@@ -4572,6 +4575,7 @@ static void streams_answer(StreamPart *p, const cJSON *arr) {
         break;
       if (stream_parse(&g.items[g.n], s, p->name)) {
         g.items[g.n].addonKey = p->addonKey;
+        g.items[g.n].nth = sb_stream_nth(g.items, g.n, &g.items[g.n]);
         g.n++;
       }
     }
