@@ -75,7 +75,7 @@ int main(void) {
   eq("b hdr", t.hdr, "HDR10");
   eq("b langs", t.langs, "EN");
   eq("b release", t.release, "2026 2160p AMZN WEB-DL DDP5.1 HDR H 265-CHORTLE");
-  num("b size", t.sizeMB, 12459);
+  num("b size", t.sizeMB, 12800); /* (12.5 GB, as its text says) */
   /* MediaFusion: the tags written as words, no file extension, a name with a symbol in the middle */
   Stream c = mk(
       "MediaFusion | ElfHosted \xf0\x9f\xa7\xb2 AD \xe2\x9a\xa1\xef\xb8\x8f 1080p",
@@ -86,7 +86,14 @@ int main(void) {
   eq("c source", t.source, "Blu-ray");
   eq("c langs", t.langs, "ES");
   eq("c release", t.release, "2026 [Bluray 1080p][Esp]");
-  num("c size", t.sizeMB, 9671);
+  num("c size", t.sizeMB, 9226.2); /* (9.01 GB) */
+  c.title[0] = 0; /* no size in the text: the bytes in thousands */
+  best_stream_tags(&c, &es, "Clayface", &t);
+  num("c size alone", t.sizeMB, 9902.8);
+  strcpy(c.title, "Season pack 80 GB"); /* another file's */
+  best_stream_tags(&c, &es, "Clayface", &t);
+  num("c size in a pack", t.sizeMB, 9902.8);
+  num("700 MB", best_size_mb(&c, 700e6), 700);
   /* nothing to read: the empty tags, the release from the name */
   Stream d = mk("Some stream", "", "", 0);
   best_stream_tags(&d, NULL, NULL, &t);
@@ -135,6 +142,23 @@ int main(void) {
     best_raw_text(&w, big, sizeof big);
     eq("raw joiners and lines", big, "AB  \xc2\xb7  one two  \xc2\xb7  three  \xc2\xb7  f");
   }
+  /* the marks addons put before the seeds; the first kind before the others ("👤 5 👥 12": seeds and peers) */
+  static const struct {
+    const char *text;
+    int want;
+  } SEEDS[] = { { "\xf0\x9f\x93\xa6 2.1 GB \xf0\x9f\x91\xa5 145 \xf0\x9f\x94\x8d 1337x", 145 },
+                { "\xf0\x9f\x92\xbe 9.1 GB \xf0\x9f\x91\xa5 12 1337x", 12 },
+                { "\xf0\x9f\x8c\xb1 45", 45 },
+                { "\xe2\x87\x84 45\xe2\x9d\xa6", 45 },
+                { "\xf0\x9f\x91\xa5 12 \xf0\x9f\x91\xa4 5", 5 },
+                { "\xf0\x9f\x8c\xb1 150 \xf0\x9f\x91\xa5 2", 150 },
+                { "Seeders: 150 \xf0\x9f\x91\xa5 2", 150 },
+                { "\xf0\x9f\x8c\xb1 Bio", -1 } };
+  for (size_t i = 0; i < sizeof SEEDS / sizeof *SEEDS; i++) {
+    Stream sd = mk("A", SEEDS[i].text, "", 0);
+    best_stream_tags(&sd, NULL, "Film", &t);
+    num(SEEDS[i].text, t.seeds, SEEDS[i].want);
+  }
   /* a size written out, as yt-dlp's addons name their sources; a word with an x in it is none */
   eq("size 1080", best_res_of("YT-DLP Player 1920x1080\n96 - 1920x1080"), "1080p");
   eq("size 720", best_res_of("SB Player 1280x720"), "720p");
@@ -143,6 +167,36 @@ int main(void) {
   eq("size 4K", best_res_of("Player 3840x2160"), "4K");
   eq("size named with p first", best_res_of("Film 720p 1920x1080"), "720p");
   eq("no size", best_res_of("Film x264 5x20 S01x02 maxx1080"), "");
+  /* the number of the picture before a word that tells of the disc or of the scan */
+  static const char *const RES[][2] = {
+    { "Mad.Max.Fury.Road.2015.1080p.UHD.BluRay.DDP7.1.HDR.x265-NCmt", "1080p" },
+    { "The.Thing.1982.4K.REMASTERED.1080p.BluRay.x264.DTS-FGT", "1080p" },
+    { "Stalker.1979.2K.Restoration.1080p.BluRay", "1080p" },
+    { "Joker.2019.720p.UHD.BluRay.x264", "720p" },
+    { "Alien.1979.4K.Remaster.1920x1080.BluRay", "1080p" },
+    { "Torrentio 4k DV\nDune.2021.2160p.WEB-DL", "4K" },
+    { "Dune 2021 4K UHD BluRay REMUX", "4K" },
+    { "Film 2024 QHD", "1440p" },
+    { "Concert.2019.1080i.HDTV.H264", "1080p" },
+    { "Film 2024 FullHD", "1080p" },
+    { "Film 2024 Full HD", "1080p" },
+    { "Film.2024.540p.WEB", "SD" },
+    { "Film 2024 DVDRip", "" },
+    { "Show.S01E01.1080p.AI.Upscaled.4K", "4K" },
+    { "Film 4K Upscaled from 1080p", "4K" },
+  };
+  for (size_t i = 0; i < sizeof RES / sizeof *RES; i++)
+    eq(RES[i][0], best_res_of(RES[i][0]), RES[i][1]);
+  /* a size beside the sound is not its channels */
+  char au[64];
+  best_audio_of("Film 1080p AAC - YTS \xf0\x9f\x91\xa4 200 \xf0\x9f\x92\xbe 2.1 GB", au, sizeof au);
+  eq("size after AAC", au, "AAC");
+  best_audio_of("Film 1080p AAC 2.1 Go", au, sizeof au);
+  eq("French size after AAC", au, "AAC");
+  best_audio_of("Film.1080p.DTS-HD.MA.5.1.MBluRay", au, sizeof au);
+  eq("channels before a word that begins as a unit", au, "DTS-HD MA 5.1");
+  best_audio_of("\xf0\x9f\x92\xbe 8.1GB Film 1080p DDP5.1", au, sizeof au);
+  eq("size before the channels", au, "EAC3 5.1");
   printf(fails ? "%d FAILED\n" : "tags: all passed\n", fails);
   return fails != 0;
 }
