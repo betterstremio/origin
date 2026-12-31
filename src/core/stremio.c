@@ -1371,25 +1371,198 @@ int sb_name_defs(const char *title, CatalogDef *out, int max) {
   }
   return n;
 }
+/* IMDb's score as an addon gives it: a number or text, with a point or a comma. 0 for none ("N/A", 0, "81/100") */
+static double rating_of(const cJSON *v) {
+  if (cJSON_IsNumber(v))
+    return v->valuedouble > 0 && v->valuedouble <= 10 ? v->valuedouble : 0;
+  if (!cJSON_IsString(v))
+    return 0;
+  char t[16];
+  copy_str(t, sizeof t, v->valuestring);
+  char *c = strchr(t, ',');
+  if (c)
+    *c = '.';
+  char *e;
+  double r = strtod(t, &e);
+  if (e == t || !(r > 0 && r <= 10))
+    return 0;
+  while (*e == ' ')
+    e++;
+  return !*e || !strcmp(e, "/10") ? r : 0;
+}
+static int fmt_rating(const cJSON *v, char *out, size_t cap) {
+  double r = rating_of(v);
+  if (cap)
+    out[0] = 0;
+  if (r > 0)
+    snprintf(out, cap, "%.1f", r);
+  return r > 0;
+}
+/* a year or a span of them; a whole date ("2024-05-01", with or without its time) is its year, no series that goes on.
+   What has more to say after it stays as it came */
+static void year_of(const char *rel, char *out, size_t cap) {
+  int y, m, d;
+  if (strlen(rel) >= 10 && rel[4] == '-' && rel[7] == '-' && (!rel[10] || rel[10] == 'T') &&
+      sscanf(rel, "%4d-%2d-%2d", &y, &m, &d) == 3)
+    snprintf(out, cap, "%04d", y);
+  else {
+    copy_str(out, cap, rel);
+    size_t n = strlen(rel), dash = strspn(rel, "0123456789");
+    if (dash == 4 && n > 8 && !strncmp(rel, rel + n - 4, 4) &&
+        ((n == 9 && rel[4] == '-') || (n == 11 && !strncmp(rel + 4, "\xe2\x80\x93", 3))))
+      snprintf(out, cap, "%.4s", rel); /* ("2026-2026") */
+  }
+}
+/* the year of a title without "releaseInfo": its "year", else that of the day it came out */
+static void year_known(const cJSON *m, char *out, size_t cap) {
+  double y = js_num(m, "year", 0);
+  int d;
+  out[0] = 0;
+  if (y >= 1 && y <= 9999)
+    snprintf(out, cap, "%.0f", y);
+  else if (js_str(m, "year", "")[0])
+    copy_str(out, cap, js_str(m, "year", ""));
+  else if (sscanf(js_str(m, "released", ""), "%4d-", &d) == 1 && d > 1800)
+    snprintf(out, cap, "%d", d);
+}
+/* a word in the place of a fact the addon does not know (OMDb's way) */
+static int no_fact(const char *s) {
+  while (*s == ' ')
+    s++;
+  return !*s || !strcasecmp(s, "N/A") || !strcmp(s, "null") || !strcmp(s, "undefined");
+}
+static void fact_put(cJSON *m, const char *k, const char *v) { /* v NULL: it goes */
+  cJSON_DeleteItemFromObjectCaseSensitive(m, k);
+  if (v)
+    cJSON_AddStringToObject(m, k, v);
+}
+static void name_add(cJSON *l, const char *s, size_t n) {
+  char t[200];
+  while (n && *s == ' ')
+    s++, n--;
+  while (n && s[n - 1] == ' ')
+    n--;
+  if (n >= sizeof t)
+    return;
+  memcpy(t, s, n);
+  t[n] = 0;
+  if (!no_fact(t))
+    cJSON_AddItemToArray(l, cJSON_CreateString(t));
+}
+/* people or genres as the list of texts the protocol says: some addons send one text ("Drama, Crime") or a list of
+   {"id":1,"name":"Drama"} */
+static void names_tidy(cJSON *m, const char *k) {
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(m, k), *x;
+  int right = cJSON_IsArray(v);
+  if (right)
+    cJSON_ArrayForEach(x, v)
+      right &= cJSON_IsString(x) && !no_fact(x->valuestring);
+  if (!v || right)
+    return;
+  cJSON *l = cJSON_CreateArray();
+  if (cJSON_IsString(v))
+    for (const char *q = v->valuestring; *q; q += *q == ',') {
+      size_t n = strcspn(q, ",");
+      name_add(l, q, n);
+      q += n;
+    }
+  else if (cJSON_IsArray(v))
+    cJSON_ArrayForEach(x, v) {
+      const char *n = cJSON_IsString(x) ? x->valuestring : js_str(x, "name", "");
+      name_add(l, n, strlen(n));
+    }
+  cJSON_DeleteItemFromObjectCaseSensitive(m, k);
+  cJSON_AddItemToObject(m, k, l);
+}
+/* "102" and 102 are minutes, "01:42:00" is 1h 42min; "17S min" is no length (Cinemeta's for some series). The
+   rest stays as it came */
+static void length_tidy(cJSON *m) {
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(m, "runtime");
+  const char *t = cJSON_IsString(v) ? v->valuestring : "";
+  char o[32];
+  int h, mi, sec, end = 0;
+  double n = cJSON_IsNumber(v) ? v->valuedouble : 0;
+  size_t l = strspn(t, "0123456789");
+  if (l && l < 5 && !t[l])
+    n = atoi(t);
+  if (n >= 1 && n < 1000)
+    snprintf(o, sizeof o, "%.0f min", n);
+  else if (sscanf(t, "%2d:%2d:%2d%n", &h, &mi, &sec, &end) == 3 && !t[end] && h >= 0 && mi >= 0 && mi < 60 && h + mi) {
+    if (h)
+      snprintf(o, sizeof o, "%dh %dmin", h, mi);
+    else
+      snprintf(o, sizeof o, "%d min", mi);
+  } else if ((cJSON_IsNumber(v) && n < 1) || (cJSON_IsString(v) && (no_fact(t) || (l && !t[l] && !atoi(t)) ||
+                                                                    (l && t[l] == 'S' && !strcmp(t + l, "S min")))))
+    o[0] = 0;
+  else
+    return;
+  fact_put(m, "runtime", o[0] ? o : NULL);
+}
+/* a title's facts in one form, for every page that shows them */
+static void facts_tidy(cJSON *m) {
+  char t[64];
+  if (!cJSON_GetObjectItemCaseSensitive(m, "genres")) {
+    cJSON *g = cJSON_DetachItemFromObjectCaseSensitive(m, "genre");
+    if (g)
+      cJSON_AddItemToObject(m, "genres", g);
+  }
+  static const char *const LISTS[] = { "genres", "cast", "director", "writer" }, *const TEXTS[] = {
+    "releaseInfo", "year", "country", "description", "awards"
+  };
+  for (size_t i = 0; i < sizeof LISTS / sizeof *LISTS; i++)
+    names_tidy(m, LISTS[i]);
+  for (size_t i = 0; i < sizeof TEXTS / sizeof *TEXTS; i++) {
+    const char *v = js_str(m, TEXTS[i], NULL);
+    if (v && no_fact(v))
+      fact_put(m, TEXTS[i], NULL);
+  }
+  length_tidy(m);
+  if (!cJSON_GetObjectItemCaseSensitive(m, "releaseInfo")) {
+    year_known(m, t, sizeof t);
+    if (t[0])
+      fact_put(m, "releaseInfo", t);
+  }
+  const cJSON *r = cJSON_GetObjectItemCaseSensitive(m, "imdbRating");
+  if (r) {
+    int has = fmt_rating(r, t, sizeof t);
+    cJSON_DeleteItemFromObjectCaseSensitive(m, "imdbRating");
+    if (has)
+      cJSON_AddStringToObject(m, "imdbRating", t);
+  }
+  const cJSON *n = cJSON_GetObjectItemCaseSensitive(m, "releaseInfo");
+  if (cJSON_IsNumber(n)) { /* (2024 and not "2024") */
+    double y = n->valuedouble;
+    cJSON_DeleteItemFromObjectCaseSensitive(m, "releaseInfo");
+    if (y >= 1 && y <= 9999) {
+      snprintf(t, sizeof t, "%.0f", y);
+      cJSON_AddStringToObject(m, "releaseInfo", t);
+    }
+  }
+  const char *rel = js_str(m, "releaseInfo", NULL);
+  if (rel && strlen(rel) < sizeof t) {
+    year_of(rel, t, sizeof t);
+    if (strcmp(t, rel)) {
+      cJSON_DeleteItemFromObjectCaseSensitive(m, "releaseInfo");
+      cJSON_AddStringToObject(m, "releaseInfo", t);
+    }
+  }
+}
 void sb_meta_line(const cJSON *m, char *out, size_t cap) {
   const char *rel = js_str(m, "releaseInfo", NULL);
   char yr[32] = "";
   if (rel)
-    copy_str(yr, sizeof yr, rel);
+    year_of(rel, yr, sizeof yr);
   else {
-    double y = js_num(m, "year", 0);
+    double y = js_num(m, "releaseInfo", 0);
     if (y)
       snprintf(yr, sizeof yr, "%d", (int)y);
     else
-      copy_str(yr, sizeof yr, js_str(m, "year", ""));
+      year_known(m, yr, sizeof yr);
   }
   const char *rt = js_str(m, "runtime", "");
-  const cJSON *ir = cJSON_GetObjectItemCaseSensitive(m, "imdbRating");
-  char irs[16] = "";
-  if (cJSON_IsNumber(ir))
-    snprintf(irs, sizeof irs, "%.1f", ir->valuedouble);
-  else if (cJSON_IsString(ir) && ir->valuestring[0])
-    copy_str(irs, sizeof irs, ir->valuestring);
+  char irs[16];
+  fmt_rating(cJSON_GetObjectItemCaseSensitive(m, "imdbRating"), irs, sizeof irs);
   snprintf(out, cap, "%s%s%s%s%s%s", yr, (*yr && (*rt || *irs)) ? "   " : "", rt, (*rt && *irs) ? "   " : "",
            *irs ? "IMDb " : "", irs);
 }
@@ -2189,6 +2362,7 @@ static void meta_put(const char *k, cJSON *m, double age) {
   vid_tidy(m);
   metaVer++;
   audiolang_alias(js_str(m, "id", ""), js_str(m, "imdb_id", "")); /* (Force original language for a Kitsu or MAL id) */
+  facts_tidy(m);
   int slot = 0, same = -1;
   unsigned old = 0xffffffffu;
   for (int i = 0; i < 40; i++) {
