@@ -276,6 +276,7 @@ static void load(void) {
     utf8_fit(e->description, sizeof e->description, js_str(o, "description", ""));
     utf8_end(e->name); /* (older versions saved half a character at the end) */
     utf8_end(e->description);
+    utf8_end(e->filename);
     if (nextKey <= d->key)
       nextKey = d->key + 1;
     if (d->state == DL_REMOVING) {
