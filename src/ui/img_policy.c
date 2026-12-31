@@ -17,6 +17,20 @@ int img_pixels_ok(long long w, long long h) {
   return w * h <= IMG_MAX_PIXELS;
 }
 
+unsigned img_far_score(int row, int focusRow, unsigned age) {
+  unsigned d = focusRow < 0     ? 0u
+               : row < 0        ? 2u
+               : row > focusRow ? (unsigned)(row - focusRow)
+                                : (unsigned)(focusRow - row);
+  return (d << 20) | (age < 0xfffffu ? age : 0xfffffu); /* (32 bits: 64 broke the ARM compiler) */
+}
+long img_wait_cap(long budget) {
+  return budget / 3 < 32L * 1024 * 1024 ? budget / 3 : 32L * 1024 * 1024;
+}
+int img_rows_kept(long budget) {
+  return budget < 64L * 1024 * 1024 ? 2 : 3;
+}
+
 int img_url_is_file(const char *url) {
   return url && !strncmp(url, "file://", 7);
 }
@@ -166,4 +180,30 @@ FILE *img_open_local(const char *path, const char *const *roots, int n) {
   }
   close_path(file);
   return NULL;
+}
+
+static int jpeg_progressive(const unsigned char *d, size_t n) { /* its frame header: SOF2, before the first scan */
+  if (n < 4 || d[0] != 0xff || d[1] != 0xd8)
+    return 0;
+  for (size_t i = 2; i + 4 <= n;) {
+    if (d[i] != 0xff || d[i + 1] == 0xff || !d[i + 1]) {
+      i++; /* (filling, or bytes between two segments) */
+      continue;
+    }
+    int m = d[i + 1];
+    if (m == 0xc2)
+      return 1;
+    if (m == 0xc0 || m == 0xc1 || m == 0xda || m == 0xd9)
+      return 0;
+    if (m == 1 || (m >= 0xd0 && m <= 0xd8))
+      i += 2; /* (markers with no length) */
+    else
+      i += 2 + ((size_t)d[i + 2] << 8 | d[i + 3]);
+  }
+  return 0;
+}
+long long img_decode_bytes(const unsigned char *data, size_t len, long long w, long long h) {
+  if (!img_pixels_ok(w, h))
+    return 0; /* (it is not decoded) */
+  return w * h * (jpeg_progressive(data, len) ? 13 : 6);
 }
