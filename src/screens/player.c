@@ -1407,8 +1407,11 @@ static int alt_wait(VidState vs) {
     lw_reset(&P.altWait);
     return 0;
   }
-  return lw_left(&P.altWait, now_(), video_load_generation(), video_buffered_end(), 0, LW_ALT_STALL_S, LW_ALT_MAX_S) <=
-         0;
+  double stall = LW_ALT_STALL_S;
+#if SB_TPK
+  stall = LW_ALT_MAX_S; /* (a Samsung's player does not say what it has loaded before the film is ready) */
+#endif
+  return lw_left(&P.altWait, now_(), video_load_generation(), video_buffered_end(), 0, stall, LW_ALT_MAX_S) <= 0;
 }
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
    load, try_resume jumps to it at the first picture), so they cannot disagree. 0: from the start. *fromLib is 1 when
