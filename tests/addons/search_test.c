@@ -303,8 +303,12 @@ static void failures(void) {
   says(""); /* (all answered: there is no such title) */
   linkDown = 1;
   says(""); /* (they did answer) */
-  linkDown = 0;
   S.catFail[0] = 1;
+  says("Some of your addons did not answer"); /* (its server is gone, not the network) */
+  S.catFail[1] = 1;
+  says("Your addons did not answer"); /* (IMDb did) */
+  S.catFail[1] = 0;
+  linkDown = 0;
   put(&S.cat[1], "z1", "ZZ Top");
   says("");
 }

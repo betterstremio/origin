@@ -802,12 +802,12 @@ static void merge(void) {
   int lost = 0;
   for (int c = 0; c < S.ncat; c++)
     lost += S.catFail[c] != 0;
-  S.fail = !all || n                                    ? FAIL_NONE /* (said in the hint line, never as a card) */
-           : (lost || S.topFail) && net_link_down()     ? FAIL_LINK
-           : S.topFail && !liveOnly && sb_search_imdb() ? FAIL_ALL
-           : !lost                                      ? FAIL_NONE
-           : lost == S.ncat                             ? FAIL_ADDONS
-                                                        : FAIL_SOME;
+  S.fail = !all || n ? FAIL_NONE /* (said in the hint line, never as a card) */
+           : (lost || S.topFail) && lost == S.ncat && (liveOnly || S.topFail) && net_link_down() ? FAIL_LINK
+           : S.topFail && !liveOnly && sb_search_imdb()                                          ? FAIL_ALL
+           : !lost                                                                               ? FAIL_NONE
+           : lost == S.ncat                                                                      ? FAIL_ADDONS
+                                                                                                 : FAIL_SOME;
   if (S.phone && n && SCR == SCR_SEARCH) {
     S.phone = 0;
     S.zone = 2;
