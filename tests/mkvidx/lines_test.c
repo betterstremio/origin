@@ -307,6 +307,23 @@ int main(void) {
   check("after a jump, a line that still shows is read first", first == 55);
   check("... then those of the moment, before any that is over", mkv_lines_in(s, 0, 60, 61, NULL, 0, NULL, 0) > 50);
   mkv_close(s);
+
+  /* Hebrew typed for players that lay lines out from the left: each mark goes to its own end. One that begins with
+     three dots among lines typed as they are read stays as it is */
+  static const char *const HEB[2][4] = { { ".שלום", "?מה שלומך", ".טוב\nואתה -", "אז" },
+                                         { "שלום.", "מה שלומך?", "...טוב.", "...אז" } };
+  for (int i = 0; i < 4; i++) {
+    add(1, i * 1000, 900, HEB[0][i]);
+    add(2, i * 1000, 900, HEB[1][i]);
+  }
+  build(2, 0, 10);
+  for (int n = 0; n < 2; n++) {
+    s = watch(0, n, 4, 5);
+    check(n ? "Hebrew typed as it is read" : "Hebrew typed from the left",
+          shows(s, n, 0.5, "שלום.") == 1 && shows(s, n, 1.5, "מה שלומך?") == 1 &&
+              shows(s, n, 2.5, n ? "...טוב." : "טוב.\n- ואתה") == 1 && shows(s, n, 3.5, n ? "...אז" : "אז") == 1);
+    mkv_close(s);
+  }
   struct timespec ts = { 0, 300000000 };
   nanosleep(&ts, NULL); /* (the readers' threads end by themselves) */
   free(file.b);

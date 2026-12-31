@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "core/subs.h"
+#include "core/hebmarks.h"
 #include "core/subs_charset.h"
 #include "core/net.h"
 #include "core/json.h"
@@ -481,63 +482,15 @@ void subs_free(Cue *c, int n) {
   free(c);
 }
 
+static void hebrew_marks(Cue *c, int n) {
+  HebMarks m = { 0, 0 };
+  for (int i = 0; i < n; i++)
+    hebmarks_count(&m, c[i].t);
+  for (int i = 0; hebmarks_old(&m) && i < n; i++)
+    hebmarks_turn(c[i].t);
+}
 /* some subtitle hosts hand out the .gz file itself (no Content-Encoding): unpacked here, 16 MB at most; then the
    text's own encoding (UTF-16 has zero bytes, so it is decoded before anything reads it as a C string) */
-/* ---- Hebrew typed for a player that lays every line out from the left ----
-   Such a file has each line's last mark before its first letter (".שלום") and a speaker's dash after the last one. Read
-   as it is meant now, the mark would stand at the wrong end of every line. It is a habit of the whole file, so it is
-   told by the whole file: most marks before their line, next to none after one. */
-static int is_mark(char c) {
-  return c && strchr(".,?!:;", c) != NULL;
-}
-static int hebrew_row(const char *a, const char *z) { /* its first letter is one (two bytes, D6 90 to D7 BF) */
-  for (; a < z; a++) {
-    unsigned char c = (unsigned char)*a;
-    if ((c | 32) >= 'a' && (c | 32) <= 'z')
-      return 0;
-    if (c >= 0x80)
-      return (c == 0xd6 && z - a > 1 && (unsigned char)a[1] >= 0x90) || c == 0xd7;
-  }
-  return 0;
-}
-static void row_turn(char *a, char *z) { /* the marks before it go after it, the dash after it goes before it */
-  char *m = a, *d = z, *out;
-  while (m < z && is_mark(*m))
-    m++;
-  while (d > m && (d[-1] == '-' || d[-1] == ' '))
-    d--;
-  if ((m == a && d == z) || !(out = malloc((size_t)(z - a))))
-    return;
-  size_t o = 0;
-  for (char *p = z; p > d;)
-    out[o++] = *--p;
-  memcpy(out + o, m, (size_t)(d - m));
-  o += (size_t)(d - m);
-  for (char *p = m; p > a;)
-    out[o++] = *--p;
-  memcpy(a, out, o);
-  free(out);
-}
-static void hebrew_marks(Cue *c, int n) {
-  int first = 0, last = 0;
-  for (int turn = 0; turn < 2; turn++) {
-    for (int i = 0; i < n; i++)
-      for (char *a = c[i].t, *z; a; a = *z ? z + 1 : NULL) {
-        z = a + strcspn(a, "\n");
-        if (!hebrew_row(a, z))
-          continue;
-        if (turn)
-          row_turn(a, z);
-        else {
-          first += is_mark(*a);
-          last += is_mark(z[-1]);
-        }
-      }
-    if (first < 3 || first < last * 4)
-      return;
-  }
-}
-
 int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out) {
   *out = NULL;
   if (!body)
