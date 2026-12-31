@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "core/subs.h"
+#include "core/hebmarks.h"
 #include "core/subs_charset.h"
 #include "core/net.h"
 #include "core/json.h"
@@ -54,6 +55,35 @@ static int cmp_cue(const void *a, const void *b) {
   double x = ((const Cue *)a)->s, y = ((const Cue *)b)->s;
   return x < y ? -1 : x > y;
 }
+/* by start; cues of the same start stay in the file's order (qsort may swap them: the second speaker's line came above
+   the first's) */
+static void cues_sort(Cue *c, int n) {
+  int sorted = 1;
+  for (int i = 1; i < n && sorted; i++)
+    sorted = c[i - 1].s <= c[i].s;
+  if (sorted)
+    return;
+  Cue *tmp = malloc((size_t)n * sizeof *tmp), *from = c, *to = tmp;
+  if (!tmp) {
+    qsort(c, (size_t)n, sizeof *c, cmp_cue);
+    return;
+  }
+  for (int w = 1; w<n; w = w> n / 2 ? n : w * 2) { /* merged in runs of 1, 2, 4... */
+    for (int a = 0; a < n; a += 2 * w) {
+      int m = n - a > w ? a + w : n, e = n - m > w ? m + w : n, i = a, k = m;
+      for (int o = a; o < e; o++)
+        to[o] = i < m && (k >= e || from[i].s <= from[k].s) ? from[i++] : from[k++];
+      if (e == n)
+        break;
+    }
+    Cue *was = from;
+    from = to;
+    to = was;
+  }
+  if (from != c)
+    memcpy(c, from, (size_t)n * sizeof *c);
+  free(tmp);
+}
 static void cue_add(Cue **cues, int *n, int *cap, double s, double e, const char *t) {
   if (*n == *cap) {
     int cap2 = *cap ? *cap * 2 : 256;
@@ -96,8 +126,8 @@ static size_t put_utf8(char *o, unsigned c) {
   return 4;
 }
 /* subtitle files come in whatever their authors saved: UTF-16 (with a BOM, or told by its zero bytes), UTF-8 (BOM or
-   not), else the Windows code page old SRT files use: 1252, or the one the viewer chose for the track (legacy: 1250 or
-   1251). Line ends become "\n" whatever they were. malloc'd */
+   not), else the Windows code page old SRT files use: 1252, the one the viewer chose for the track or the one of its
+   language (legacy, subs_charset). Line ends become "\n" whatever they were. malloc'd */
 static char *to_text(const unsigned char *b, size_t n, int legacy) {
   int be = -1, utf8_bom = 0; /* UTF-16: 0 little-endian, 1 big-endian */
   if (n >= 2 && b[0] == 0xff && b[1] == 0xfe) {
@@ -126,7 +156,11 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
   char *out = malloc(n * 3 + 8);
   size_t o = 0;
   int cs =
-      be >= 0 || utf8_bom ? SUBS_CS_UTF8 : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
+      be >= 0 || (utf8_bom && subs_charset(b, n, SUBS_CS_1252) == SUBS_CS_UTF8) /* (a mark some tool put before an old
+                                                                                    file says nothing about it) */
+          ? SUBS_CS_UTF8
+          : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
+  int stray = legacy & ~SUBS_CS_GUESS; /* the page of the odd byte in a UTF-8 file */
   if (be >= 0)
     for (size_t i = 0; i + 1 < n; i += 2) {
       unsigned c = be ? (unsigned)(b[i] << 8 | b[i + 1]) : (unsigned)(b[i + 1] << 8 | b[i]);
@@ -144,7 +178,7 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
     for (size_t i = 0, k; i < n; i += k) {
       k = subs_utf8_len(b + i, n - i);
       if (!k) { /* (a stray byte: an older file's letter, most often) */
-        o += put_utf8(out + o, subs_charset_cp(SUBS_CS_1252, b[i]));
+        o += put_utf8(out + o, subs_charset_cp(stray > SUBS_CS_1252 ? stray : SUBS_CS_1252, b[i]));
         k = 1;
       } else if (b[i]) {
         memcpy(out + o, b + i, k);
@@ -284,7 +318,7 @@ static int parse_ass(const char *txt, Cue **out) {
   }
   free(buf);
   if (n)
-    qsort(cues, n, sizeof *cues, cmp_cue);
+    cues_sort(cues, n);
   *out = cues;
   return n;
 }
@@ -436,7 +470,7 @@ int subs_parse(const char *txt, Cue **out) {
     cue_block(&cues, &n, &cap, s, e, body, end, 0);
   free(buf);
   if (n)
-    qsort(cues, n, sizeof *cues, cmp_cue);
+    cues_sort(cues, n);
   *out = cues;
   return n;
 }
@@ -448,6 +482,13 @@ void subs_free(Cue *c, int n) {
   free(c);
 }
 
+static void hebrew_marks(Cue *c, int n) {
+  HebMarks m = { 0, 0 };
+  for (int i = 0; i < n; i++)
+    hebmarks_count(&m, c[i].t);
+  for (int i = 0; hebmarks_old(&m) && i < n; i++)
+    hebmarks_turn(c[i].t);
+}
 /* some subtitle hosts hand out the .gz file itself (no Content-Encoding): unpacked here, 16 MB at most; then the
    text's own encoding (UTF-16 has zero bytes, so it is decoded before anything reads it as a C string) */
 int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out) {
@@ -490,6 +531,7 @@ int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **
   free(buf);
   int k = subs_parse_any(txt, out);
   free(txt);
+  hebrew_marks(*out, k);
   return k;
 }
 int subs_parse_body(const unsigned char *body, size_t len, Cue **out) {
@@ -1256,7 +1298,7 @@ int subs_parse_timedtext(const char *x, Cue **out) {
     }
   }
   if (n)
-    qsort(cues, n, sizeof *cues, cmp_cue);
+    cues_sort(cues, n);
   *out = cues;
   return n;
 }

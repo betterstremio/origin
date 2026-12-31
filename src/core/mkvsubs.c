@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "core/mkvsubs.h"
+#include "core/hebmarks.h"
 #include "core/net.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -281,6 +282,7 @@ typedef struct {
   char **raw;
   unsigned *rser, nser;
   int rawOn;
+  HebMarks heb; /* how its Hebrew lines are typed */
 } TState;
 /* raw / rser: the events as the file has them, with the order they came in (only while rawOn: shown styled) */ /* state:
                                                                                                                    0
@@ -1662,6 +1664,7 @@ static void ts_add(TState *t, Line *ln, int pidx, long long skey, char *raw) {
   memmove(t->pidx + a + 1, t->pidx + a, (t->n - a) * sizeof *t->pidx);
   memmove(t->skey + a + 1, t->skey + a, (t->n - a) * sizeof *t->skey);
   t->l[a] = *ln;
+  hebmarks_count(&t->heb, ln->t);
   if (ln->e - ln->s > t->longest)
     t->longest = ln->e - ln->s;
   t->pidx[a] = pidx;
@@ -3361,6 +3364,8 @@ int mkv_lines_at(MkvSession *s, int n, double t, MkvLine *out, int max, char *bu
       o->bold = l->bold;
       o->layer = l->layer;
     }
+    for (int i = 0; hebmarks_old(&x->heb) && i < k; i++)
+      hebmarks_turn((char *)out[i].t); /* (a copy in buf) */
     /* oldest first, the way they appeared */
     for (int i = 0; i < k / 2; i++) {
       MkvLine tmp = out[i];
