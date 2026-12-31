@@ -1069,8 +1069,6 @@ static const char *fail_reason(void) {
     return T(form_touch() ? "This device can’t play HEVC 10-bit video" : "This TV can’t play HEVC 10-bit video");
   if (c && strstr(hdr, "DV") && !strstr(hdr, "HDR") && !c->dv)
     return T(form_touch() ? "This device can’t play Dolby Vision video" : "This TV can’t play Dolby Vision video");
-  if (c && res && !strcmp(res, "8K"))
-    return T(form_touch() ? "This device can’t play 8K video" : "This TV can’t play 8K video");
   if (c && res && !strcmp(res, "4K") && c->maxRes && c->maxRes < 2160)
     return T(form_touch() ? "This device can’t play 4K video" : "This TV can’t play 4K video");
   int hdrS = has_word(lab, "hdr") || has_word(lab, "hdr10") || strstr(lab, "hdr10+") || has_word(lab, "hlg");
@@ -1082,7 +1080,11 @@ static const char *fail_reason(void) {
     if (tv_code(tv, 200, 200) || tv_code(tv, 203, 203) || video_audio_unsupported())
       return T(form_touch() ? "This device can’t play this video’s sound (DTS or TrueHD)"
                             : "This TV can’t play this video’s sound (DTS or TrueHD)");
-  if (tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"))
+  int refused = tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"); /* (the picture's format) */
+  if (refused && !strcmp(res, "8K")) /* (only then: whether the panel is an 8K one is not known) */
+    return FORM_SAYS(T("This TV can’t play 8K video"), T("This device can’t play 8K video"),
+                     T("This device can’t play 8K video"));
+  if (refused)
     return FORM_SAYS(T("The video format isn’t supported by this TV"),
                      T("The video format isn’t supported by this computer"),
                      T("The video format isn’t supported by this device"));

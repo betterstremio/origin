@@ -161,6 +161,25 @@ static const char *size_named(const char *s) {
   }
   return "";
 }
+/* 8K as the picture's own size (s in lower case): the word, but not where 4K is named before it ("4K UHD (8K scan)",
+   "4K remastered from 8K"), nor for a scan alone, nor the end of a number ("1.8K") */
+static int named_8k(const char *s) {
+  for (const char *p = strstr(s, "8k"); p; p = strstr(p + 1, "8k")) {
+    if ((p > s && isalnum((unsigned char)p[-1])) || isalnum((unsigned char)p[2]))
+      continue;
+    if (p > s + 1 && p[-1] == '.' && isdigit((unsigned char)p[-2]) &&
+        (p == s + 2 || (p[-3] != '.' && !isalnum((unsigned char)p[-3]))))
+      continue; /* (not "2022.8K" or "S01E02.8K") */
+    const char *n = p + 2 + strspn(p + 2, " ._-");
+    if (!strncmp(n, "scan", 4) || !strncmp(n, "master", 6) || !strncmp(n, "source", 6))
+      continue;
+    char before[2048];
+    snprintf(before, sizeof before, "%.*s", (int)(p - s), s);
+    blank(before, "._-");
+    return !has_word(before, "4k") && !has_word(before, "uhd from") && !has_word(before, "remastered from");
+  }
+  return 0;
+}
 const char *best_res_of(const char *label) {
   char s[2048];
   lower(label, s, sizeof s);
@@ -180,7 +199,7 @@ const char *best_res_of(const char *label) {
   const char *size = size_named(s);
   if (*size)
     return size;
-  if (has_word(s, "8k"))
+  if (named_8k(s))
     return "8K"; /* ("8K UHD": before the word both sizes share) */
   if (has_word(s, "4k") || has_word(s, "uhd"))
     return "4K";

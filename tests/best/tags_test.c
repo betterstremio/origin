@@ -188,6 +188,14 @@ int main(void) {
     { "Film.2022.4320p.AI.WEB-DL.HEVC", "8K" },
     { "Film 2022 8K UHD HDR10", "8K" },
     { "Film.2022.2160p.8K.Remaster.BluRay", "4K" },
+    { "Film 4K UHD BluRay (8K scan)", "4K" },
+    { "Film UHD BluRay 8K Scan", "4K" },
+    { "Film 4K HDR remastered from 8K", "4K" },
+    { "Film 4K 1.8K seeders", "4K" },
+    { "Film UHD (1.8K)", "4K" },
+    { "Film.2022.8K.UHD.HDR10", "8K" },
+    { "Show.S01E02.8K.WEB-DL", "8K" },
+    { "Film 8K AI upscaled from 4K", "8K" },
     { "Film 2022 1080p AAC 48K", "1080p" },
   };
   for (size_t i = 0; i < sizeof RES / sizeof *RES; i++)
