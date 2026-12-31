@@ -137,6 +137,7 @@ static int is_font(const char *name, const char *mime) {
 #define FONT_SMALL (512l << 10)
 #define FONT_READ (1l << 20) /* small ones are read many at a time: an answer costs more than their bytes */
 #define FONT_NEAR (256l << 10)
+#define FONT_LARGE (2l << 20) /* a larger one that is asked for waits until all the small ones are looked at */
 typedef struct {
   long long at;
   long len;
@@ -367,7 +368,7 @@ static void read_fonts(FontLoad *L) {
     pthread_mutex_unlock(&L->A->mu);
     if (looked < w.count) {
       FilmFont *f = &w.all[looked++];
-      if (!f->taken && !(more && f->len > FONT_SMALL) && font_asked(f, asked))
+      if (!f->taken && !(more && f->len > FONT_LARGE) && font_asked(f, asked))
         font_take(&w, f);
       continue;
     }
