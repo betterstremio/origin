@@ -60,6 +60,38 @@ cJSON *anime_addons_merge(cJSON *raw) {
 const char *T(const char *en) {
   return en;
 }
+const char *T1(const char *en, const char *k, const char *v) {
+  static char s[200];
+  const char *p = strchr(en, '{');
+  assert(p && !strncmp(p + 1, k, strlen(k)));
+  snprintf(s, sizeof s, "%.*s%s%s", (int)(p - en), en, v, strchr(p, '}') + 1);
+  return s;
+}
+static int offline;
+int net_link_down(void) {
+  return offline;
+}
+int iptv_is_id(const char *id) {
+  return !strncmp(id, "iptv:", 5);
+}
+int iptv_allowed(const char *id) {
+  (void)id;
+  return 0;
+}
+struct cJSON *iptv_meta(const char *id) {
+  (void)id;
+  return NULL;
+}
+unsigned iptv_meta_rev(void) {
+  return 0;
+}
+double app_now(void) {
+  return 0;
+}
+void audiolang_alias(const char *id, const char *imdb) {
+  (void)id;
+  (void)imdb;
+}
 /* No playlists in this test: the rows come from the addon alone. */
 int iptv_count(void) {
   return 0;
@@ -335,7 +367,33 @@ static void addon_priority(void) {
   addons = kept;
 }
 
+/* a title without streams: the account has no addon for them, or only none for this title */
+static void need_addon(void) {
+  cJSON *was = addons;
+  addons = cJSON_Parse("[{\"transportUrl\":\"https://m.test/manifest.json\",\"manifest\":{\"id\":\"meta\",\"types\":"
+                       "[\"movie\"],\"resources\":[\"catalog\",\"meta\"]}}]");
+  assert(!strcmp(sb_streams_need_addon("movie", "tt1"), "You have no addon with streams. Install one in Stremio."));
+  nuvio = 1;
+  assert(!strcmp(sb_streams_need_addon("movie", "tt1"), "You have no addon with streams. Install one in Nuvio."));
+  nuvio = 0;
+  offline = 1; /* (a new one could not have come in) */
+  assert(!strcmp(sb_streams_need_addon("movie", "tt1"), "No internet connection") && sb_no_stream_addon());
+  offline = 0;
+  assert(!sb_streams_need_addon("tv", "iptv:1")); /* a playlist's channel needs none */
+  cJSON_AddItemToArray(addons, cJSON_Parse("{\"transportUrl\":\"https://s.test/manifest.json\",\"manifest\":{\"id\":"
+                                           "\"live\",\"types\":[\"series\"],\"resources\":[{\"name\":\"stream\"}]}}"));
+  assert(!sb_streams_need_addon("series", "tt1"));
+  assert(!sb_streams_need_addon("movie", "tt1")); /* (none for a film, but one is installed) */
+  disabled = 1; /* switched off here: installing one is not what is missing */
+  assert(!sb_no_stream_addon() && !sb_streams_need_addon("series", "tt1"));
+  disabled = 0;
+  cJSON_Delete(addons);
+  addons = NULL; /* no list yet */
+  assert(sb_no_stream_addon());
+  addons = was;
+}
 int main(void) {
+  need_addon();
   addon_priority();
   addons = cJSON_Parse("[{\"transportUrl\":\"https://example.test/manifest.json\",\"manifest\":{\"id\":\"live\","
                        "\"catalogs\":[{\"id\":\"countries\",\"type\":\"tv\",\"extra\":[{\"name\":\"genre\",\"options\":[]}]},"

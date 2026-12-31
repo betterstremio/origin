@@ -265,7 +265,7 @@ void lib_commit(void); /* many items changed in place: one version bump, one sav
 unsigned lib_version(void); /* bumps on every change: boards rebuild when it moves */
 
 /* ---- streams ---- */
-#define STREAMS_MAX_KEPT 960 /* total stream copies kept by a title's streams sheet */
+#define STREAMS_MAX_KEPT 960 /* streams kept by a title's streams sheet, all addons together (7 MB) */
 /* url: what plays ("p2p://<infoHash>/<fileIdx>?tr=..." for P2P streams, "ytid:<id>" for YouTube, "nzb:<address>" for
    Usenet); ext: an externalUrl (opened on another device, never played); hdrs / rhdrs: proxyHeaders' request and
    response headers ("Name: value" lines) sent with every request for it; binge: behaviorHints.bingeGroup; size / hash:
@@ -296,6 +296,13 @@ typedef struct {
 typedef void (*StreamPartCb)(StreamGroup *g, int groupIdx, void *ud);
 typedef void (*StreamDoneCb)(int total, void *ud);
 unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, void *ud);
+/* inside a StreamDoneCb: the addons that gave no answer to that lookup (no connection, an error, something that is not
+   a list): how many, whether that was all of them, and their names ("Torrentio, Comet") */
+typedef struct {
+  int n, all;
+  char names[300];
+} StreamsMissed;
+const StreamsMissed *sb_streams_missed(void);
 /* a preview's lookup: on the previews' own network lane, 5 s per addon, addons that keep failing left out for a while,
    and cancellable (the card left: what is still out stops) */
 int sb_stream_is_limit(const Stream *s); /* the entry is an addon saying its rate limit is reached */
@@ -310,6 +317,12 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
 /* the addons that serve streams for this video, in the user's order; then one of them alone, by that
  * place */
 int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max); /* out NULL: count only */
+/* The account has no addon with streams at all (a new one has none): that, and where one is installed, in the app's
+   language. NULL: it has one, even if it is switched off here */
+const char *sb_no_stream_addon(void);
+/* what a title's empty list says when the reason is that; NULL when there was an addon to ask. (Offline: that first, a
+   new addon could not have come in.) Try again looks for one: sync_addons_first() in core/sync.h */
+const char *sb_streams_need_addon(const char *type, const char *vid);
 /* Settings > Autoplay > Addon priority: the viewer's order of the stream addons that are on here, first to last. An addon
    the order does not name follows in the account's order; two installations of one addon are one entry and stay together
    */

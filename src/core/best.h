@@ -232,6 +232,9 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
    ignored, so a stream in another language plays (for a caller with no list to show: Kids mode) */
 unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
                         int (*prefer)(const Stream *s), int playAnyLanguage);
+/* inside done(NULL, NULL): there are streams and none suits; the addons have none; or no addon answered */
+enum { BEST_NONE_SUITS, BEST_NO_STREAMS, BEST_NO_ANSWER };
+int best_why_none(void);
 void best_choose_cancel(unsigned tok);
 /* a stream that failed to play: left out of the next choices for half an hour, by its address and by its file
    (filename and size, when the addon gives them: the same file may come back under a new address) */
