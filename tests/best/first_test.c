@@ -141,6 +141,23 @@ int main(void) {
   best_first_offer(&f, s, 1, 0, NULL);
   expect("the earlier addon's stream replaces the later candidate", &f, 0, "a", 0);
 
+  /* YouTube's own player plays few videos here: any other stream goes before it, wherever it is in the lists */
+  best_first_reset(&f);
+  mk(&s[0], "yt", "ytid:aqz-KE-bpKQ");
+  mk(&s[1], "file", "http://a/2");
+  best_first_offer(&f, s, 2, 0, NULL);
+  expect("the same addon's file before YouTube's player", &f, 0, "file", 0);
+  best_first_reset(&f);
+  best_first_offer(&f, s, 1, 0, NULL);
+  expect("only YouTube's player so far: the others are waited for", &f, 0, NULL, 0);
+  expect("nobody had anything else: YouTube's player", &f, 1, "yt", 0);
+  best_first_offer(&f, &s[1], 1, 1, NULL);
+  expect("a later addon's file before YouTube's player", &f, 0, "file", 1);
+  best_first_reset(&f);
+  best_first_offer(&f, &s[1], 1, 1, NULL);
+  best_first_offer(&f, s, 1, 0, NULL);
+  expect("YouTube's player of an earlier addon does not take its place", &f, 0, "file", 1);
+
   best_first_answered(&f, -1);
   best_first_answered(&f, BEST_FIRST_ADDONS);
   check("an out-of-range addon place is ignored", 1);

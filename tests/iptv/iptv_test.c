@@ -353,15 +353,64 @@ static void garbage(void) {
   }
 }
 
+/* attributes written with a slip, a channel in several categories, and lists that are not of channels */
+static void slips(void) {
+  static const struct {
+    const char *line, *name, *group, *tvg;
+  } T[] = {
+    { "-1,tvg-id=\"c1\" group-title=\"Sport\",Nord 12", "Nord 12", "Sport", "c1" },
+    { "-1 tvg-id=\"q1\" group-title=\"Sport,Nord 13", "Nord 13", "Sport", "q1" },
+    { "-1 tvg-name=\"The \"Best\" Of, Vol 2\" group-title=\"Music\",The \"Best\" Of, Vol 2", "The \"Best\" Of, Vol 2",
+      "Music", "" },
+    { "-1 tvg-id = \"e1\" group-title = \"News\",Nord 17", "Nord 17", "News", "e1" },
+    { "-1 tvg-name=\"A, B\" group-title=\"News\"", "A, B", "News", "" },
+    { "-1 tvg-id=\"a\"group-title=\"News\",One, two \"three\"", "One, two \"three\"", "News", "a" },
+    { "-1 group-title=\"News;Public\",Nord 1", "Nord 1", "News", "" },
+    { "-1 group-title=\" ; Kids ;Family\",Nord 2", "Nord 2", "Kids", "" },
+    { "-1 group-title=\"Food &amp; Drink;Family\",Nord 3", "Nord 3", "Food &amp; Drink", "" },
+    { "-1 group-title=\";\",Nord 4", "Nord 4", "", "" },
+  };
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+    char t[400];
+    snprintf(t, sizeof t, "#EXTM3U\n#EXTINF:%s\nhttp://a/1\n", T[i].line);
+    IptvList l;
+    int n = iptv_parse(t, strlen(t), LID, &l);
+    CHECK(n == 1);
+    if (n == 1 && (strcmp(iptv_name(&l, 0), T[i].name) || strcmp(iptv_group(&l, 0), T[i].group) ||
+                   strcmp(iptv_tvg_id(&l, 0), T[i].tvg))) {
+      fprintf(stderr, "%s: \"%s\" in \"%s\", id \"%s\"\n", T[i].line, iptv_name(&l, 0), iptv_group(&l, 0),
+              iptv_tvg_id(&l, 0));
+      fails++;
+    }
+    iptv_free(&l);
+  }
+  IptvList l;
+  CHECK(parse("#EXTM3U\n#EXTINF:-1 logo=http://a/l.png,Nord\n#EXTGRP:Film;Drama\nhttp://a/1\n", &l) == 1);
+  CHECK(!strcmp(iptv_logo(&l, 0), "http://a/l.png") && !strcmp(iptv_group(&l, 0), "Film"));
+  iptv_free(&l);
+  /* one stream's own list: its pieces are no channels */
+  CHECK(parse("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nhttps://a/seg9.ts\n", &l) == 0 && !l.skipped);
+}
+
+static void ampersands(void) { /* an "&" in a category's name, and the ";" between two */
+  static const char T[] = "#EXTM3U\n#EXTINF:-1 group-title=\"R&B;Soul\",A\nhttp://a/1\n"
+                          "#EXTINF:-1 group-title=\"News &amp; Talk;Public\",B\nhttp://a/2\n";
+  IptvList l;
+  CHECK(iptv_parse(T, sizeof T - 1, LID, &l) == 2);
+  CHECK(!strcmp(iptv_group(&l, 0), "R&B") && !strcmp(iptv_group(&l, 1), "News &amp; Talk"));
+  iptv_free(&l);
+}
 int main(void) {
   basics();
   line_ends_and_bom();
   attribute_forms();
   odd_lines();
   not_a_playlist();
+  slips();
   caps();
   ids();
   xtream();
+  ampersands();
   url_check();
   garbage();
   if (fails) {

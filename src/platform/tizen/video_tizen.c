@@ -488,7 +488,15 @@ void video_pump(void) {
        moment, served on this device */
     if (!viaApp && !timedBase[0] && !strncmp(curUrl, "https://", 8) && c != 0x2e && c != 0x2f && c != 0x23) {
       char u[4200];
-      if (hproxy_url(curUrl, NULL, NULL, u, sizeof u)) { viaApp = 1; double at = posSec; fprintf(stderr, "[video-tizen] error 0x%x on a secure stream: once more through the app's own connection\n", (unsigned)e); snprintf(curUrl, sizeof curUrl, "%s", u); open_url(curUrl, at > 1 ? (int)(at * 1000) : 0); return; }
+      if (hproxy_url(curUrl, NULL, NULL, u, sizeof u)) {
+        viaApp = 1;
+        double at = posSec;
+        fprintf(stderr, "[video-tizen] error 0x%x on a secure stream: once more through the app's own connection\n",
+                (unsigned)e);
+        snprintf(curUrl, sizeof curUrl, "%s", u);
+        open_url(curUrl, at > 1 ? (int)(at * 1000) : 0);
+        return;
+      }
     }
     st = VID_ERROR;
     /* in the words the player reads on webOS ("200": the sound this TV can't decode, "203": a picture or a format it can't) */
