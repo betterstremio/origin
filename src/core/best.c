@@ -1030,18 +1030,20 @@ static int iso2_index(const char *p) { /* of two letters in either case, else -1
    begin */
 static int release_word(const char *p, size_t n) { /* may stand between a dub's language and the year */
   static const char *const W[] = {
-    "ac3",        "ac3d",   "eac3",     "eac3d",   "dts",      "dtsd",   "dtshd",   "aac",      "ld",      "md",
-    "dl",         "ml",     "hd",       "hq",      "org",      "line",   "dub",     "dubbed",   "dvdrip",  "bdrip",
-    "brrip",      "webrip", "hdtv",     "bluray",  "dvd",      "uncut",  "unrated", "extended", "remux",   "proper",
-    "remastered", "repack", "internal", "full",    "complete", "hdrip",  "hdlight", "microhd",  "hdtvrip", "tvrip",
-    "satrip",     "web",    "webdl",    "hdtvmux", "webmux",   "dlmux",  "bdmux",   "dvdmux",   "bdremux", "cam",
-    "xvid",       "divx",   "x264",     "x265",    "h264",     "h265",   "hevc",    "uhd",      "4k",      "ds4k",
-    "hdr",        "atmos",  "truehd",   "nf",      "amzn",     "camrip", "hdcam",   "hdts",     "hdtc",    "v2",
-    "predvd",     "dvdscr", "dvdr",     "pal",     "hc",       "true",   "series",  "nordic"
+    "ac3",     "ac3d",   "eac3",       "eac3d",  "dd",       "ddp",     "dts",      "dtsd",   "dtshd",   "aac",
+    "ld",      "md",     "dl",         "ml",     "hd",       "hq",      "org",      "line",   "dub",     "dubbed",
+    "dvdrip",  "bdrip",  "brrip",      "webrip", "hdtv",     "bluray",  "dvd",      "uncut",  "unrated", "extended",
+    "remux",   "proper", "remastered", "repack", "internal", "full",    "complete", "hdrip",  "hdlight", "microhd",
+    "hdtvrip", "tvrip",  "satrip",     "web",    "webdl",    "hdtvmux", "webmux",   "dlmux",  "bdmux",   "dvdmux",
+    "bdremux", "cam",    "xvid",       "divx",   "x264",     "x265",    "h264",     "h265",   "hevc",    "uhd",
+    "4k",      "ds4k",   "hdr",        "atmos",  "truehd",   "nf",      "amzn",     "camrip", "hdcam",   "hdts",
+    "hdtc",    "v2",     "predvd",     "dvdscr", "dvdr",     "pal",     "hc",       "true",   "series",  "nordic"
   };
   for (size_t i = 0; i < sizeof W / sizeof *W; i++)
     if (strlen(W[i]) == n && !strncasecmp(p, W[i], n))
       return 1;
+  if (n == 1 && isdigit((unsigned char)*p)) /* "5.1" */
+    return 1;
   if (n == 2 && isupper((unsigned char)p[0]) && isupper((unsigned char)p[1]))
     return iso2_index(p) >= 0 || !strncmp(p, "CZ", 2); /* "Lektor.PL.2019" */
   return n > 1 && n < 4 && (*p | 32) == 't' && strspn(p + 1, "0123456789") >= n - 1; /* "T1", a season */
@@ -1229,7 +1231,19 @@ static LangMask tags_named(char *s) {
     size_t n = 0;
     LangMask dubs = p > s + from ? dubs_joined(s, p, &n) : 0;
     if (dubs) {
-      m |= dubs | run_codes(s, s + from, p, p + n);
+      const char *q = p + n + strspn(p + n, "._-)] "), *e = p; /* no subtitles' ("[ES] Subs", "Subs Esp-Eng") */
+      char next[12] = "", before[12] = "";
+      for (size_t z = 0; z < sizeof next - 1 && alnum_at(s, q + z); z++)
+        next[z] = (char)tolower((unsigned char)q[z]);
+      while (e > s && strchr("._-([ ", e[-1]))
+        e--;
+      const char *b = e;
+      while (b > s && alnum_at(s, b - 1))
+        b--;
+      for (size_t z = 0; z < sizeof before - 1 && b + z < e; z++)
+        before[z] = (char)tolower((unsigned char)b[z]);
+      if (!subs_next(next, strlen(next)) && !subs_word(before, strlen(before)))
+        m |= dubs | run_codes(s, s + from, p, p + n);
       p += n - 1;
       continue;
     }
