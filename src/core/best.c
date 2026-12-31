@@ -2647,6 +2647,8 @@ static void over_find(void) {
     if (!was_heavy(s) && (was_skipped(s) || rate(s, c, mbps, F.dur, &r, NULL)))
       continue; /* (it plays here, or something else is wrong with it) */
     curOrd = &all;
+    if (!was_heavy(s) && rate(s, c, mbps, F.dur, &r, NULL))
+      continue; /* (only the viewer's own ceiling left it out) */
     if (!rate(s, &ANY, mbps, F.dur, &r, NULL) || (lang && r.tier != 0))
       continue;
     if (at < 0 || better_by(&r, &top, &all)) {

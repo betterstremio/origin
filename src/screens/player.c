@@ -1024,7 +1024,7 @@ static void fail(const char *t) {
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
   else if (P.canNext && !P.low.page && had_played())
     best_skip_link(&P.st); /* OK asks for a fresh link to the same file first */
-  else if (P.canNext && !P.low.page)
+  else if (P.canNext && !P.low.page && !P.low.noServer) /* (a server that is off says nothing of the source) */
     best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES && !P.low.page, low = low_note(autoGo);
   P.autoNextAt = autoGo || low ? now_() + 1.5 : 0;
@@ -8441,7 +8441,8 @@ static void on_low_list(int st, const unsigned char *body, size_t len, void *ud)
 }
 /* a list's qualities, read once a load, when they are of use: at a failure, or when the Sources open */
 static void low_look(void) {
-  if (P.low.list[0] || P.isTrailer || kids_active() || strncmp(P.st.url, "http", 4) || !strstr(P.st.url, ".m3u8"))
+  if (P.low.list[0] || P.isTrailer || kids_active() || live_channel() || strncmp(P.st.url, "http", 4) ||
+      !strstr(P.st.url, ".m3u8"))
     return;
   if (!hproxy_url(P.st.url, P.st.hdrs, P.st.rhdrs, P.low.list, sizeof P.low.list) ||
       !strstr(P.low.list, "://127.0.0.1:"))
@@ -8595,7 +8596,7 @@ static void low_other(void) {
 static int low_note(int autoGo) {
   if (!P.low.dev || !low_fits() || P.low.page)
     return 0;
-  if (!P.pictured)
+  if (!P.pictured && !P.low.noServer)
     best_too_much(&P.st);
   BestLangs l;
   low_langs(&l);
@@ -8613,7 +8614,7 @@ static int low_note(int autoGo) {
   low_look();
   P.low.byItself = low_by_itself() && !P.pictured && !P.low.noServer && (P.low.asking || low_can());
   P.low.found = 0;
-  if (!P.low.byItself && !autoGo)
+  if (!P.low.byItself && !autoGo && !had_played()) /* (one that broke off: a fresh link to the same file first) */
     low_search();
   return P.low.byItself;
 }

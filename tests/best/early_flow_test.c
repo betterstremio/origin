@@ -385,6 +385,13 @@ static void over_flow(void) {
   offer_as("Movie 1080p WEB-DL 4 GB Spanish", 11);
   on_done(2, tok);
   assert(calls == 1 && strstr(lastTitle, "1080p") && !best_over("tt7", &o));
+  start("100"); /* one that only the viewer's own highest resolution keeps out: not too much for the device */
+  snprintf(F.vid, sizeof F.vid, "tt7");
+  want_lang("spa", 0);
+  F.ord.res = 720;
+  offer_as("Movie 1080p WEB-DL 4 GB Spanish", 10);
+  on_done(1, tok);
+  assert(!best_over("tt7", &o));
   /* one that failed: for its server it is not told of, for what the device can play it is */
   Stream f = { 0 };
   snprintf(f.url, sizeof f.url, "https://example.test/stream12");
