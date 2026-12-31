@@ -57,6 +57,8 @@ int main(void) {
   assert(!subs_lang_match("Make English subtitles","eng"));
   assert(!subs_lang_match("Translate to Portuguese","pob"));
   assert(!subs_lang_match(NULL,"eng"));
+  assert(subs_lang_none(NULL) && subs_lang_none("") && subs_lang_none("und") && subs_lang_none("UND-Latn"));
+  assert(subs_lang_none("mis") && subs_lang_none("zxx") && !subs_lang_none("unde") && !subs_lang_none("eng"));
   assert(!subs_lang_match("",""));
   assert(!strcmp(subs_sub_name("pt-BR"),"Portuguese (BR)"));
   assert(!strcmp(subs_lang_name("pt-PT"),"Portuguese"));
