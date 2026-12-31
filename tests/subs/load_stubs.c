@@ -61,6 +61,10 @@ void sb_addon_key(const cJSON *addon, char *out, size_t cap) {
   if (cap)
     out[0] = 0;
 }
+int sb_addon_is(const cJSON *addon, const char *key) {
+  (void)addon, (void)key;
+  return 0;
+}
 unsigned long long sb_addon_instance_key(const cJSON *addon) {
   (void)addon;
   return 0;

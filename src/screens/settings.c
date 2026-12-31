@@ -613,20 +613,25 @@ static void set_act(Setting *s, const char *k, const char *lb, const char *ds) {
 }
 static void subs_provider_opts(void) {
   const cJSON *ad;
-  int n = 0;
+  int n = 0, wasSeen = 0;
   subProviderOpts[0] = (Opt){ "", "Automatic" };
   cJSON_ArrayForEach(ad, sb_addons_account()) {
     if (n >= ADDONS_MAX)
       break;
     if (!addon_serves_subs(ad, "movie", NULL) && !addon_serves_subs(ad, "series", NULL))
       continue;
-    sb_addon_key(ad, subProviderKeys[n], sizeof subProviderKeys[n]);
+    const char *was = store_get("subsProvider", "");
+    sb_addon_own_key(ad, subProviderKeys[n], sizeof subProviderKeys[n]);
+    if (*was && !wasSeen && sb_addon_is(ad, was)) { /* (the choice made before the addon was installed twice) */
+      snprintf(subProviderKeys[n], sizeof subProviderKeys[n], "%s", was);
+      wasSeen = 1;
+    }
     int same = 0;
     while (same < n && strcmp(subProviderKeys[same], subProviderKeys[n]))
       same++;
     if (same < n || !subProviderKeys[n][0])
       continue;
-    snprintf(subProviderNames[n], sizeof subProviderNames[n], "%s", addon_name(ad));
+    sb_addon_label(ad, subProviderNames[n], sizeof subProviderNames[n]);
     subProviderOpts[n + 1] = (Opt){ subProviderKeys[n], subProviderNames[n] };
     n++;
   }
@@ -636,18 +641,23 @@ static void subs_provider_opts(void) {
    offering channels there is nothing to choose */
 static void live_addon_opts(void) {
   static const cJSON *ads[ADDONS_MAX];
-  int n = sb_live_addons(ads, ADDONS_MAX), k = 0;
+  int n = sb_live_addons(ads, ADDONS_MAX), k = 0, wasSeen = 0;
+  const char *was = store_get("liveAddon", "");
   if (n > ADDONS_MAX)
     n = ADDONS_MAX;
   liveOpts[0] = (Opt){ "", "All addons" };
   for (int i = 0; i < n; i++) {
     sb_live_addon_id(ads[i], liveIds[k], sizeof liveIds[k]);
+    if (*was && !wasSeen && sb_live_addon_is(ads[i], was)) { /* (as subs_provider_opts) */
+      snprintf(liveIds[k], sizeof liveIds[k], "%s", was);
+      wasSeen = 1;
+    }
     int same = 0;
     while (same < k && strcmp(liveIds[same], liveIds[k]))
       same++;
     if (same < k)
       continue;
-    snprintf(liveNames[k], sizeof liveNames[k], "%s", addon_name(ads[i]));
+    sb_addon_label(ads[i], liveNames[k], sizeof liveNames[k]);
     liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
     k++;
   }
@@ -733,7 +743,7 @@ static const Opt HFROM[] = { { "account", "Nuvio" }, { "here", "This device" } }
 static const Opt HMORE[] = { { "", "" } }; /* (a row that opens a page: its words are val_text's) */
 static void rows_opts(RowsPage *p) {
   static Opt from[2][1 + HOME_ADDON_MAX];
-  static char ids[2][HOME_ADDON_MAX][LIVE_ID_MAX], names[2][HOME_ADDON_MAX][96];
+  static char ids[2][HOME_ADDON_MAX][LIVE_ID_MAX], names[2][HOME_ADDON_MAX][96], onlyId[2][LIVE_ID_MAX];
   Opt *fr = from[p->at];
   char (*id)[LIVE_ID_MAX] = ids[p->at], (*nm)[96] = names[p->at];
   int na = 0;
@@ -750,6 +760,9 @@ static void rows_opts(RowsPage *p) {
       return;
   }
   fr[0] = (Opt){ "", "All addons" };
+  char *only = onlyId[p->at];
+  int onlySeen = 0;
+  snprintf(only, sizeof onlyId[0], "%s", sb_home_addon(p->at));
   for (int i = 0; i < p->catN && na < HOME_ADDON_MAX; i++) {
     int k = 0;
     while (k < na && strcmp(id[k], p->cat[i].addonId))
@@ -759,15 +772,18 @@ static void rows_opts(RowsPage *p) {
     snprintf(id[na], sizeof id[na], "%s", p->cat[i].addonId);
     snprintf(nm[na], sizeof nm[na], "%s", p->cat[i].addon);
     fr[na + 1] = (Opt){ id[na], nm[na] };
+    if (*only && !onlySeen && sb_home_addon_is(p->at, id[na])) { /* (as subs_provider_opts) */
+      fr[na + 1].v = only;
+      onlySeen = 1;
+    }
     na++;
   }
   if (na > 1)
     set_s(&p->s[p->n++], p->addon, "Catalogues from", "The rows of every addon, or only one addon's", fr, na + 1, "");
   if (p->ordN > 1)
     set_s(&p->s[p->n++], p->order, "Order of the rows", p->orderSays, HMORE, 1, "");
-  const char *only = sb_home_addon(p->at);
   for (int i = 0; i < na; i++) {
-    if (*only && strcmp(only, id[i]))
+    if (*only && !sb_home_addon_is(p->at, id[i]))
       continue;
     Setting *s = &p->s[p->n++];
     char k[sizeof s->k];
@@ -924,11 +940,11 @@ static int addon_opts(void) {
       const char *nm = js_str(m, "name", "");
       if (!*nm || n >= MAX_ADDON_ROWS)
         continue;
-      char key[160], ak[150];
-      sb_addon_key(a, ak, sizeof ak);
-      snprintf(key, sizeof key, "adOn_%s", ak);
+      char key[sizeof addonS->k], lb[sizeof addonS->lb];
+      sb_addon_switch(a, key, sizeof key);
+      sb_addon_label(a, lb, sizeof lb);
       Setting *s = &addonS[n++];
-      set_s(s, key, nm, "", OO, 2, "true");
+      set_s(s, key, lb, "", OO, 2, sb_addon_on(a) ? "true" : "false");
       s->raw = 1;
       char ds[200] = "";
       const char *ver = js_str(m, "version", "");
