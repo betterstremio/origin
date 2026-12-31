@@ -13,6 +13,8 @@
 #include <time.h>
 
 #define KEEP 12
+#define AGAIN_S 15 /* a source that failed is asked again after this, then twice as long each time */
+#define AGAIN_MAX_S 240
 enum { SRC_META, SRC_WIKI, SRC_TRATE, SRC_TCOMM, SRC_FIND, SRC_MVOTE, SRC_MREV };
 enum {
   RK_TRAKT = 0,
@@ -23,9 +25,10 @@ enum {
 }; /* the sources' order in the tiles, and who gives the main score */
 static Reviews kept[KEEP];
 static int keptNext;
-static unsigned gen;
+static unsigned gen, serials;
 typedef struct {
   char key[sizeof((Reviews *)0)->key];
+  unsigned serial;
   int src;
 } Ask; /* a request on its way: which entry it is for (the entry may be gone by then) */
 typedef struct {
@@ -39,26 +42,53 @@ static Reviews *find(const char *key) {
       return &kept[i];
   return NULL;
 }
+static Reviews *find_asked(const Ask *a) {
+  Reviews *r = find(a->key);
+  return r && r->serial == a->serial ? r : NULL;
+}
+static double mono_s(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
 static void who_of(const Reviews *r, Who *w) {
   memset(w, 0, sizeof *w);
   sscanf(r->key, "%15[^|]|%63[^|]|%d|%d", w->type, w->id, &w->s, &w->e);
 }
+static void drop_comments(Reviews *r) {
+  for (int i = 0; i < r->nc; i++)
+    free(r->c[i].text);
+  free(r->c);
+  r->c = NULL;
+  r->nc = 0;
+}
 static void touched(Reviews *r) {
+  if (r->failed && !r->pending) /* all are in: when to ask those that failed again */
+    r->again = mono_s() + (r->tries > 3 ? AGAIN_MAX_S : AGAIN_S << r->tries);
   r->ver++;
   gen++;
 }
 static Ask *ask_new(const Reviews *r, int src) {
   Ask *a = calloc(1, sizeof *a);
   snprintf(a->key, sizeof a->key, "%s", r->key);
+  a->serial = r->serial;
   a->src = src;
   return a;
 }
-/* a request that was sent counts as pending until its answer lands */
-static void sent(Reviews *r, unsigned id, Ask *a) {
+/* a request that was sent counts as pending until its answer lands; one that could not go (Trakt's minute without
+   calls) though there is a key for it failed */
+static void sent(Reviews *r, unsigned id, Ask *a, int key) {
   if (id)
     r->pending++;
-  else
+  else {
+    if (key)
+      r->failed |= 1u << a->src;
     free(a);
+  }
+}
+/* no answer at all, or one that says "not now"; a plain no (404, a key refused) is an answer */
+static int no_answer(int st) {
+  return st == 0 || st == 408 || st == 429 || st >= 500;
 }
 
 /* ---- what came ---- */
@@ -101,7 +131,14 @@ static void words(const char *in, char *out, size_t cap) {
       continue;
     }
     unsigned char c = (unsigned char)*s;
-    int n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 1;
+    int n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
+    int have = 1;
+    while (have < n && ((unsigned char)s[have] & 0xc0) == 0x80)
+      have++;
+    if (n == 0 || have < n) { /* (a piece of a letter, as at the end of a text cut by its bytes) */
+      s += have;
+      continue;
+    }
     if (n == 1 && (isspace(c) || c < 0x20)) {
       if (!sp && o + 1 < cap)
         out[o++] = ' ';
@@ -147,9 +184,15 @@ static void comment(Reviews *r, const char *from, const char *user, const char *
   }
   RevComment *c = &r->c[r->nc];
   memset(c, 0, sizeof *c);
-  words(text, c->text, sizeof c->text);
-  if (!c->text[0])
+  size_t cap = strnlen(text, REV_TEXT - 8) + 8; /* (room for the cut's three dots) */
+  c->text = malloc(cap);
+  if (!c->text)
     return;
+  words(text, c->text, cap);
+  if (!c->text[0]) {
+    free(c->text);
+    return;
+  }
   snprintf(c->from, sizeof c->from, "%s", from);
   snprintf(c->user, sizeof c->user, "%s", user && *user ? user : "\xe2\x80\x94");
   c->score = score < 0 ? 0 : score > 10 ? 10 : score;
@@ -235,7 +278,7 @@ static void wiki(Reviews *r, const cJSON *j) {
 /* ---- the sources, asked ---- */
 static void on_net(int st, const unsigned char *body, size_t len, void *ud) {
   Ask *a = ud;
-  Reviews *r = find(a->key);
+  Reviews *r = find_asked(a);
   (void)len;
   {
     static const char *SN[] = {
@@ -266,14 +309,17 @@ static void on_net(int st, const unsigned char *body, size_t len, void *ud) {
       default:
         break;
       }
+    else if (no_answer(st) || st == 200) /* (200: a page that is no answer of theirs) */
+      r->failed |= 1u << a->src;
     net_json_free(j);
     r->pending--;
     touched(r);
   }
   free(a);
 }
-static void ask_tmdb(Reviews *r, int tid) {
+static void ask_tmdb(Reviews *r, unsigned which) {
   Who w;
+  int tid = r->tid;
   who_of(r, &w);
   char p[160];
   int tv = !strcmp(w.type, "series");
@@ -285,32 +331,38 @@ static void ask_tmdb(Reviews *r, int tid) {
              i18n_lang()); /* (in the app's language: its words show) */
   else
     snprintf(p, sizeof p, "/%s/%d", tv ? "tv" : "movie", tid);
-  a = ask_new(r, SRC_MVOTE);
-  sent(r, tmdb_request(p, on_net, a), a);
-  if (!w.s && !w.e) { /* (a special is episode n of season 0) */
+  if (which & 1u << SRC_MVOTE) {
+    a = ask_new(r, SRC_MVOTE);
+    sent(r, tmdb_request(p, on_net, a), a, tmdb_has_key());
+  }
+  if (!w.s && !w.e && which & 1u << SRC_MREV) { /* (a special is episode n of season 0) */
     snprintf(p, sizeof p, "/%s/%d/reviews", tv ? "tv" : "movie", tid);
     a = ask_new(r, SRC_MREV);
-    sent(r, tmdb_request(p, on_net, a), a); /* TMDB reviews are the title's */
+    sent(r, tmdb_request(p, on_net, a), a, tmdb_has_key()); /* TMDB reviews are the title's */
   }
 }
 static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
   Ask *a = ud;
-  Reviews *r = find(a->key);
+  Reviews *r = find_asked(a);
   (void)len;
   if (r && st != -1) {
     cJSON *j = st == 200 ? net_json(body) : NULL;
     r->pending--;
+    if (!j && (no_answer(st) || st == 200))
+      r->failed |= 1u << SRC_FIND;
     const cJSON *mv = cJSON_GetArrayItem(js_arr(j, "movie_results"), 0),
                 *tv = cJSON_GetArrayItem(js_arr(j, "tv_results"), 0);
     int tid = (int)js_num(tv ? tv : mv, "id", 0);
     net_json_free(j);
-    if (tid)
-      ask_tmdb(r, tid);
+    if (tid) {
+      r->tid = tid;
+      ask_tmdb(r, ~0u);
+    }
     touched(r);
   }
   free(a);
 }
-static void ask_trakt(Reviews *r) {
+static void ask_trakt(Reviews *r, unsigned which) {
   Who w;
   who_of(r, &w);
   char base[160], p[200];
@@ -322,12 +374,16 @@ static void ask_trakt(Reviews *r) {
     snprintf(base, sizeof base, "/shows/%s/seasons/%d", w.id, w.s);
   else
     snprintf(base, sizeof base, "/%s/%s", tv ? "shows" : "movies", w.id);
-  snprintf(p, sizeof p, "%s/ratings", base);
-  a = ask_new(r, SRC_TRATE);
-  sent(r, trakt_request(p, on_net, a), a);
-  snprintf(p, sizeof p, "%s/comments/likes?limit=%d", base, REV_MAXC);
-  a = ask_new(r, SRC_TCOMM);
-  sent(r, trakt_request(p, on_net, a), a);
+  if (which & 1u << SRC_TRATE) {
+    snprintf(p, sizeof p, "%s/ratings", base);
+    a = ask_new(r, SRC_TRATE);
+    sent(r, trakt_request(p, on_net, a), a, trakt_has_key());
+  }
+  if (which & 1u << SRC_TCOMM) {
+    snprintf(p, sizeof p, "%s/comments/likes?limit=%d", base, REV_MAXC);
+    a = ask_new(r, SRC_TCOMM);
+    sent(r, trakt_request(p, on_net, a), a, trakt_has_key());
+  }
 }
 static void ask_wiki(Reviews *r) {
   Who w;
@@ -350,7 +406,13 @@ static void ask_wiki(Reviews *r) {
   enc[o] = 0;
   snprintf(url, sizeof url, "https://query.wikidata.org/sparql?format=json&query=%s", enc);
   Ask *a = ask_new(r, SRC_WIKI);
-  sent(r, net_get(url, on_net, a), a);
+  sent(r, net_get(url, on_net, a), a, 1);
+}
+static void ask_find(Reviews *r, const char *id) {
+  char p[100];
+  snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", id);
+  Ask *a = ask_new(r, SRC_FIND);
+  sent(r, tmdb_request(p, on_find, a), a, tmdb_has_key());
 }
 /* the title's details: the IMDb rating (an episode's own when its entry carries one), TMDB's id for the TMDB calls */
 static void meta_in(Reviews *r, const cJSON *m) {
@@ -377,35 +439,28 @@ static void meta_in(Reviews *r, const cJSON *m) {
   int tid = (int)js_num(m, "moviedb_id", 0);
   if (!tid && !strncmp(w.id, "tmdb:", 5))
     tid = atoi(w.id + 5);
-  if (tid)
-    ask_tmdb(r, tid);
-  else if (tmdb_has_key() && sb_is_imdb(w.id)) {
-    char p[64];
-    snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", w.id);
-    Ask *a = ask_new(r, SRC_FIND);
-    sent(r, tmdb_request(p, on_find, a), a);
-  }
+  if (tid) {
+    r->tid = tid;
+    ask_tmdb(r, ~0u);
+  } else if (tmdb_has_key() && sb_is_imdb(w.id))
+    ask_find(r, w.id);
 }
 static void on_meta(cJSON *m, void *ud) {
   Ask *a = ud;
-  Reviews *r = find(a->key);
+  Reviews *r = find_asked(a);
   if (r) {
     r->pending--;
     if (m)
       meta_in(r, m);
+    else
+      r->failed |= 1u << SRC_META;
     touched(r);
   }
   free(a);
 }
-static void start(Reviews *r) {
+static void ask_meta(Reviews *r) {
   Who w;
   who_of(r, &w);
-  r->asked = 1;
-  if (sb_is_imdb(w.id)) {
-    if (!w.s && !w.e)
-      ask_wiki(r);
-    ask_trakt(r);
-  }
   cJSON *m = sb_meta_cached(w.type, w.id);
   if (m)
     meta_in(r, m);
@@ -414,7 +469,41 @@ static void start(Reviews *r) {
     r->pending++;
     sb_meta(w.type, w.id, on_meta, a);
   }
+}
+static void start(Reviews *r) {
+  Who w;
+  who_of(r, &w);
+  r->asked = 1;
+  if (sb_is_imdb(w.id)) {
+    if (!w.s && !w.e)
+      ask_wiki(r);
+    ask_trakt(r, ~0u);
+  }
+  ask_meta(r);
   touched(r);
+}
+/* the sources that failed, and only those, once more */
+static void ask_again(Reviews *r) {
+  Who w;
+  who_of(r, &w);
+  unsigned f = r->failed;
+  r->failed = 0;
+  r->tries++;
+  if (f & 1u << SRC_WIKI)
+    ask_wiki(r);
+  if (f & (1u << SRC_TRATE | 1u << SRC_TCOMM))
+    ask_trakt(r, f);
+  if (f & 1u << SRC_META)
+    ask_meta(r);
+  if (f & 1u << SRC_FIND)
+    ask_find(r, w.id);
+  if (f & (1u << SRC_MVOTE | 1u << SRC_MREV))
+    ask_tmdb(r, f);
+  touched(r);
+}
+int reviews_missing(const Reviews *r) {
+  return !r->nc && !r->pending &&
+         r->failed & (1u << SRC_TCOMM | 1u << SRC_FIND | 1u << SRC_MREV | (tmdb_has_key() ? 1u << SRC_META : 0));
 }
 static int imdb_id(const char *s, char *out, size_t cap) {
   size_t n = strncmp(s, "tt", 2) ? 0 : strspn(s + 2, "0123456789");
@@ -456,14 +545,15 @@ void reviews_who(const cJSON *m, const char *id, const char *vid, int season, in
 }
 const Reviews *reviews_get(const char *type, const char *id, int season, int episode) {
   char key[sizeof((Reviews *)0)->key];
-  snprintf(key, sizeof key, "%s|%.63s|%d|%d", type, id, season, episode);
+  /* (the language too: a season's description comes in it) */
+  snprintf(key, sizeof key, "%.15s|%.63s|%d|%d|%s", type, id, season, episode, i18n_lang());
   {
     static unsigned tg, kg;
     static int seen;
     unsigned t2 = trakt_generation(), k2 = tmdb_generation(); /* a key came or went: all is asked again */
     if (seen && (t2 != tg || k2 != kg)) {
       for (int i = 0; i < KEEP; i++) {
-        free(kept[i].c);
+        drop_comments(&kept[i]);
         memset(&kept[i], 0, sizeof kept[i]);
       }
       gen++;
@@ -476,10 +566,12 @@ const Reviews *reviews_get(const char *type, const char *id, int season, int epi
   if (!r) {
     r = &kept[keptNext];
     keptNext = (keptNext + 1) % KEEP;
-    free(r->c);
+    drop_comments(r);
     memset(r, 0, sizeof *r);
     snprintf(r->key, sizeof r->key, "%s", key);
+    r->serial = ++serials;
     start(r);
-  }
+  } else if (r->failed && !r->pending && mono_s() >= r->again)
+    ask_again(r);
   return r;
 }

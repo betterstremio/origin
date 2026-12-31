@@ -94,7 +94,7 @@ int best_src_tier(const Stream *s, const BestLangs *l, int x) {
   return 0;
 }
 int best_dur(const cJSON *m, const char *type) {
-  return 0;
+  return 45;
 }
 void best_stream_info(const Stream *s, char *out, size_t cap) {
   snprintf(out, cap, "%s", s->name);
@@ -110,7 +110,8 @@ const Stream *best_pick_l(const Stream *const *list, int n, double dur, const Tv
     if (!strstr(list[i]->name, "4K"))
       pick = list[i];
   if (pick)
-    out->noPicture = strstr(pick->name, "AV1") != NULL;
+    out->noPicture = strstr(pick->name, "AV1") != NULL, out->sized = strstr(pick->name, "PB") != NULL,
+    out->need = 1e15 * 8 / 1e6 / (dur * 60); /* (as its text says) */
   return pick;
 }
 /* a title's own links are only known once its details are in memory */
@@ -325,6 +326,28 @@ int main(int argc, char **argv) {
   offered[48] = src("E AV1 1080p", "https://x/av1.mkv");
   downloads_retry(downloads_at(1)->key);
   CHECK(settle(1) == DL_READY && !strcmp(lastUrl, "https://x/ep.mkv"), "the last source of a long list is found");
+  Download large = item("tt3", "tt3:1:9", "Show", 1, 9);
+  noffered = 2;
+  offered[0] = src("E 1080p", "https://x/fits.mkv"), offered[1] = src("E 1080p 1 PB", "https://x/remux.mkv");
+  CHECK(downloads_add(&large, NULL, 0) == DL_ADD_OK && settle(downloads_count() - 1) == DL_READY &&
+            !strcmp(lastUrl, "https://x/fits.mkv"),
+        "a file there is no room for is left for one that fits");
+  downloads_remove(downloads_at(downloads_count() - 1)->key);
+  offered[0] = offered[1], offered[1] = src("E AV1 1080p", "https://x/av1.mkv");
+  downloads_pump();
+  CHECK(downloads_add(&large, NULL, 0) == DL_ADD_OK && settle(downloads_count() - 1) == DL_READY &&
+            !strcmp(lastUrl, "https://x/remux.mkv"),
+        "but not for one that cannot be shown here");
+  downloads_remove(downloads_at(downloads_count() - 1)->key);
+  offered[1] = offered[0];
+  offered[0] = offered[1];
+  downloads_pump();
+  CHECK(downloads_add(&large, NULL, 0) == DL_ADD_OK && settle(downloads_count() - 1) == DL_READY,
+        "with no other it is tried: only its server knows its size");
+  downloads_remove(downloads_at(downloads_count() - 1)->key);
+  noffered = 50;
+  for (int i = 0; i < 2; i++)
+    offered[i] = src("E 4K", "https://x/4k.mkv");
   Download ep2 = item("tt3", "tt3:1:2", "La serie", 1, 2);
   CHECK(downloads_add(&ep2, NULL, 0) == DL_ADD_OK && !strcmp(downloads_at(2)->title, "Show"), "one title per show");
   downloads_remove(downloads_at(2)->key);
@@ -369,6 +392,18 @@ int main(int argc, char **argv) {
   rmdir(p);
   downloads_retry(downloads_at(4)->key);
   CHECK(settle(4) == DL_READY, "it goes on once the list can be saved");
+  downloads_shutdown();
+
+  /* saved by an older version, which cut the description inside an emoji: its source is still the same one */
+  write_index(
+      "{\"next\":90,\"items\":[{\"key\":80,\"owner\":\"stremio:u1\",\"id\":\"tt8\",\"vid\":\"tt8\",\"type\":\"movie\",\"title\":\"E\","
+      "\"season\":-1,\"state\":0,\"addon\":\"7\",\"link\":\"old\",\"name\":\"Cut\",\"description\":\"4K \xf0\x9f\"}]}");
+  memset(offered, 0, sizeof offered);
+  offered[0] = src("Cut", "https://x/new.mkv");
+  snprintf(offered[0].title, sizeof offered[0].title, "4K ");
+  downloads_count();
+  downloads_retry(downloads_at(0)->key);
+  CHECK(settle(0) == DL_READY && !strcmp(lastUrl, "https://x/new.mkv"), "a source saved with half a character");
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");

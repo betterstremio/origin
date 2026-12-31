@@ -27,6 +27,7 @@
 #include "sbkeys.h"
 #include "cJSON.h"
 #include <SDL2/SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -265,11 +266,17 @@ static void keep_tokens(const cJSON *j) {
     cJSON_AddStringToObject(keep, "email", js_str(u, "email", ""));
     store_set_node("nvUser", keep);
   }
-  store_flush();
+  store_soon(); /* (also in the middle of a film; the refresh token before this one may be good no more) */
+}
+/* The server itself said that the session is over: its answer names the error. The page of a filter, of a hotspot or of
+   the server's own front (HTTP 403 and HTML, mostly) is no answer to that question: asked again later. */
+static int is_refusal(int st, const cJSON *j) {
+  return (st == 400 || st == 401 || st == 403) &&
+         (js_str(j, "error_code", NULL) || js_str(j, "error", NULL) || js_str(j, "msg", NULL));
 }
 static void on_refresh(int st, const cJSON *j, void *ud) {
   refreshing = 0;
-  int ok = st == 200 && js_str(j, "access_token", NULL), refused = st == 400 || st == 401 || st == 403;
+  int ok = st == 200 && js_str(j, "access_token", NULL), refused = is_refusal(st, j);
   if ((int)(intptr_t)ud != sessGen) { /* signed out (or in as somebody else) since: that session is not kept again, and
                                          only its logout still goes out */
     int n = nWaiting;
@@ -626,7 +633,16 @@ static void on_poll(int st, const cJSON *j, void *ud) {
   double pi = js_num(row, "poll_interval_seconds", 0);
   if (pi >= 2)
     qrPoll = pi;
-  if (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled")))
+  /* the page's own session ends too (an hour, and a device that slept with the page open is past it): its code can no
+     longer be asked about, and the page gets another. A new session refused before it was ever answered gets no third
+     one at once, but in a minute: it may be this device again, asleep before the first answer. (403 as the page of a
+     filter or of the server's front is no word about the session) */
+  static time_t refusedAt;
+  time_t t = time(NULL);
+  int no = st == 401 || (st == 403 && cJSON_IsObject(j));
+  int spent = no && (!refusedAt || t < refusedAt || t - refusedAt >= 60);
+  refusedAt = st == 200 ? 0 : spent ? t : refusedAt;
+  if (spent || (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled"))))
     x->cb(0, "expired", x->ud);
   else
     x->cb(0, st == 200 ? "pending" : "network", x->ud);
@@ -704,7 +720,6 @@ static void on_locks(int st, const cJSON *j, void *ud) {
         }
     }
     store_set_node("nvProfiles", ps);
-    store_flush();
   }
   if (x->cb)
     x->cb(1, NULL, x->ud);
@@ -731,7 +746,6 @@ static void on_avatars(int st, const cJSON *j, void *ud) {
   char t[24];
   snprintf(t, sizeof t, "%.0f", (double)time(NULL));
   store_set("nvAvAt", t);
-  store_flush();
 }
 static int addon_profile(void);
 static void avatars_pull(void) {
@@ -793,7 +807,6 @@ static void on_profiles(int st, const cJSON *j, void *ud) {
   }
   int whose = addon_profile();
   store_set_node("nvProfiles", out);
-  store_flush();
   if (nv_profile_current() && addon_profile() != whose)
     sync_addons_again(); /* "uses the main profile's addons" was changed in Nuvio's app: this profile's list is another
                           */
@@ -807,7 +820,6 @@ static void on_owner(int st, const cJSON *j,
   const char *id = cJSON_IsString(row) ? row->valuestring : js_str(row, "get_sync_owner", NULL);
   if (st == 200 && id && *id) {
     store_set("nvOwner", id);
-    store_flush();
     rpc("sync_pull_profiles", NULL, on_profiles, x);
     return;
   }
@@ -1038,6 +1050,7 @@ typedef struct {
   void (*cb)(int, void *);
   void *ud;
   int n, left, gen, whose, fetched[ADDONS_MAX];
+  int heard; /* Nuvio answered, if only with an empty list */
   char *urls[ADDONS_MAX], names[ADDONS_MAX][96];
   cJSON *man[ADDONS_MAX];
 } AddReq;
@@ -1251,10 +1264,11 @@ static void on_addons_rpc(int st, const cJSON *j, void *ud) {
   if (st == 200 && cJSON_IsArray(j))
     addons_from_rows(r, j);
   else
-    add_end(r, 0);
+    add_end(r, r->heard ? 0 : -1);
 }
 static void on_addons_tv(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
+  r->heard |= st == 200 && cJSON_IsArray(j);
   if (st == 200 && cJSON_IsArray(j) && cJSON_GetArraySize(j)) {
     addons_from_rows(r, j);
     return;
@@ -1265,6 +1279,7 @@ static void on_addons_tv(int st, const cJSON *j, void *ud) {
 }
 static void on_addons(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
+  r->heard = st == 200 && cJSON_IsArray(j);
   if (st == 200 && cJSON_IsArray(j) && cJSON_GetArraySize(j)) {
     addons_from_rows(r, j);
     return;
@@ -1358,14 +1373,13 @@ static void on_home_cats(int st, const cJSON *j, void *ud) {
       return;
   } else
     store_remove("nvHomeCats");
-  store_flush();
   fprintf(stderr, "[nuvio] Home's catalogue settings: %d entries\n", n);
   sync_home_changed(); /* Home is asked again with the new order, in a pause of the remote */
 }
 void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   if (!nv_signed_in() || !nv_profile_current() || !store_get("nvOwner", NULL)) {
     if (cb)
-      cb(0, ud);
+      cb(-1, ud);
     return;
   }
   if (!tmdb_builtin())
@@ -1663,13 +1677,57 @@ static void on_meta_fill(cJSON *m, void *ud) {
     }
   }
 }
+/* When a title without a name may be asked about again: one that no addon knows would be asked of each of them at every
+   sync. Half an hour later, then after twice as long each time, up to a day; at once with other addons or in another
+   profile */
+#define NAMELESS 512
+#define NAME_AGAIN_S 1800
+#define NAME_AGAIN_MAX_S 86400
+static struct {
+  unsigned long long id; /* (the FNV-1a of the id, which an addon may make as long as it likes) */
+  double due, wait;
+} nameless[NAMELESS];
+static int nNameless, nextNameless, namesGen;
+void nv_names_again(void) {
+  nNameless = nextNameless = 0;
+}
+static int name_due(const char *id, double now) {
+  int i = 0;
+  unsigned long long h = 14695981039346656037ULL;
+  for (const char *p = id; *p; p++)
+    h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+  while (i < nNameless && nameless[i].id != h)
+    i++;
+  if (i < nNameless && now < nameless[i].due)
+    return 0;
+  if (i == nNameless) {
+    if (nNameless < NAMELESS)
+      nNameless++;
+    else { /* (full: the place of the one met longest ago) */
+      i = nextNameless;
+      nextNameless = (nextNameless + 1) % NAMELESS;
+    }
+    nameless[i].id = h;
+    nameless[i].wait = NAME_AGAIN_S / 2.0;
+  }
+  nameless[i].wait = fmin(nameless[i].wait * 2, NAME_AGAIN_MAX_S);
+  nameless[i].due = now + nameless[i].wait;
+  return 1;
+}
 static void fill_names(void) {
   int n = 0;
+  double now = SDL_GetTicks() / 1000.0;
+  if (player_open())
+    return; /* (the sync after the film asks) */
+  if (namesGen != syncGen) {
+    namesGen = syncGen;
+    nv_names_again();
+  }
   cJSON *it;
   cJSON_ArrayForEach(it, lib_all()) {
     if (n >= 40)
       break;
-    if (js_str(it, "name", "")[0])
+    if (js_str(it, "name", "")[0] || !name_due(js_str(it, "_id", ""), now))
       continue;
     sb_meta(js_str(it, "type", "movie"), js_str(it, "_id", ""), on_meta_fill, strdup(js_str(it, "_id", "")));
     n++;

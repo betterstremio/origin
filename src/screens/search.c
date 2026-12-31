@@ -51,7 +51,13 @@ typedef struct {
 static const Grid GRID_POSTER = { SGC, 236, 354, 272, SPITCH, 36 };
 static const Grid GRID_CHANNEL = { 3, LV_W, LV_H, LV_PX, LV_PY, 0 };
 static const Grid *grid(void) {
-  return liveOnly ? &GRID_CHANNEL : &GRID_POSTER;
+  static Grid wide; /* a window wider than a TV's picture: as many more as fit */
+  const Grid *g = liveOnly ? &GRID_CHANNEL : &GRID_POSTER;
+  if (SB_W <= 1920)
+    return g;
+  wide = *g;
+  wide.cols += (int)((SB_W - 1920) / g->px);
+  return &wide;
 }
 static float tile_x(int i, int rtl) { /* the RTL mirror, once (tick() and draw() both place a tile by it) */
   const Grid *g = grid();
@@ -1155,6 +1161,9 @@ static void again(void) {
   S.phone = 1; /* (the results take the focus when they come) */
   search_now();
 }
+int search_erasing(void) { /* the ring is on Backspace: a held OK goes on erasing */
+  return S.zone == 0 && !topNav.active && key_at(S.kr, S.kc) == NK + 1;
+}
 static int key(int k) {
   int rows = rows_of(), C = grid()->cols;
   int z0 = S.zone, kr0 = S.kr, kc0 = S.kc, si0 = S.si, ri0 = S.ri;
@@ -1188,7 +1197,7 @@ static int key(int k) {
       S.zone = 0;
       S.kr = 1; /* (on Q) */
       S.kc = 0;
-    } else if (k == K_DOWN || k == (app_rtl() ? K_LEFT : K_RIGHT)) {
+    } else if (k == K_DOWN || k == K_RIGHT) {
       if (S.nsug) {
         S.zone = 1;
         S.si = 0;
@@ -1376,7 +1385,7 @@ static void logos_ahead(void) {
   if (now - at0 < 0.5 || S.zone != 2 || liveOnly)
     return;
   at0 = now;
-  for (int i = S.ri - GRID_POSTER.cols; i <= S.ri + GRID_POSTER.cols; i++) {
+  for (int i = S.ri - grid()->cols; i <= S.ri + grid()->cols; i++) {
     if (i < 0 || i >= S.items.n)
       continue;
     char lu[512];
@@ -1776,7 +1785,8 @@ static void draw(void) {
       if (pass && hp > 0)
         hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, tw, th, 16);
-      hit_add(x, y, tw, th + 12 + 32, res_focus, NULL, i, 0);
+      hit_add(x, y, tw, th + 28, res_focus, NULL, i,
+              0); /* (all of the second row's is in sight: one cut by the edge takes a first click to bring it in) */
       text_draw(L && L->name && L->name[0] ? L->name : it->name, rtl ? x + tw - 2 : x + 2, y + th + 12, 25, 600,
                 pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al);
     }
@@ -1787,8 +1797,7 @@ static void draw(void) {
   gfx_offset_pop();
   gfx_opacity_pop();
   if (liveOnly && search_scope_none()) { /* nothing to ask: said, not an empty page */
-    float ex = rtl ? rx - GRID_W : rx;
-    text_draw_wrapped(search_scope_none(), ex, TOP_Y + 120, GRID_W - 80, 3, 30, 600, WHITE_A(191), 0, al, 40);
+    text_draw_wrapped(search_scope_none(), rx, TOP_Y + 120, GRID_W - 80, 3, 30, 600, WHITE_A(191), 0, al, 40);
   }
 }
 Screen searchScreen = { enter, leave, key, tick, draw, focused, NULL, text_in, NULL, NULL, NULL, edit };

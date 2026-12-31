@@ -6,6 +6,7 @@
 #include "core/iptv_lists.h"
 #include "core/stremio.h"
 #include "core/upnext.h"
+#include <SDL2/SDL.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,7 +97,19 @@ unsigned iptv_meta_rev(void) {
 const char *T(const char *en) {
   return en;
 }
+/* the app's clock (run.sh: -Dtime=t_time), moved forward by a test */
+static time_t shift;
+time_t t_time(time_t *out) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  if (out)
+    *out = ts.tv_sec + shift;
+  return ts.tv_sec + shift;
+}
 double app_now(void) {
+  return 0;
+}
+Uint32 SDL_GetTicks(void) {
   return 0;
 }
 void audiolang_alias(const char *id, const char *imdb) {
@@ -274,11 +287,103 @@ static void upcoming(void) {
   cw_series("tta", 100, now + 9 * 86400);
   assert(lib_cw_remove("tta"));
   assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  /* ... until it is put back */
+  assert(!lib_cw_put_back("ttb", 0) && lib_cw_put_back("tta", 1));
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  assert(lib_cw_put_back("tta", 0) && !lib_cw_put_back("tta", 1) && !lib_cw_put_back("none", 0));
+  assert(strstr(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "[tta]"));
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  lib = dismissed = NULL;
+}
+/* the network comes after the app: a series whose list nobody answered is asked for again soon, and the row is built
+   again for it; one that an addon has no list of is not */
+static void late_network(void) {
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cw_series("ttn", 100, time(NULL) - 86400);
+  for (int i = 200; i < 242; i++) { /* (its list out of memory) */
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    load_meta(id, "");
+  }
+  lib_invalidate();
+  static const int wait[] = { 30, 60, 120, 240, 480, 600, 600 };
+  for (int i = 0; i < 7; i++) {
+    pendCb = NULL;
+    assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+    pendCb(i == 1 ? 503 : 0, NULL, 0, pendUd);
+    pendCb = NULL;
+    cwStale = 0;
+    shift += wait[i] - 2;
+    lib_cw_tick();
+    assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
+    shift += 3;
+    lib_cw_tick();
+    assert(cwStale == 1);
+  }
+  assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+  static const char none[] = "{\"meta\":{}}";
+  pendCb(200, (const unsigned char *)none, sizeof none - 1, pendUd);
+  pendCb = NULL;
+  cwStale = 0;
+  shift += 590;
+  lib_cw_tick();
+  assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
+}
+/* a channel whose id is a whole address, with a place another app of the account kept (its video is the channel
+   itself): it plays from Continue Watching as from its row, stays out when taken out, and what is kept has the real id
+ */
+static void long_channel(void) {
+  static const char ID[] =
+      "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2LmV4YW1wbGUubmV0L2NoYW5uZWxzL29uZS9pbmRleC5tM3U4";
+  char b[700];
+  snprintf(
+      b, sizeof b,
+      "{\"_id\":\"%s\",\"type\":\"tv\",\"name\":\"One\",\"removed\":false,\"temp\":false,\"state\":{\"video_id\":\"%s\","
+      "\"timeOffset\":400,\"duration\":1000,\"lastWatched\":\"2026-01-01T00:00:00Z\"}}",
+      ID, ID);
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cJSON_AddItemToObject(lib, ID, cJSON_Parse(b));
+  lib_invalidate();
+  ItemList l = { 0 };
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1);
+  Item card = l.items[0];
+  free(l.items);
+  CwInfo ci;
+  assert(strcmp(card.id, ID) && !strcmp(card.videoId, card.id));
+  assert(lib_cw_info(&card, &ci) && !strcmp(ci.vid, card.id));
+  assert(lib_cw_remove(card.id) && cJSON_GetObjectItem(dismissed, ID));
+  assert(!lib_cw_items_k(&l, LIB_CW_ALL));
+  free(l.items);
+  lib_set_progress(card.id, &card, card.videoId, 500, 1000, 1);
+  const cJSON *st = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, ID), "state");
+  assert(!strcmp(cJSON_GetObjectItem(st, "video_id")->valuestring, ID) && !cJSON_GetObjectItem(dismissed, ID));
+  /* a stand-in whose id was pushed out by many others is kept nowhere */
+  Item lost = { .id = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef", .type = "tv", .name = "Lost" };
+  assert(!lib_new_item(&lost) && !lib_toggle(&lost));
+  lib_toggle_watched(&lost, NULL);
+  lib_set_progress(lost.id, &lost, lost.id, 400, 1000, 1);
+  assert(cJSON_GetArraySize(lib) == 1);
+  /* a video's own id, longer than a card's and not than a video's, stays whole */
+  static const char VID[] = "YouTube:a-video-with-an-id-of-its-own-that-is-a-little-longer-than-a-card-s";
+  assert(strlen(VID) > 63 && strlen(VID) < sizeof card.videoId);
+  cJSON *v = cJSON_Duplicate(cJSON_GetObjectItem(lib, ID), 1);
+  cJSON_ReplaceItemInObject(v, "_id", cJSON_CreateString(VID));
+  cJSON_ReplaceItemInObject(v, "type", cJSON_CreateString("YouTube"));
+  cJSON_ReplaceItemInObject(cJSON_GetObjectItem(v, "state"), "video_id", cJSON_CreateString(VID));
+  cJSON_DeleteItemFromObject(lib, ID);
+  cJSON_AddItemToObject(lib, VID, v);
+  lib_invalidate();
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1 && !strcmp(l.items[0].videoId, VID));
+  free(l.items);
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
 }
 int main(void) {
+  long_channel();
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
   assert(lib);
@@ -328,6 +433,7 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  late_network();
   upcoming();
   puts("library watched badge passed");
   return 0;
