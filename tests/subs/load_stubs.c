@@ -15,13 +15,14 @@ void stub_body(const unsigned char *b, size_t n) {
   free(body);
   body = malloc(n + 1);
   memcpy(body, b, n);
+  body[n] = 0;
   body_len = n;
 }
 unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs) {
   snprintf(stub_url, sizeof stub_url, "%s", url);
   (void)timeoutMs;
   unsigned char *o = malloc(body_len + 1);
-  memcpy(o, body, body_len);
+  memcpy(o, body, body_len + 1);
   *len = body_len;
   *status = 200;
   return o;
@@ -30,11 +31,10 @@ void plat_thread_background(int level) {
   (void)level;
 }
 struct cJSON *net_json(const unsigned char *b) {
-  (void)b;
-  return NULL;
+  return cJSON_Parse((const char *)b);
 }
 void net_json_free(struct cJSON *j) {
-  (void)j;
+  cJSON_Delete(j);
 }
 NetRange *net_range_new(void) {
   return NULL;
