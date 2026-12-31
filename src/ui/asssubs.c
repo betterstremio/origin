@@ -18,7 +18,9 @@
 #include "ui/asssubs.h"
 #include "ui/atlas.h"
 #include "ui/gfx.h"
+#include "core/fontfit.h"
 #include "core/net.h"
+#include "core/partread.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "libass/ass.h"
@@ -128,7 +130,11 @@ static int read_at(NetRange *r, const char *url, long long at, long len, unsigne
   int st;
   *out = NULL;
   *got = 0;
-  return net_range_get(r, url, at, len, out, got, &total, &st, 15000) == NR_OK && *got > 0;
+  if (net_range_get(r, url, at, len, out, got, &total, &st, 15000) == NR_OK && *got > 0)
+    return 1;
+  free(*out); /* (what came before the time was up) */
+  *out = NULL;
+  return 0;
 }
 static int is_font(const char *name, const char *mime) {
   const char *e = strrchr(name, '.');
@@ -136,12 +142,13 @@ static int is_font(const char *name, const char *mime) {
          (e && (!strcasecmp(e, ".ttf") || !strcasecmp(e, ".otf") || !strcasecmp(e, ".ttc")));
 }
 /* read by a thread of their own (tens of files and megabytes at some seconds each on a slow stream), and handed to
-   libass, which is the renderer's alone, once they are all in */
+   libass, which is the renderer's alone, once they are all in; those read before a large one do not wait for it */
 typedef struct {
   Inst *A;
   long long at;
   pthread_t th;
-  int on, in; /* the thread is there; it has read them (under A->mu) */
+  int on, in; /* the thread is there; it has read them (under A->mu, as the rest from here on) */
+  int give; /* a large one is on its way: those that are here go first */
   struct FontFile {
     char name[256];
     unsigned char *d;
@@ -156,17 +163,58 @@ static int is_dead(Inst *A) {
   return d;
 }
 static int font_keep(FontLoad *L, const char *name, unsigned char *d, int len) {
+  pthread_mutex_lock(&L->A->mu);
   if (L->n % 16 == 0) {
     struct FontFile *f = realloc(L->f, (size_t)(L->n + 16) * sizeof *f);
-    if (!f)
+    if (!f) {
+      pthread_mutex_unlock(&L->A->mu);
       return 0;
+    }
     L->f = f;
   }
   struct FontFile *f = &L->f[L->n++];
   snprintf(f->name, sizeof f->name, "%s", name);
   f->d = d;
   f->len = len;
+  pthread_mutex_unlock(&L->A->mu);
   return 1;
+}
+/* what the film has buffered, seconds (-1: not known, or the track is closed: the reader is not to be touched then) */
+static double film_ahead(Inst *A) {
+  pthread_mutex_lock(&A->mu);
+  double b = A->dead ? -1 : mkv_buffered(A->mkv);
+  pthread_mutex_unlock(&A->mu);
+  return b;
+}
+static void fonts_first(FontLoad *L) { /* the fonts that are here, before the rest of a large one */
+  pthread_mutex_lock(&L->A->mu);
+  if (L->n) {
+    L->give = 1;
+    pthread_cond_signal(&L->A->cv);
+  }
+  pthread_mutex_unlock(&L->A->mu);
+}
+/* before each part of a font: 0 = stop, the track closed. The first MB of each comes at once; the rest of a large one
+   lets the film go first while little of it is buffered: less than 8 s, less than 3 once a minute went by so, and no
+   more after five minutes */
+typedef struct {
+  Inst *A;
+  FontLoad *L;
+  int parts, waited; /* (waited: tenths of a second, over all the fonts) */
+} FontPace;
+static int font_go(void *ud, int missed) {
+  FontPace *w = ud;
+  if (missed)
+    for (int i = 0; i < missed * 10 && !is_dead(w->A); i++)
+      nanosleep(&(struct timespec){ 0, 100000000 }, NULL);
+  else if (w->parts++ > 0) {
+    if (w->parts == 2)
+      fonts_first(w->L);
+    for (double b; !is_dead(w->A) && w->waited < 3000 && (b = film_ahead(w->A)) >= 0 && b < (w->waited < 600 ? 8 : 3);
+         w->waited++)
+      nanosleep(&(struct timespec){ 0, 100000000 }, NULL);
+  }
+  return !is_dead(w->A);
 }
 static void read_fonts(FontLoad *L) {
   Inst *A = L->A;
@@ -180,8 +228,9 @@ static void read_fonts(FontLoad *L) {
     return;
   unsigned char *b;
   long n;
-  int fonts = 0;
+  int fonts = 0, lost = 0;
   long long used = 0;
+  FontPace pace = { A, L, 0, 0 };
   if (!read_at(r, A->url, at, 16, &b, &n)) {
     net_range_free(r);
     return;
@@ -194,9 +243,19 @@ static void read_fonts(FontLoad *L) {
     net_range_free(r);
     return;
   }
-  long long p = at + il + sl, end = p + sz;
-  while (p < end && !is_dead(A)) {
-    if (!read_at(r, A->url, p, 4096, &b, &n))
+  long long first = at + il + sl, p = first, end = p + sz;
+  int large = 0, late = 0; /* the large ones come after all the others, wherever they are in the file */
+  while (!is_dead(A)) {
+    if (p >= end) {
+      if (late || !large)
+        break;
+      late = 1;
+      p = first;
+    }
+    int ok = 0;
+    for (int k = 0; k < 3 && !ok && (!k || font_go(&pace, k)); k++)
+      ok = read_at(r, A->url, p, 4096, &b, &n);
+    if (!ok)
       break; /* an AttachedFile's head: name, type, then its data */
     int al = ebml_id(b, (int)n, 0, &id), as = al ? ebml_size(b, (int)n, al, &sz) : 0;
     if (!al || !as) {
@@ -228,23 +287,27 @@ static void read_fonts(FontLoad *L) {
         o = d + (int)cs;
       }
     free(b);
-    if (dataAt > 0 && dataLen > 0 && dataLen < (24 << 20) && is_font(name, mime) && used + dataLen <= cap) {
-      unsigned char *f;
-      long got;
-      if (read_at(r, A->url, dataAt, (long)dataLen, &f, &got) && got == dataLen &&
-          font_keep(L, name, f, (int)dataLen)) {
+    int font = dataAt > 0 && dataLen > 0 && dataLen < (24 << 20) && is_font(name, mime), later = dataLen > PART_BYTES;
+    if (font && later && !late)
+      large = 1;
+    else if (font && later == late && used + dataLen <= cap) {
+      pace.parts = 0;
+      unsigned char *f = part_read(r, A->url, dataAt, (long)dataLen, font_go, &pace);
+      if (f && font_keep(L, name, f, (int)dataLen)) {
         used += dataLen;
         fonts++;
-      } else
+      } else {
         free(f);
+        lost++;
+      }
     }
     if (fileEnd <= p)
       break;
     p = fileEnd;
   }
   net_range_free(r);
-  fprintf(stderr, "[ass] %d font(s) from the file, %.1f MB (at most %.0f MB here)\n", fonts, used / 1048576.0,
-          cap / 1048576.0);
+  fprintf(stderr, "[ass] %d font(s) from the file, %.1f MB (at most %.0f MB here)%s\n", fonts, used / 1048576.0,
+          cap / 1048576.0, lost && !is_dead(A) ? ", some could not be read" : "");
 }
 static void *font_thread(void *arg) {
   FontLoad *L = arg;
@@ -256,22 +319,29 @@ static void *font_thread(void *arg) {
   pthread_mutex_unlock(&L->A->mu);
   return NULL;
 }
-/* the thread's end (it stops at the file it is reading), its fonts given to `lib` when there is one; how many */
+/* those that are here, given to `lib` when there is one; how many */
+static int fonts_take(FontLoad *L, ASS_Library *lib) {
+  pthread_mutex_lock(&L->A->mu);
+  struct FontFile *f = L->f;
+  int n = L->n;
+  L->f = NULL;
+  L->n = L->give = 0;
+  pthread_mutex_unlock(&L->A->mu);
+  for (int i = 0; i < n; i++) {
+    if (lib)
+      ass_add_font(lib, f[i].name, (char *)f[i].d, f[i].len);
+    free(f[i].d); /* (libass keeps its own copy) */
+  }
+  free(f);
+  return n;
+}
+/* the thread's end (it stops at the part it is reading) and the fonts nobody took yet */
 static int fonts_end(FontLoad *L, ASS_Library *lib) {
   if (!L->on)
     return 0;
   pthread_join(L->th, NULL);
   L->on = 0;
-  int n = L->n;
-  for (int i = 0; i < n; i++) {
-    if (lib)
-      ass_add_font(lib, L->f[i].name, (char *)L->f[i].d, L->f[i].len);
-    free(L->f[i].d); /* (libass keeps its own copy) */
-  }
-  free(L->f);
-  L->f = NULL;
-  L->n = 0;
-  return n;
+  return fonts_take(L, lib);
 }
 
 /* ---- the thread ---- */
@@ -288,6 +358,22 @@ static void feed(void *ud, const char *ev, double s, double e) {
     fprintf(stderr, "[ass] event %.2f-%.2f %.60s\n", s, e, ev);
   ass_process_chunk((ASS_Track *)ud, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
                     (long long)llround((e - s) * 1000));
+}
+/* the app's own font for lines whose font the film does not bring, with the height of the one they were written for
+   (core/fontfit.h). libass finds it by its family; without it, it reads the file itself, as it is */
+static void own_font(ASS_Library *lib, const char *path, const char *fam, int ar) {
+  FILE *f = fopen(path, "rb");
+  if (!f)
+    return;
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  unsigned char *d = n > 0 && n < (8 << 20) ? malloc((size_t)n) : NULL;
+  /* (Arial's; an Arabic font needs more room between two lines, for its marks) */
+  if (d && fread(d, 1, (size_t)n, f) == (size_t)n && fontfit(d, n, ar ? 1.0f : 0.905f, ar ? 0.35f : 0.212f))
+    ass_add_font(lib, fam, (char *)d, (int)n); /* (it keeps a copy) */
+  free(d);
+  fclose(f);
 }
 /* the next moment what shows can change (an event starting or ending), and whether an animated one shows now */
 /* an event animates now: \t, \move and karaoke over its whole time, a plain \fad(in,out) only while it fades (the rest
@@ -359,7 +445,7 @@ static void *run(void *arg) {
   int fontsAsked = 0;
   long long attach = -1;
   unsigned cursor = 0, gen = ~0u;
-  int haveHeader = 0, fw = 0, fh = 0, vw = 0, vh = 0;
+  int haveHeader = 0, captions = 0, fw = 0, fh = 0, vw = 0, vh = 0;
   float scale = 0, lastX = 0, lastY = 0, lastW = 0, lastH = 0, lastRaise = 0;
   long long nextAt = -1, lastNow = -1;
   int anim = 0;
@@ -381,12 +467,13 @@ static void *run(void *arg) {
     unsigned g = A->gen;
     int nfw = A->fw, nfh = A->fh, nvw = A->vw, nvh = A->vh;
     float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh, nraise = A->raise;
-    int fed = 0, fontsIn = fonts.in;
+    int fed = 0, fontsIn = fonts.in, fontsGive = fonts.give;
     if (!haveHeader && mkv_listed(A->mkv)) {
       mkv_style(A->mkv, A->track, 1);
       char *h = mkv_track_header(A->mkv, A->track);
       if (h) {
         ass_process_codec_private(tr, h, (int)strlen(h));
+        captions = strstr(h, "; Script generated by FFmpeg") != NULL;
         free(h);
       }
       haveHeader = 1;
@@ -412,11 +499,12 @@ static void *run(void *arg) {
     }
     if (!fontsAsked) {
       fontsAsked = 1;
+      own_font(lib, font, fam, ar);
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 0); /* first lines in the bundled font at once */
       fonts.at = attach;
       fonts.on = attach >= 0 && !pthread_create(&fonts.th, NULL, font_thread, &fonts);
     }
-    if (fontsIn && fonts_end(&fonts, lib)) {
+    if (fontsIn ? fonts_end(&fonts, lib) : fontsGive ? fonts_take(&fonts, lib) : 0) {
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
       gen = ~0u;
     }
@@ -437,9 +525,21 @@ static void *run(void *arg) {
       lastW = vww;
       lastH = vhh;
       lastRaise = nraise;
-      int l = (int)vx, tp = (int)vy, rr = fw - (int)(vx + vww), bb = fh - (int)(vy + vhh);
-      ass_set_margins(rd, tp > 0 ? tp : 0, bb > 0 ? bb : 0, l > 0 ? l : 0, rr > 0 ? rr : 0);
-      ass_set_use_margins(rd, 0);
+      if (captions && (vx < 0 || vy < 0 || vx + vww > fw || vy + vhh > fh)) {
+        /* closed captions that FFmpeg wrote as this format: every line has a place, and they are the words said. They
+           go over what shows of the picture, or the lowest line would leave the screen with it */
+        float r = fminf(vx + vww, fw), b = fminf(vy + vhh, fh);
+        vx = fmaxf(vx, 0);
+        vy = fmaxf(vy, 0);
+        vww = r - vx;
+        vhh = b - vy;
+        ass_set_storage_size(rd, (int)vww, (int)vhh); /* (the letters in their own width) */
+      }
+      int l = (int)floorf(vx), tp = (int)floorf(vy), rr = fw - (int)floorf(vx + vww), bb = fh - (int)floorf(vy + vhh);
+      ass_set_margins(rd, tp, bb, l, rr);
+      /* Fill and Zoom: the picture is larger than the screen (margins below 0). What the script places goes with it,
+         the words said stay on the screen, in the size they have with the whole picture */
+      ass_set_use_margins(rd, tp < 0 || bb < 0 || l < 0 || rr < 0);
       ass_set_font_scale(rd, scale > 0 ? scale : 1);
       ass_set_line_position(rd, nraise); /* the viewer's subtitle position: lines the script does not place itself */
     }

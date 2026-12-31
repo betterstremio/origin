@@ -18,6 +18,7 @@ import android.util.Log;
 import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -87,6 +88,7 @@ public class MainActivity extends SDLActivity {
         super.onCreate(saved);
         if (mBrokenLibraries || mLayout == null) return;
         if (touch) {
+            SbDownloads.opened(this);
             applyBrowse();
             setRequestedOrientation(browseOrientation());
         } else {
@@ -359,6 +361,11 @@ public class MainActivity extends SDLActivity {
         MainActivity a = self; if (a == null) return 100;
         return Math.round(a.getResources().getConfiguration().fontScale * 100);
     }
+    /* pixels per dp now, in thousandths, for plat_density: Settings > Display > Display size changes it under the app */
+    public static int uiDensity() {
+        MainActivity a = self; if (a == null) return 0;
+        return Math.round(a.getResources().getDisplayMetrics().density * 1000);
+    }
     /* a screen reader (TalkBack: a service that speaks) is on, and the words it is to read out (core/a11y.c) */
     public static int uiScreenReader() {
         MainActivity a = self; if (a == null) return 0;
@@ -449,6 +456,9 @@ public class MainActivity extends SDLActivity {
         return caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
                 && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
     }
+    public static void uiDownloadWords(byte[] lines) {
+        SbDownloads.words(new String(lines, java.nio.charset.StandardCharsets.UTF_8));
+    }
     public static boolean uiDownloadStatus(int progress, boolean visible) {
         MainActivity a = self;
         return a != null && touch && SbDownloads.update(a, progress, visible);
@@ -459,7 +469,9 @@ public class MainActivity extends SDLActivity {
     @Override protected void onDestroy() {
         SbSession.release();
         SbPlayer.release();
+        boolean left = SbDownloads.left();
         super.onDestroy();
+        if (left) SbDownloads.stopped(this);
         Log.i(TAG, "activity gone: ending the process");
         android.os.Process.killProcess(android.os.Process.myPid());
     }
@@ -507,7 +519,28 @@ public class MainActivity extends SDLActivity {
         boolean pad = (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
         if (m != k || pad)
             e = new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), m, e.getRepeatCount(), e.getMetaState(), e.getDeviceId(), e.getScanCode(), e.getFlags(), InputDevice.SOURCE_KEYBOARD);
+        if (!touch && !pad && e.getAction() == KeyEvent.ACTION_DOWN && isTextInputEvent(e))
+            typed(e);
         return super.dispatchKeyEvent(e);
+    }
+
+    /* A letter of a real keyboard on a TV. SDL drops text while no field has the system's keyboard, so Search never got
+       it: the native side takes it then (and leaves it to SDL while a field has that keyboard). An accent key waits for
+       its letter. */
+    static native void nativeTyped(String text, boolean letters);
+    private int accent;
+    private void typed(KeyEvent e) {
+        int c = e.getUnicodeChar();
+        if ((c & KeyCharacterMap.COMBINING_ACCENT) != 0) { accent = c & KeyCharacterMap.COMBINING_ACCENT_MASK; return; }
+        if (accent != 0 && c != 0) {
+            int both = KeyCharacterMap.getDeadChar(accent, c);
+            if (both != 0) c = both;
+            accent = 0;
+        }
+        if (c < ' ' || c == 127) return;
+        InputDevice d = e.getDevice(); // (a remote may have digits; one with letters too is a keyboard)
+        boolean letters = d != null && d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+        try { nativeTyped(new String(Character.toChars(c)), letters); } catch (UnsatisfiedLinkError x) { /* the native library is not loaded */ }
     }
 
     static String exitReason(int r) {
