@@ -103,7 +103,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Watch history** (Settings > Account > Connect Simkl or Connect Trakt) is off until you connect an account by
   entering a code on that service's site. Each time a film or an episode is watched to the end, Origin then sends its
   IMDb id, and an episode's season and episode number, to `api.simkl.com` or `api.trakt.tv` for that account. The
-  service sees your IP address and Origin's version. Nothing is sent in Kids mode, and nothing you watched before is
+  service sees your IP address and Origin's version. When Trakt gave no answer, Origin reads that account's history of
+  those hours before it sends a title again. Nothing is sent in Kids mode, and nothing you watched before is
   sent. The sign-in token stays on your device, unencrypted, until you disconnect
   (see [Watch history](watch-history.md)).
 - **Discord status** is off by default. When you turn on Settings > Playback > "Show what you watch on Discord" on a
