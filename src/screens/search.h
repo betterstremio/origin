@@ -34,6 +34,7 @@ const char *search_scope_none(void); /* no addon can search in the scope: said s
 int search_sug_list(const char **out, int max);
 int search_recent(void); /* 1: that list is the last searches (the box is empty), and its last entry is Clear */
 int search_recent_clear(int i); /* 1 when entry i is that Clear: the last searches are gone */
+int search_erasing(void);
 void search_opened(const Item *it); /* a result is opened: its search is one of the last ones */
 void search_now(void); /* Enter: ask at once, without waiting for the typing to pause */
 #endif
