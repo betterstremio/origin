@@ -1339,19 +1339,26 @@ static double ended_early(void) {
   return at;
 }
 /* The library may be old for a moment after the app comes back (core/sync.h). What is saved then would count as newer
-   than the place another device has: nothing is, until the account has answered, for a minute at most. */
+   than the place another device has: nothing is, until the account has answered, for a minute at most. That is only for
+   a film that would go to that newer place: one whose viewer has moved in it, or that has saved its own, goes on from
+   where it is whatever the account says, and is kept at once (with no network the place was lost otherwise). */
 #define PLACE_HOLD_S 60
 static double lib_time(void) { /* the library's time of this very video, in ms (-1: it has another, or none) */
   const cJSON *st = js_obj(lib_get(P.id), "state");
   return st && !strcmp(js_str(st, "video_id", ""), P.vid) ? js_num(st, "timeOffset", 0) : -1;
 }
+static int takes_newer(void) { /* it began by itself at the library's place, or at 0, and has kept none since */
+  return !P.moved && !P.saved && P.startAt == 0 && !P.downloadKey && !partyapp_active();
+}
 static int place_waits(double at) {
   extern double sync_library_awaited(void); /* (core/sync.h, whose sync_tick is another than the subtitles' here) */
   double w = sync_library_awaited();
-  if (P.placeTo > 0 || (w >= 0 && w < PLACE_HOLD_S))
+  if (P.placeTo > 0)
     return 1;
-  /* the film has not moved since it was saved (paused last night), and a sync brought another place meanwhile */
-  return P.libCame && P.saved && fabs(at - P.savedAt) < 2 && lib_time() != P.savedMs;
+  int still = P.saved && fabs(at - P.savedAt) < 2; /* it has not moved since it was saved (paused last night) */
+  if (w >= 0 && w < PLACE_HOLD_S)
+    return still || takes_newer();
+  return P.libCame && still && lib_time() != P.savedMs; /* (a sync brought another place meanwhile) */
 }
 static void save_progress(int push) {
   double d = dur();
@@ -1536,8 +1543,8 @@ static void resume_drop(void) {
    from before. The account's is gone to, as long as nobody has moved in the film and none of its own was saved. */
 void player_library_came(void) {
   P.libCame = 1;
-  if (!P.open || P.closing || !P.didResume || P.moved || P.saved || P.startAt != 0 || P.downloadKey ||
-      partyapp_active()) /* (not begun yet: it takes the place that came; a party has its own) */
+  if (!P.open || P.closing || !P.didResume ||
+      !takes_newer()) /* (not begun yet: it takes the place that came; a party has its own) */
     return;
   int fromLib;
   double sec = resume_sec(&fromLib);
