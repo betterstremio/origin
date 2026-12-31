@@ -199,9 +199,13 @@ void osk_close(Osk *k) {
 float osk_height(void) {
   return 5 * (KH + GAP) - GAP;
 }
+int osk_up(void) {
+  return hitK && hitK->open;
+}
 int osk_key(Osk *k, int key, char *buf, size_t cap) {
   if (!k->open)
     return 0;
+  key = app_mirror_key(key); /* (the keys are not mirrored: Left is Left again in a language from right to left) */
   int r0 = k->r, c0 = k->c;
   if (key == K_LEFT) {
     if (k->c > 0)
@@ -269,7 +273,7 @@ int osk_key(Osk *k, int key, char *buf, size_t cap) {
   } else
     return 0;
   if (key != K_OK && key != K_BACK && r0 == k->r && c0 == k->c)
-    nudge_start(&k->nudge, key);
+    nudge_start(&k->nudge, app_mirror_key(key)); /* (it turns them round itself) */
   return 1;
 }
 void osk_tick(Osk *k, float dt) {
