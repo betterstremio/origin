@@ -12,7 +12,7 @@ typedef struct {
 int subs_parse(const char *txt, Cue **out); /* returns the count; free with subs_free */
 int subs_parse_body(const unsigned char *body, size_t len,
                     Cue **out); /* a raw gzip body is unpacked first; UTF-16 / Windows-1252 become UTF-8 */
-/* the same, for a file that is not UTF-8 or UTF-16 read as legacy: SUBS_CS_1250 or SUBS_CS_1251, else Windows-1252 */
+/* the same, for a file that is not UTF-8 or UTF-16 read as legacy (core/subs_charset.h), else Windows-1252 */
 int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out);
 /* a subtitle file fetched and read on a thread of its own; the answer comes through subs_pump() on the main thread.
    status: HTTP status (0 = network failure); cues are the callback's (free with subs_free), n = 0 when nothing was

@@ -646,6 +646,7 @@ static struct {
   } dts;
   int audioFileListed, audioNativeCount, audioFilePick;
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film */
+  unsigned long long assNoFont; /* the tracks (by number) whose letters no font here can draw styled: plain */
   double lastSave;
   int marked;
   char aspect[8];
@@ -1915,7 +1916,7 @@ static void set_ext_sub(int list, const SubEntry *e, int automatic) {
   P.subMode = automatic ? SUB_AUTO_PICKED : SUB_MANUAL;
   sync_stop(0);
   snprintf(P.curSub, sizeof P.curSub, "ext:%s", u);
-  P.subEnc = SUBS_CS_1252;
+  P.subEnc = subs_charset_lang(e->lang);
   P.pick.list = list;
   snprintf(P.pick.addon, sizeof P.pick.addon, "%s", e->addon);
   snprintf(P.pick.lang, sizeof P.pick.lang, "%s", e->lang);
@@ -1938,15 +1939,21 @@ static void set_ext_sub(int list, const SubEntry *e, int automatic) {
   subs_load_as(u, P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   refresh_tray(4);
 }
-static int enc_page(int enc) {
-  return enc == SUBS_CS_1250 ? 1250 : enc == SUBS_CS_1251 ? 1251 : 1252;
+/* the code page after this one in the Encoding row: 1252, 1250 (Central European), 1251 (Cyrillic), then the one of the
+   track's language when it is none of those */
+static int enc_next(int enc) {
+  int own = subs_charset_lang(P.pick.lang) & ~SUBS_CS_GUESS;
+  enc &= ~SUBS_CS_GUESS;
+  return enc == SUBS_CS_1252                         ? SUBS_CS_1250
+         : enc == SUBS_CS_1250                       ? SUBS_CS_1251
+         : enc == SUBS_CS_1251 && own > SUBS_CS_1251 ? own
+                                                     : SUBS_CS_1252;
 }
-/* the viewer's choice of code page for the external subtitle on (Windows-1252, 1250 for Central European, 1251 for
-   Cyrillic): the file is read again that way */
+/* the viewer's choice of code page for the external subtitle on: the file is read again that way */
 static void set_sub_enc(int enc) {
   if (strncmp(P.curSub, "ext:", 4) || P.isTrailer || SL.wait)
     return;
-  fprintf(stderr, "[subs] external read as Windows-%d\n", enc_page(enc));
+  fprintf(stderr, "[subs] external read as Windows-%d\n", subs_charset_page(enc));
   sub_read_again(enc);
 }
 static void set_emb_sub(int n, int mode) {
@@ -2135,6 +2142,8 @@ static void ass_sync(void) {
     for (int i = 0; i < P.nEmb; i++)
       if (P.emb[i].idx == n)
         k = i;
+    if (n >= 0 && n < 64 && P.assNoFont >> n & 1)
+      k = -1;
   }
   int want = k >= 0 && embKind[k] == 2;
   static int openN = -1;
@@ -2151,20 +2160,25 @@ static void ass_sync(void) {
     openN = n;
     openMkv = mkv;
   }
-  if (asssubs_too_slow()) {
-    P.assPlain = 1;
+  int why = asssubs_failed();
+  if (why) {
+    if (why == ASS_NO_FONT && n < 64)
+      P.assNoFont |= 1ULL << n;
+    else
+      P.assPlain = 1;
     asssubs_close();
     openN = -1;
     mkv_style(mkv, n, 0);
-    toast(T("Styled subtitles are too heavy here: shown plain"), 4000, NULL);
+    if (why == ASS_TOO_SLOW)
+      toast(T("Styled subtitles are too heavy here: shown plain"), 4000, NULL);
     return;
   }
   float vx, vy, vw, vh;
   pic_rect(&vx, &vy, &vw, &vh);
   int w = video_width(), h = video_height();
   VidState vs = video_state();
-  asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), vx, vy, vw, vh, w, h,
-               SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
+  asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), player_cast_rate(), video_fps(), vx,
+               vy, vw, vh, w, h, SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
 }
 static void sync_auto_arm(void);
 static int auto_url_ok(const SubEntry *e) {
@@ -6063,7 +6077,7 @@ static void tray_data(void) {
       x = col_add(c4, 4);
       x->tool = 1;
       snprintf(x->lb, 200, "%s", T("Encoding"));
-      snprintf(x->vl, 48, "%d", enc_page(P.subEnc)); /* the page for text that shows as the wrong letters */
+      snprintf(x->vl, 48, "%d", subs_charset_page(P.subEnc)); /* the page for text that shows as the wrong letters */
       snprintf(x->u, 1024, "enc");
     } /* a downloaded subtitle: lined up with the file's own */
     x = col_add(c4, 4);
@@ -6533,7 +6547,7 @@ static void choose(TItem *it) {
       if (!strcmp(it->u, "sync"))
         sync_run();
       else if (!strcmp(it->u, "enc")) {
-        set_sub_enc(P.subEnc == SUBS_CS_1250 ? SUBS_CS_1251 : P.subEnc == SUBS_CS_1251 ? SUBS_CS_1252 : SUBS_CS_1250);
+        set_sub_enc(enc_next(P.subEnc));
         render_tray(0);
       } else if (!strcmp(it->u, "dlyopen")) {
         dly_open();
@@ -10612,12 +10626,15 @@ static void sub_text(const char *s, float x, float y, int px, int weight, uint32
 }
 #define SUB_MAXW (SB_W * 0.9f) /* a longer line is broken into rows (ui/subwrap.h) */
 #define SUB_ROWS 12
+#define SUB_SHOWN 4 /* cues on the screen at once: two people talking over a sign, and one more */
 /* one of the file's own events; returns the rows it took */
 static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weight, uint32_t col, uint32_t ol, float bo,
                          int edge, int align) {
   float lh = px * 1.35f;
   char buf[1024];
   snprintf(buf, sizeof buf, "%s", l->t);
+  int uiRtl = text_rtl();
+  text_set_rtl(sub_rtl(l->t, uiRtl));
   const char *lp[SUB_ROWS + SUBWRAP_ROWS];
   int n = 0;
   char *tokenState = NULL;
@@ -10640,6 +10657,7 @@ static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weigh
     sub_text(lp[i], bx, y + (lh - text_line_height(px)) / 2, px, weight, col, ol, edge, align);
     y += lh;
   }
+  text_set_rtl(uiRtl);
   return n;
 }
 static void draw_subs_lines(void) {
@@ -10652,7 +10670,7 @@ static void draw_subs_lines(void) {
     bottom = fmaxf(sub_rest(), SB_H - py - ph + ph * 0.05f);
   }
 #endif
-  if (asssubs_on()) {
+  if (asssubs_on() && !asssubs_waits()) {
     const char *hdr = hdr_sub_opacity();
     if (hdr)
       gfx_opacity_push(SUB_OPS[op_idx()] / 100.0f);
@@ -10716,21 +10734,11 @@ static void draw_subs_lines(void) {
   if (!P.ncues || !strncmp(P.curSub, "emb", 3))
     return;
   double t = video_time() - P.subDelay;
-  const Cue *show[2];
+  const Cue *show[SUB_SHOWN];
   int ns = 0;
   const CueIx *ix = cue_ix();
-  if (!ix->sorted) {
-    for (int i = 0; i < P.ncues; i++)
-      if (t >= P.cues[i].s && t <= P.cues[i].e) {
-        if (ns < 2)
-          show[ns++] = &P.cues[i];
-        else {
-          show[0] = show[1];
-          show[1] = &P.cues[i];
-        }
-      }
-  } else { /* the last two cues showing at t: those starting by t (a binary search), back from there while an earlier
-              one can still last until t */
+  int last = P.ncues; /* the cues starting by t (a binary search); all of them when they are in no order */
+  if (ix->sorted) {
     int lo = 0, hi = P.ncues;
     while (lo < hi) {
       int mid = (lo + hi) / 2;
@@ -10739,22 +10747,20 @@ static void draw_subs_lines(void) {
       else
         hi = mid;
     }
-    const Cue *f[2];
-    int nf = 0;
-    for (int i = lo - 1; i >= 0 && nf < 2; i--) {
-      if (ix->maxE[i] < t)
-        break;
-      if (t >= P.cues[i].s && t <= P.cues[i].e)
-        f[nf++] = &P.cues[i];
-    }
-    if (nf == 2) {
-      show[0] = f[1];
-      show[1] = f[0];
-      ns = 2;
-    } else if (nf == 1) {
-      show[0] = f[0];
-      ns = 1;
-    }
+    last = lo;
+  }
+  /* the last few cues showing at t, back from there while an earlier one can still last until t */
+  for (int i = last - 1; i >= 0 && ns < SUB_SHOWN && (ix->cap < P.ncues || ix->maxE[i] >= t); i--) {
+    int twice = t < P.cues[i].s || t > P.cues[i].e;
+    for (int k = 0; k < ns && !twice; k++) /* (a styled file draws a line again for its shadow or its glow) */
+      twice = !strcmp(show[k]->t, P.cues[i].t);
+    if (!twice)
+      show[ns++] = &P.cues[i];
+  }
+  for (int i = 0; i < ns / 2; i++) { /* the earliest above */
+    const Cue *c = show[i];
+    show[i] = show[ns - 1 - i];
+    show[ns - 1 - i] = c;
   }
   if (!ns)
     return;
@@ -10769,48 +10775,56 @@ static void draw_subs_lines(void) {
   float lh = px * 1.35f;
   /* the shown cues' lines, split and measured once while they stay up */
   static struct {
-    const Cue *a, *b;
+    const Cue *c[SUB_SHOWN];
+    int n;
     unsigned gen;
-    int px, weight, lines;
+    int px, weight, lines, uiRtl;
     char buf[4096 + SUBWRAP_ROWS * SUB_ROWS];
     char *lp[SUB_ROWS];
+    char rtl[SUB_ROWS];
     float mw, w;
   } SC;
-  const Cue *ca = show[0], *cb = ns > 1 ? show[1] : NULL;
-  if (SC.a != ca || SC.b != cb || SC.gen != ix->gen || SC.px != px || SC.weight != st->weight || SC.w != SB_W) {
-    SC.a = ca;
-    SC.b = cb;
+  int uiRtl = text_rtl();
+  if (SC.n != ns || memcmp(SC.c, show, (size_t)ns * sizeof *show) || SC.gen != ix->gen || SC.px != px ||
+      SC.weight != st->weight || SC.w != SB_W || SC.uiRtl != uiRtl) {
+    memcpy(SC.c, show, (size_t)ns * sizeof *show);
+    SC.n = ns;
+    SC.uiRtl = uiRtl;
     SC.gen = ix->gen;
     SC.px = px;
     SC.weight = st->weight;
     SC.w = SB_W;
-    char all[4096] = "";
-    for (int i = 0; i < ns; i++) {
-      size_t l = strlen(all);
-      snprintf(all + l, sizeof all - l, "%s%s", i ? "\n" : "", show[i]->t);
-    }
     SC.lines = 0;
-    char *tokenState = NULL, *to = SC.buf;
-    for (char *c = strtok_r(all, "\n", &tokenState); c; c = strtok_r(NULL, "\n", &tokenState)) {
-      const char *rows[SUBWRAP_ROWS];
-      int n = sub_wrap(c, SUB_MAXW, px, st->weight, rows);
-      for (int i = 0; i < n && SC.lines < SUB_ROWS; i++) {
-        size_t l = strlen(rows[i]) + 1;
-        if (l > (size_t)(SC.buf + sizeof SC.buf - to))
-          break;
-        SC.lp[SC.lines++] = memcpy(to, rows[i], l);
-        to += l;
+    SC.mw = 0;
+    char *to = SC.buf;
+    for (int k = 0; k < ns; k++) {
+      char all[4096], *tokenState = NULL;
+      snprintf(all, sizeof all, "%s", show[k]->t);
+      int rtl = sub_rtl(all, uiRtl);
+      text_set_rtl(rtl);
+      for (char *c = strtok_r(all, "\n", &tokenState); c; c = strtok_r(NULL, "\n", &tokenState)) {
+        const char *rows[SUBWRAP_ROWS];
+        int n = sub_wrap(c, SUB_MAXW, px, st->weight, rows);
+        for (int i = 0; i < n && SC.lines < SUB_ROWS; i++) {
+          size_t l = strlen(rows[i]) + 1;
+          if (l > (size_t)(SC.buf + sizeof SC.buf - to))
+            break;
+          SC.rtl[SC.lines] = (char)rtl;
+          SC.lp[SC.lines] = memcpy(to, rows[i], l);
+          SC.mw = fmaxf(SC.mw, text_width(SC.lp[SC.lines++], px, st->weight, 0));
+          to += l;
+        }
       }
     }
-    SC.mw = 0;
-    for (int i = 0; i < SC.lines; i++)
-      SC.mw = fmaxf(SC.mw, text_width(SC.lp[i], px, st->weight, 0));
+    text_set_rtl(uiRtl);
   }
   int lines = SC.lines;
   char **lp = SC.lp;
   float y = SB_H - bottom - lines * lh;
-  int lr = sub_layer_begin(
-      st, sub_mix(sub_mix(sub_mix((unsigned)(uintptr_t)SC.a, (unsigned)(uintptr_t)SC.b), SC.gen), (unsigned)px));
+  unsigned sig = sub_mix(SC.gen, (unsigned)px);
+  for (int i = 0; i < ns; i++)
+    sig = sub_mix(sig, (unsigned)(uintptr_t)show[i]);
+  int lr = sub_layer_begin(st, sig);
   if (!lr)
     lines = 0; /* (the picture already holds these lines) */
   if (bo > 0 && lines) {
@@ -10818,9 +10832,11 @@ static void draw_subs_lines(void) {
     gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, BLACK_A((int)(bo * 255)));
   } /* one box around the lines, as the page's span */
   for (int i = 0; i < lines; i++) {
+    text_set_rtl(SC.rtl[i]);
     sub_text(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, st->weight, col, ol, st->edge, ALIGN_CENTER);
     y += lh;
   }
+  text_set_rtl(uiRtl);
   sub_layer_end(st, lr);
 }
 static void draw_subs(void) {
