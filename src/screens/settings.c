@@ -2122,13 +2122,14 @@ static void find_rows(void) {
       findTo[at].page = c->opts;
       snprintf(findTo[at].k, sizeof findTo[at].k, "%s", o->k);
       const char *val = o->action ? "" : val_text(o, v, sizeof v);
-      char key[24], ds[320];
-      snprintf(key, sizeof key, "__go%d", at);
+      char ds[320];
       snprintf(ds, sizeof ds, "%s%s%.200s", T(c->lb), *val ? "  \xc2\xb7  " : "", val);
-      set_act(&findS[at + 1], key, o->raw ? o->lb : T(o->lb), ds);
+      set_act(&findS[at + 1], "__go", o->raw ? o->lb : T(o->lb), ds);
       findS[at + 1].raw = 1;
     }
   }
+  for (int i = 0; i < n; i++) /* (numbered once their order is settled: a better match pushes the others down) */
+    snprintf(findS[i + 1].k, sizeof findS[0].k, "__go%d", i);
   nfind = 1 + n;
   if (*q) {
     const char *said = n ? "Results for \xe2\x80\x9c{q}\xe2\x80\x9d" : "No results for \xe2\x80\x9c{q}\xe2\x80\x9d";
