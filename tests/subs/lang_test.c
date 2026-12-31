@@ -156,6 +156,40 @@ int main(void) {
     { "", "ES 5.1", "" },
     { "", "es", "spa" },
     { "", "pt-BR", "pob" },
+    /* as the makers of the files write them */
+    { "und", "Castellano AC3 5.1", "spa" },
+    { "und", "Español", "spa" },
+    { "und", "ESPAÑOL (Latinoamérica)", "spa" },
+    { "", "Latino 5.1", "spa" },
+    { "", "Audio Castellano", "spa" },
+    { "", "AC3 5.1 Inglés", "eng" },
+    { "", "Subtítulos en español", "spa" },
+    { "", "ESP", "spa" },
+    { "", "Français (VFF)", "fre" },
+    { "", "Französisch", "fre" },
+    { "", "Русский", "rus" },
+    { "", "Català", "cat" },
+    { "eng", "Castellano", "eng" },
+    { "", "Especial", "" },
+    { "", "Casting", "" },
+    { "", "Cast", "spa" },
+    { "", "Cast 5.1", "spa" },
+    { "", "Cast (AC3)", "spa" },
+    { "", "Cast - DTS 5.1", "spa" },
+    { "", "Cast & Crew Commentary", "" },
+    { "", "Cast Commentary", "" },
+    { "", "Cast and crew", "" },
+    { "", "AC3 5.1 English", "eng" },
+    { "", "DTS-HD MA 5.1 - French", "fre" },
+    { "", "Cast E-AC3 5.1", "spa" },
+    { "", "Cast Stereo", "spa" },
+    { "", "Cast Atmos", "spa" },
+    { "", "5.1 English", "eng" },
+    { "", "Stereo English", "eng" },
+    { "", "E-AC-3 English", "eng" },
+    { "", "English Commentary", "eng" },
+    { "", "The English Theme", "" },
+    { "", "Monologue in English", "" },
     { "", "", "" },
   };
   for (size_t i = 0; i < sizeof titled / sizeof *titled; i++)
@@ -164,6 +198,17 @@ int main(void) {
       return 1;
     }
   assert(!*subs_track_lang(NULL, NULL));
+  /* a choice by the app: a commentary is not the film in the language its name says, unless the file says so itself */
+  static const char *const aside[] = { "English Commentary",    "AC3 2.0 Commentary by English Director",
+                                       "Español (Comentarios)", "English - Audio Description",
+                                       "Русский (Комментарий)", "Deutsch Audiodeskription" };
+  for (size_t i = 0; i < sizeof aside / sizeof *aside; i++)
+    assert(!*subs_track_said("und", aside[i]) && !*subs_track_said(NULL, aside[i]));
+  assert(!strcmp(subs_track_said("eng", "Commentary"), "eng") && !strcmp(subs_track_said("", "English 5.1"), "eng"));
+  assert(!*subs_track_said(NULL, NULL) && !*subs_track_said("", "Track 2"));
+  const char *first = subs_track_lang("", "English"); /* (kept while another is asked about) */
+  assert(!strcmp(subs_track_lang("", "Deutsch"), "ger") && !strcmp(first, "eng"));
+  assert(subs_lang_match("Español", "spa") && subs_lang_match("spa", "castellano"));
   assert(!subs_lang_match("pt-BR","por"));
   assert(!subs_lang_match("pt-PT","pob"));
   assert(subs_lang_match("pt-PT",subs_lang_fallback("pob")));

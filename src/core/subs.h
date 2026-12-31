@@ -27,6 +27,7 @@ int subs_lang_count(void);
 const char *subs_lang_option(int i, const char **name); /* index below count, borrowed code and name */
 const char *subs_lang_canon(const char *code, char *out, size_t cap);
 const char *subs_track_lang(const char *lang, const char *name); /* its code, or what its name says; "" none */
+const char *subs_track_said(const char *lang, const char *name); /* the same, but "" for a commentary only named so */
 const char *subs_lang_fallback(const char *wanted);
 const char *subs_lang_after(const char *wanted, const char *last);
 int subs_lang_reads(const char *mine, const char *lang);

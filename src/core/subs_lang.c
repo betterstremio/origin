@@ -116,6 +116,43 @@ static const char *REGIONS[][2] = {
   { "Portuguese (BR)", "pob" }, { "Português (Brasil)", "pob" }, { "Brazilian", "pob" },
   { "Brazilian Portuguese", "pob" }, { "Português", "por" }, { NULL, NULL }
 };
+/* the languages as the people who make the files write them: a track named "Castellano", "Inglés" or "Französisch". In
+   small letters and without accents */
+static const char *const OWN[][2] = {
+  { "espanol", "spa" },    { "castellano", "spa" },  { "latino", "spa" },     { "espagnol", "spa" },
+  { "spanisch", "spa" },   { "spagnolo", "spa" },    { "espanhol", "spa" },   { "ingles", "eng" },
+  { "anglais", "eng" },    { "englisch", "eng" },    { "inglese", "eng" },    { "engels", "eng" },
+  { "angielski", "eng" },  { "ingilizce", "eng" },   { "francais", "fre" },   { "frances", "fre" },
+  { "francese", "fre" },   { "franzosisch", "fre" }, { "deutsch", "ger" },    { "aleman", "ger" },
+  { "allemand", "ger" },   { "tedesco", "ger" },     { "alemao", "ger" },     { "italiano", "ita" },
+  { "italien", "ita" },    { "italienisch", "ita" }, { "portugues", "por" },  { "portugais", "por" },
+  { "portoghese", "por" }, { "japones", "jpn" },     { "japonais", "jpn" },   { "japanisch", "jpn" },
+  { "giapponese", "jpn" }, { "coreano", "kor" },     { "nederlands", "dut" }, { "polski", "pol" },
+  { "turkce", "tur" },     { "svenska", "swe" },     { "catala", "cat" },     { "catalan", "cat" },
+  { "valenciano", "cat" }, { "gallego", "glg" },     { "galego", "glg" },     { "euskera", "baq" },
+  { "euskara", "baq" },    { "русский", "rus" },     { "Русский", "rus" },    { "английский", "eng" },
+  { "Английский", "eng" }, { "українська", "ukr" },  { "Українська", "ukr" }
+};
+static const char *own_name(const char *s, size_t n) {
+  static const char AS[] = "aaaaaaaceeeeiiiidnooooo ouuuuy  "; /* U+00C0 to U+00DF, and U+00E0 to U+00FF */
+  char w[32];
+  size_t o = 0;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i], d = i + 1 < n ? (unsigned char)s[i + 1] : 0;
+    if (o + 1 >= sizeof w)
+      return NULL;
+    if (c == 0xc3 && d >= 0x80 && d < 0xc0 && AS[d & 31] != ' ') {
+      w[o++] = AS[d & 31];
+      i++;
+    } else
+      w[o++] = (char)(c < 0x80 ? tolower(c) : c);
+  }
+  w[o] = 0;
+  for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++)
+    if (!strcmp(w, OWN[i][0]))
+      return OWN[i][1];
+  return NULL;
+}
 static const char *canonical(const char *code, char key[4]) {
   if (!code || !*code)
     return "";
@@ -149,7 +186,8 @@ static const char *canonical(const char *code, char key[4]) {
       const Language *language = standard_language(LANGS[i][0]);
       return language ? language->code : LANGS[i][0];
     }
-  return code;
+  const char *own = own_name(code, strlen(code));
+  return own ? own : code;
 }
 const char *subs_lang_canon(const char *code, char *out, size_t cap) {
   char key[4];
@@ -172,13 +210,29 @@ int subs_lang_match(const char *a, const char *b) {
   char x[4], y[4];
   return !strcmp(canonical(a,x),canonical(b,y));
 }
+/* the name of a sound's format at the start of s, as a whole word ("AC3", "DTS-HD", "E-AC-3", "Stereo"), or its
+   channels
+   ("5.1") */
+static int sound_format(const char *s) {
+  static const char *const F[] = { "ac3", "ac-3",  "eac3",   "e-ac3",  "e-ac-3",   "dd",   "ddp",
+                                   "dd+", "dts",   "aac",    "truehd", "flac",     "opus", "mp3",
+                                   "pcm", "dolby", "stereo", "mono",   "surround", "atmos" };
+  if (s[0] >= '1' && s[0] <= '9' && s[1] == '.' && s[2] >= '0' && s[2] <= '9')
+    return 1;
+  for (size_t i = 0; i < sizeof F / sizeof *F; i++) {
+    size_t n = strlen(F[i]);
+    if (!strncasecmp(s, F[i], n) && strchr(" ([])-,./|_:", s[n]))
+      return 1;
+  }
+  return 0;
+}
 /* the language of a track: its own code, or, when it has none, the one its name says ("English", "ENG", "Japanese
-   5.1"), by the whole name or its first word; "" when neither tells. A short word counts only as a common code: DTS and
-   Dub are languages too */
+   5.1", "Castellano"), by the whole name or its first word, then by a language's name anywhere in it ("AC3 5.1
+   Castellano"; an English one, "AC3 5.1 English", only after a format); "" when none tells. A short word counts only as
+   a common code: DTS and Dub are languages too. The answer is a constant: it stays when another track is asked about */
 const char *subs_track_lang(const char *lang, const char *name) {
   if (lang && *lang && (strncasecmp(lang, "und", 3) || (lang[3] && lang[3] != '-' && lang[3] != '_')))
     return lang;
-  static char said[4];
   char word[24], key[4];
   for (int whole = 1; whole >= 0 && name && *name; whole--) {
     snprintf(word, sizeof word, "%.*s", whole ? (int)sizeof word - 1 : (int)strcspn(name, " ([-,/"), name);
@@ -187,12 +241,46 @@ const char *subs_track_lang(const char *lang, const char *name) {
     if ((word[0] && word[1] && (word[2] == '-' || word[2] == '_')) && strlen(word) != 5 && strncasecmp(word, "zh", 2))
       continue; /* (two letters are a code with a country, "pt-BR", not in "HE-AAC" or "Hi-Res") */
     const char *c = canonical(word, key);
-    if (strlen(c) == 3 && standard_language(c) && (strlen(word) > 3 || lookup(LANGS, c))) {
-      memmove(said, c, 4);
-      return said;
+    const Language *known = strlen(c) == 3 ? standard_language(c) : NULL;
+    if (known && (strlen(word) > 3 || lookup(LANGS, c)))
+      return known->code;
+    if (!strcasecmp(word, "esp"))
+      return "spa";
+    if (!strcasecmp(word, "cast")) { /* ("Cast 5.1", "Cast AC3"; not "Cast & Crew Commentary") */
+      const char *next = name + 4 + strspn(name + 4, " ([-,/");
+      if (!*next || (*next >= '0' && *next <= '9') || sound_format(next))
+        return "spa";
     }
+    if (!strcasecmp(word, "ing"))
+      return "eng";
+  }
+  int format = name && sound_format(name);
+  for (const char *p = name ? name : ""; *p;) {
+    size_t n = strcspn(p, " ([])-,./|_+:");
+    const char *own = own_name(p, n);
+    if (own)
+      return own;
+    for (int i = 0; format && LANGS[i][0]; i++)
+      if (strlen(LANGS[i][0]) == 3 && strlen(LANGS[i][1]) == n && !strncasecmp(p, LANGS[i][1], n)) {
+        const Language *known = standard_language(LANGS[i][0]);
+        return known ? known->code : LANGS[i][0];
+      }
+    p += n + (p[n] != 0);
   }
   return "";
+}
+/* the same for a choice the app makes itself: somebody talking over the film ("English Commentary", "Audio Description
+   - English") is no English film, so a language that only such a name says does not count */
+const char *subs_track_said(const char *lang, const char *name) {
+  static const char *const ASIDE[] = { "comment", "coment", "kommentar", "descri", "deskri", "beschreib", "омментар" };
+  const char *said = subs_track_lang(lang, name);
+  if (said == lang || !*said)
+    return said;
+  for (const char *p = name; *p; p++)
+    for (size_t i = 0; i < sizeof ASIDE / sizeof *ASIDE; i++)
+      if (!strncasecmp(p, ASIDE[i], strlen(ASIDE[i])))
+        return "";
+  return said;
 }
 /* no language at all, or a code that says so: undetermined, uncoded, or nothing spoken */
 int subs_lang_none(const char *c) {

@@ -121,9 +121,7 @@ static inline const VidTrack *find_embedded_sub(const VidTrack *tracks, int n, c
   int bestPart = 0;
   for (int i = 0; i < n; i++) {
     const VidTrack *track = &tracks[i];
-    const char *lang = track->lang;
-    if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
-      lang = track->name;
+    const char *lang = subs_track_said(track->lang, track->name); /* (a file may only name its tracks) */
     if (!subs_lang_match(lang, want))
       continue;
     int part = track_is_partial(track) || track_frc_forced(tracks, n, track);
@@ -148,9 +146,7 @@ static inline const VidTrack *find_forced_sub(const VidTrack *tracks, int n, con
     return NULL;
   const char *fallback = subs_lang_fallback(audio);
   for (int i = 0; i < n; i++) {
-    const char *lang = tracks[i].lang;
-    if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
-      lang = tracks[i].name;
+    const char *lang = subs_track_lang(tracks[i].lang, tracks[i].name);
     /* (a French track named FRC may be all of the Canadian lines: not put on by itself) */
     int forced = track_is_forced(&tracks[i]) ||
                  (track_frc_forced(tracks, n, &tracks[i]) && !subs_lang_match(tracks[i].lang, "fre"));
