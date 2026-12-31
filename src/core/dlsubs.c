@@ -12,6 +12,7 @@
 static struct {
   unsigned tok;
   int busy, result, waits, answered; /* waits: lists still to come */
+  int alone; /* the addons' list is the only one asked for */
   char file[512], lang[24];
   SubEntry *all, pick[KEEP];
   int n, npick, at, kept;
@@ -174,7 +175,7 @@ static void on_find(SubEntry *l, int n, int final, int ok, int preferredPending,
   (void)sources;
   if ((unsigned)(uintptr_t)ud == W.tok && W.busy && final) {
     add(l, n);
-    W.answered += ok || !nsrc;
+    W.answered += ok || (!nsrc && W.alone); /* (no addon to ask says nothing of OpenSubtitles, which may have failed) */
     if (!--W.waits)
       lists_done();
   }
@@ -187,7 +188,8 @@ void dlsubs_start(const SubQuery *q, const SubEntry *own, int nown, const char *
   snprintf(W.lang, sizeof W.lang, "%s", want());
   W.busy = 1;
   W.answered = 0;
-  W.waits = q->skipOpenSubtitles ? 1 : 2; /* (set first: the addons' list can be over at once) */
+  W.alone = q->skipOpenSubtitles;
+  W.waits = W.alone ? 1 : 2; /* (set first: the addons' list can be over at once) */
   void *ud = (void *)(uintptr_t)W.tok;
   if (!q->skipOpenSubtitles)
     subs_list(q->type, q->vid, on_list, ud);

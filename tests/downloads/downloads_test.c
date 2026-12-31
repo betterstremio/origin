@@ -182,7 +182,7 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
 /* ---- subtitles: the addons and OpenSubtitles answer at the next subs_pump ---- */
 static const char subBody[] = "1\n00:00:01,000 --> 00:00:02,000\n\xcf\xf0\xe8\xe2\xe5\xf2\n\0\n"; /* (Windows-1251) */
 static struct {
-  int online, finds, lists, loads, hash;
+  int online, finds, lists, loads, hash, noAddons;
   char name[256];
   SubFindCb find;
   void (*list)(SubEntry *, int, int, void *);
@@ -227,8 +227,8 @@ void subs_pump(void) {
   if (subs.find) {
     SubFindCb cb = subs.find;
     subs.find = NULL;
-    cb(subs.online ? sub("spa", "https://x/hash.srt", SUB_ADDON, 1) : NULL, subs.online, 1, subs.online, 0, addon, 1,
-       subs.findUd);
+    cb(subs.online ? sub("spa", "https://x/hash.srt", SUB_ADDON, 1) : NULL, subs.online, 1, subs.online, 0, addon,
+       !subs.noAddons, subs.findUd);
   }
 }
 void subs_free(Cue *c, int n) {
@@ -536,6 +536,22 @@ int main(int argc, char **argv) {
   CHECK(!access(p, F_OK), "(its file)");
   subLang = "spa";
   downloads_shutdown();
+  remove(p);
+  subs.online = 0, subs.noAddons = 1;
+  settle(0);
+  pumps(9);
+  CHECK(access(p, F_OK), "no addons, and OpenSubtitles did not answer: that is not \"there are none\"");
+  downloads_shutdown();
+  subs.online = 1, subs.noAddons = 0, subLang = "eng";
+  finds = subs.finds;
+  for (int i = 0; i < 50 && subs.finds == finds; i++)
+    downloads_pump();
+  subLang = "spa"; /* (chosen while the English ones are asked for) */
+  pumps(9);
+  CHECK(subs.finds == finds + 2 && downloads_subs(k, &q, &l) == 2, "a language chosen meanwhile is asked for too");
+  free(l);
+  downloads_shutdown();
+  remove(p);
   downloads_pump(); /* (being asked for) */
   downloads_remove(k);
   pumps(9);

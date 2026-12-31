@@ -931,6 +931,8 @@ static void subs_work(Uint32 now) {
   const char *want = store_get("subsLang", "eng");
   if (strcmp(lang, want)) { /* (another language is asked for at once) */
     snprintf(lang, sizeof lang, "%s", want);
+    dlsubs_stop(); /* (what is under way was asked for in the old one) */
+    subsKey = 0;
     for (int i = 0; i < count; i++)
       entries[i].subs = 0, entries[i].subsAt = 0;
   }
