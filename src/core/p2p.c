@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
+#include "core/epfile.h"
 #include "core/p2p.h"
 #include "core/sbengine.h"
 #include "core/store.h"
@@ -10,6 +11,7 @@
 #endif
 #include "core/i18n.h"
 #include "core/usb.h"
+#include "core/video.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -96,7 +98,8 @@ static unsigned relocSerial;
 static struct {
   int on;
   char ih[41], magnet[4096];
-  int want;
+  int want, season, episode; /* the file the address names (-1: none); the episode it is for (0: not known) */
+  char name[256]; /* the file's name, when the addon gave that ("" not) */
   uint32_t idx;
   uint64_t size;
   double t0;
@@ -111,11 +114,22 @@ static struct {
   uint64_t size, lastBytes;
   double lastT, rate, dur, bps;
   int calm, gentle, playedOnce;
+  double cap; /* the most taken in a second while the pace is gentle, bytes */
+  int resting; /* paused for long: next to nothing is sent */
+  int mobile; /* on the phone's own data, asked every MOBILE_S: little is sent */
+  double mobileAt;
+  double ranAt;
   double startT0, stallT0, lastWatch, lastReason, reasonLogT, lastReport;
   int reasonKind;
   char reason[200];
 } A;
 
+#define REST_S 300 /* a pause this long, and the film is left alone */
+#define REST_UP_BPS (16 * 1024) /* (requests and answers go in it too: none at all would drop the peers) */
+/* a phone on its own data: enough for the requests and for the others to go on giving, 230 MB in an hour at most (the
+   usual share could be 3.6 GB) */
+#define MOBILE_UP_BPS (64 * 1024)
+#define MOBILE_S 10
 static double now_s(void) {
   return SDL_GetTicks() / 1000.0;
 }
@@ -695,6 +709,22 @@ static void fail(const char *msg) {
 static int hexval(int c) {
   return isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
 }
+static struct {
+  char ih[41];
+  int wrong;
+} lastPack; /* p2p_pack_wrong */
+static void pack_is(const char *ih, int wrong) {
+  snprintf(lastPack.ih, sizeof lastPack.ih, "%.40s", ih);
+  lastPack.wrong = wrong;
+}
+int p2p_pack_wrong(const char *url) {
+  if (strncmp(url, "p2p://", 6))
+    return 0;
+  if (strlen(lastPack.ih) == 40 && !strncasecmp(url + 6, lastPack.ih, 40))
+    return lastPack.wrong;
+  const char *file = strchr(url + 6, '/');
+  return *store_get("lanStream", "") && (!file || !file[1] || file[1] == '?'); /* (the server will choose the file) */
+}
 void p2p_resolve(const char *url, P2pCb cb, void *ud) {
   const char *server = store_get("lanStream", "");
   if (!*server) {
@@ -703,6 +733,7 @@ void p2p_resolve(const char *url, P2pCb cb, void *ud) {
   }
   if (!cb)
     return;
+  pack_is(strncmp(url, "p2p://", 6) ? "" : url + 6, 1); /* (the server chooses the file) */
   char remote[SB_URL_MAX];
   if (lan_stream(server, url, remote, sizeof remote))
     cb(ud, remote, NULL, 0, P2P_LAN);
@@ -710,8 +741,21 @@ void p2p_resolve(const char *url, P2pCb cb, void *ud) {
     cb(ud, NULL, T("Invalid streaming server or torrent address"), 0, P2P_LAN);
 }
 
+static int askSeason, askEpisode;
+static char askName[256];
+void p2p_episode(int season, int episode, const char *name) {
+  askSeason = season;
+  askEpisode = episode;
+  snprintf(askName, sizeof askName, "%s", name ? name : "");
+}
 void p2p_resolve_local(const char *url, P2pCb cb, void *ud) {
   memset(&R, 0, sizeof R);
+  pack_is("", 0);
+  R.season = askSeason;
+  R.episode = askEpisode;
+  snprintf(R.name, sizeof R.name, "%s", askName);
+  askEpisode = 0;
+  askName[0] = 0;
   R.cb = cb;
   R.ud = ud;
   R.t0 = now_s();
@@ -803,8 +847,9 @@ static int is_video(const char *n) {
       return 1;
   return 0;
 }
-/* the requested file when it is a video, else the largest video, else the largest file */
-static int pick_file(const sbe_file *f, int n, int want) {
+/* the requested file when it is a video; else, with none named, the one with the name the addon gave; else the episode
+   asked for by its name; else the largest video, else the largest file */
+static int pick_file(const sbe_file *f, int n, int want, const char *name, int season, int episode) {
   if (want >= 0 && want < n && is_video(f[want].path))
     return want;
   if (want >= 0) {
@@ -814,13 +859,21 @@ static int pick_file(const sbe_file *f, int n, int want) {
     if (nv > 1)
       return -1;
   } /* a pack without the file asked for: never another episode in its place */
-  int best = -1;
+  for (int i = 0; i < n && want < 0 && name[0]; i++) {
+    const char *b = strrchr(f[i].path, '/');
+    if (is_video(f[i].path) && !strcasecmp(b ? b + 1 : f[i].path, name))
+      return i;
+  }
+  int best = -1, rank = 0;
   uint64_t mx = 0;
-  for (int i = 0; i < n; i++)
-    if (is_video(f[i].path) && f[i].size > mx) {
+  for (int i = 0; i < n; i++) {
+    int r = is_video(f[i].path) ? epfile_rank(f[i].path, season, episode) : -1;
+    if (r > rank || (r == rank && f[i].size > mx)) {
+      rank = r;
       mx = f[i].size;
       best = i;
     }
+  }
   if (best >= 0)
     return best;
   best = 0;
@@ -854,10 +907,9 @@ int p2p_peer_line(char *out, int cap) {
   memset(&st, 0, sizeof st);
   if (E->stats(&st) || !st.peers)
     return 0;
-  char sp[64], pe[16];
+  char sp[64];
   fmt_rate(A.rate, sp, sizeof sp);
-  snprintf(pe, sizeof pe, "%u", st.peers);
-  snprintf(out, cap, "%s  ·  %s%s", T1("{n} peers", "n", pe), sp,
+  snprintf(out, cap, "%s  ·  %s%s", st.peers == 1 ? T("1 peer") : Tn("{n} peers", (long)st.peers), sp,
            PF.loc == LOC_USB ? "  ·  USB" : ""); /* the buffer on the USB drive: said after the speed */
   return 1;
 }
@@ -922,6 +974,40 @@ static void watch_room(double t) {
   }
 }
 
+static void limits_set(void) {
+  uint64_t give = upload_bps();
+  if (A.mobile && give > MOBILE_UP_BPS)
+    give = MOBILE_UP_BPS;
+  E->limits(A.gentle ? (uint64_t)A.cap : 0, A.resting ? REST_UP_BPS : give);
+}
+/* the phone left the Wi-Fi, or came back to it */
+static void mobile_watch(double t, int (*on)(void)) {
+  if (A.mobileAt > 0 && t - A.mobileAt < MOBILE_S)
+    return;
+  A.mobileAt = t;
+  int m = on();
+  if (m == A.mobile)
+    return;
+  A.mobile = m;
+  fprintf(stderr, "[p2p] %s\n", m ? "on mobile data: little is sent" : "off mobile data: sends as before");
+  limits_set();
+}
+/* A film left paused (the app in the back too, where a pause is what leaving does) went on sending to the others with
+   the whole share a playing one gives them, for as long as it stood there. After REST_S only so much is sent as keeps
+   the peers; the first moment it plays again the share is back. (Idle is no pause: another
+   player app has the film) */
+static void rest_watch(double t, VidState st) {
+  int runs = st != VID_PAUSED && st != VID_ENDED;
+  if (runs || A.ranAt <= 0)
+    A.ranAt = t;
+  int rest = t - A.ranAt > REST_S;
+  if (rest == A.resting)
+    return;
+  A.resting = rest;
+  fprintf(stderr, "[p2p] %s\n", rest ? "paused for 5 minutes: almost nothing is sent" : "plays again: sends as before");
+  limits_set();
+}
+
 /* full speed at the start, after a seek, while the player waits and while it holds little; after 15 s of smooth play
    with 30 s in hand (until it falls under 20 s), at most twice the file's average bitrate (at least 1 MB/s) so the
    rest of the home line stays free. ahead < 0 (the player cannot say): full speed. #373: capped whatever the player
@@ -946,11 +1032,12 @@ void p2p_pace(int playing, int buffering, double dur, double ahead) {
   double cap = 2.0 * (double)A.size / dur;
   if (cap < 1048576)
     cap = 1048576;
+  A.cap = cap;
   if (gentle)
     fprintf(stderr, "[p2p] pace: at most %.1f MB/s (%.0f s buffered)\n", cap / 1e6, ahead);
   else
     fprintf(stderr, "[p2p] pace: full speed (%.0f s buffered)\n", ahead);
-  E->limits(gentle ? (uint64_t)cap : 0, upload_bps());
+  limits_set();
 }
 
 /* One short line on why it is slow, only once it is: "Finding peers…", "Getting the file list…", "Slow source: 0.6
@@ -1085,8 +1172,11 @@ void p2p_pump(void) {
       }
       A.lastT = t;
     }
-    if (A.ih[0])
+    if (A.ih[0]) {
       watch_room(t);
+      rest_watch(t, video_state());
+    }
+    mobile_watch(t, plat_mobile_data); /* (also while the film is still loading: it sends then too) */
   }
   watch_usb(t);
   if (!R.on) {
@@ -1152,8 +1242,13 @@ void p2p_pump(void) {
       fail(T("Couldn’t start the P2P engine"));
       return;
     }
-    int idx = n > 0 ? pick_file(files, n, R.want) : -1;
+    int idx = n > 0 ? pick_file(files, n, R.want, R.name, R.season, R.episode) : -1;
     uint64_t size = idx >= 0 ? files[idx].size : 0;
+    if (idx >= 0 && R.want < 0) {
+      const char *b = strrchr(files[idx].path, '/');
+      pack_is(R.ih, !(R.name[0] && !strcasecmp(b ? b + 1 : files[idx].path, R.name)) &&
+                        epfile_rank(files[idx].path, R.season, R.episode) <= 0);
+    }
     free(files);
     if (idx < 0) {
       fprintf(stderr, "[p2p] %s: file #%d is not a video of this P2P stream's %d file(s)\n", R.ih, R.want, n);
@@ -1192,7 +1287,9 @@ void p2p_pump(void) {
     A.size = R.size;
     A.calm = 0;
     A.gentle = 0;
-    E->limits(0, upload_bps());
+    A.resting = 0;
+    A.ranAt = 0;
+    limits_set();
     P2pCb cb = R.cb;
     void *ud = R.ud;
     uint64_t size = R.size;
