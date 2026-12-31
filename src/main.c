@@ -1187,6 +1187,19 @@ int main(int argc, char **argv) {
         app_menu_search();
       else if (pm == PM_CLOSE && player_open()) /* (Command+W: the film; mac_ui.m hides the app when none is open) */
         player_close();
+      else if (pm == PM_NEXT_EP || pm == PM_PREV_EP)
+        player_cast(pm == PM_NEXT_EP ? 5 : 6, 0);
+      else if (pm == PM_PLAY || pm == PM_BACKW || pm == PM_FORW) { /* as the media keys: with a list open too */
+        int k = pm == PM_PLAY ? K_PLAYPAUSE : pm == PM_BACKW ? K_REW : K_FF;
+        player_key(k, 1);
+        player_key(k, 0);
+      } else if (pm > PM_PLAY && pm <= PM_MINI) { /* what the keyboard's letters do over the film */
+        char k[2] = { "     ][mp"[pm - PM_PLAY], 0 };
+        player_desk_text(k);
+      } else if (pm >= PM_CONTINUE)
+        app_menu_resume(pm - PM_CONTINUE);
+      else if (pm >= PM_TAB)
+        app_menu_go(pm - PM_TAB);
     }
 #endif
     if (app_away_take_input_leave())
@@ -1269,6 +1282,18 @@ int main(int argc, char **argv) {
             continue;
         }
 #endif
+        if (e.type == SDL_KEYDOWN && profiles_pin_up() && !SDL_IsTextInputActive()) {
+          /* a remote's number keys (a keyboard that types sends its digits as text) */
+          SDL_Keycode ks = e.key.keysym.sym;
+          char d[2] = { ks >= SDLK_0 && ks <= SDLK_9         ? (char)('0' + ks - SDLK_0)
+                        : ks == SDLK_KP_0                    ? '0'
+                        : ks >= SDLK_KP_1 && ks <= SDLK_KP_9 ? (char)('1' + ks - SDLK_KP_1)
+                                                             : 0 };
+          if (d[0]) {
+            app_text(d);
+            continue;
+          }
+        }
         int k = plat_map_key(&e.key);
 #if !SB_WINDOWED && !SB_NO_SELF_QUIT /* (the Apple TV remote's Menu comes as Escape: there it only goes back) */
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN)
@@ -1585,6 +1610,13 @@ int main(int argc, char **argv) {
       castlink_tick(0);
       if (player_open())
         video_pump();
+#if SB_APPLE_MEM_WARNING
+      if (player_open()) { /* (picture in picture, the sound alone: the guard below does not run while away) */
+        int left = plat_mem_left_mb(), low = left >= 0 && left < 180;
+        if (low || plat_mem_warned())
+          video_memory_short(low);
+      }
+#endif
       static Uint32 awayLog; /* once a minute: a TV left in the back for hours must not fill the kept log */
       if (!awayLog || SDL_GetTicks() - awayLog >= 60000) {
         awayLog = SDL_GetTicks() | 1;
@@ -1865,6 +1897,7 @@ int main(int argc, char **argv) {
     }
     Uint32 tA = SDL_GetTicks();
     gfx_begin(player_live() ? RGBA(0, 0, 0, 0) : PAGE); /* the video plane shows through the transparent window */
+    Uint32 tFirst = SDL_GetTicks() - tA; /* a frame's first GL calls: some drivers wait there for a free buffer */
     {
       static int bench = -2, benchCalls = 0;
       if (bench == -2) {
@@ -1939,9 +1972,10 @@ int main(int argc, char **argv) {
       }
     }
     Uint32 tB = SDL_GetTicks();
-    static double accTick, accDraw, accEnd, accPump;
+    static double accTick, accDraw, accFirst, accEnd, accPump;
     accTick += tA - tCpu0;
     accDraw += tB - tA;
+    accFirst += tFirst;
     static int statsOn = -1;
     if (statsOn < 0)
       statsOn = getenv("SB_STATS") != NULL;
@@ -2119,9 +2153,9 @@ int main(int argc, char **argv) {
         if (tot > (nerdLog ? 26.0 : 15.0) && logN++ < 20)
           fprintf(
               stderr,
-              "[slow] f%d %s %.0f ms: pumps %.0f (events %u net %u pictures %u) tick %u draw %u end %u evict %u gpu %.1f swap %u | %d calls %d quads\n",
-              frame, stress_screen(), tot, accPreFrame, tEv, tNet, tImg, tA - tCpu0, tB - tA, tC - tB, tCpu1 - tC, gpu,
-              tSwap - tCpu1, gfx_draw_calls(), gfx_quads());
+              "[slow] f%d %s %.0f ms: pumps %.0f (events %u net %u pictures %u) tick %u draw %u (first %u) end %u evict %u gpu %.1f swap %u | %d calls %d quads\n",
+              frame, stress_screen(), tot, accPreFrame, tEv, tNet, tImg, tA - tCpu0, tB - tA, tFirst, tC - tB,
+              tCpu1 - tC, gpu, tSwap - tCpu1, gfx_draw_calls(), gfx_quads());
       }
     }
     nerds_frame((float)(tCpu1 - tCpu0), gfx_draw_calls(), gfx_quads());
@@ -2173,10 +2207,10 @@ int main(int argc, char **argv) {
       }
       fprintf(
           stderr,
-          "[frame] %d drawn, %d fps, %d MB of pictures, cpu %.1f ms (pumps %.1f tick %.1f draw %.1f flush %.1f evict %.1f), swap %.1f ms, %d calls %d quads\n",
+          "[frame] %d drawn, %d fps, %d MB of pictures, cpu %.1f ms (pumps %.1f tick %.1f draw %.1f (first %.1f) flush %.1f evict %.1f), swap %.1f ms, %d calls %d quads\n",
           frame, fps, img_used_mb(), accN ? accCpu / accN : 0, accN ? accPre / accN : 0, accN ? accTick / accN : 0,
-          accN ? accDraw / accN : 0, accN ? accEnd / accN : 0, accN ? accPump / accN : 0, accN ? accSwap / accN : 0,
-          gfx_draw_calls(), gfx_quads());
+          accN ? accDraw / accN : 0, accN ? accFirst / accN : 0, accN ? accEnd / accN : 0, accN ? accPump / accN : 0,
+          accN ? accSwap / accN : 0, gfx_draw_calls(), gfx_quads());
       {
         char pr[256];
         pace_report(pr, sizeof pr);
@@ -2200,7 +2234,7 @@ int main(int argc, char **argv) {
             "[frame] gl flushes %.1f ms per frame; text: lines %.1f ms, widths %.1f ms, %d rasterised, %d shaped, %d lookups (per frame over %d)\n",
             accN ? gfx_flush_ms(1) / accN : 0, accN ? lm / accN : 0, accN ? wm / accN : 0, r, sh, lk, accN);
       }
-      accCpu = accSwap = accPre = accTick = accDraw = accEnd = accPump = 0;
+      accCpu = accSwap = accPre = accTick = accDraw = accFirst = accEnd = accPump = 0;
       accN = 0;
 #if !SB_PREVIEW
       if (getenv("SB_PROF"))
@@ -2241,6 +2275,16 @@ int main(int argc, char **argv) {
           lvl = 1;
         if (trimming || (fr >= 0 && fr < 35))
           lvl = 2; /* (a 641 MB TV runs with 70-120 MB free on its own: only real shortage counts) */
+#if SB_APPLE_MEM_WARNING
+        /* near the app's own limit: the pictures go, then the film's buffer, which is the most that can go in a film */
+        int left = plat_mem_left_mb();
+        if (left >= 0 && left < 300 && lvl < 1)
+          lvl = 1;
+        if (left >= 0 && left < 180)
+          lvl = 2;
+        if (warning || (left >= 0 && left < 180))
+          video_memory_short(left >= 0 && left < 180);
+#endif
         int film = player_open() && !player_page_under();
         if (lvl >= 2) {
           img_release_unused(4);
