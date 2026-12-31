@@ -45,7 +45,8 @@ const char *store_get(const char *key, const char *fallback) {
   return cJSON_IsString(n) ? n->valuestring : fallback;
 }
 void store_set(const char *key, const char *v) {
-  store_set_node(key, cJSON_CreateString(v));
+  if (!store_get(key, NULL) || strcmp(store_get(key, NULL), v)) /* (the same again: nothing changes, as in the store) */
+    store_set_node(key, cJSON_CreateString(v));
 }
 unsigned store_serial(void) {
   return serial;
@@ -68,6 +69,9 @@ int sp_local_only(void) {
   return 0;
 }
 void sp_forget(void) {}
+void sp_keep_scope(cJSON *user) {
+  (void)user;
+}
 int device_kids_active(void) {
   return 0;
 }
@@ -89,6 +93,18 @@ const char *T(const char *en) {
   return en;
 }
 void nv_push_soon(void) {}
+int nv_signed_in(void) {
+  return 0;
+}
+int nv_profile_current(void) {
+  return 0;
+}
+const char *nv_user_key(void) {
+  return "";
+}
+const char *nv_email(void) {
+  return "";
+}
 int nv_logout(void) {
   return 0;
 }
@@ -139,6 +155,7 @@ unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) {
   asked[nAsked++].ud = ud;
   return 1;
 }
+static int refused; /* the server does not say whose account it is */
 static cJSON *item(const char *id, const char *mtime, double offset) {
   char j[512];
   snprintf(j, sizeof j,
@@ -158,6 +175,10 @@ static int answer(int status) { /* the oldest question; 0: none */
   NetCb cb = asked[0].cb;
   void *ud = asked[0].ud;
   memmove(asked, asked + 1, sizeof asked[0] * (size_t)--nAsked);
+  if (!strcmp(path, "getUser")) {
+    cJSON_Delete(res);
+    res = refused ? cJSON_CreateNull() : cJSON_Parse("{\"_id\":\"id1\",\"email\":\"a@test\"}");
+  }
   if (!strcmp(path, "datastoreMeta"))
     cJSON_ArrayForEach(it, account) {
       cJSON *row = cJSON_CreateArray(), *m = cJSON_GetObjectItem(it, "_mtime");
@@ -207,6 +228,7 @@ static void iso(char *out, size_t cap, long ahead) {
 }
 static void sign_in(void) {
   store_set("authKey", "key");
+  store_set_node("user", cJSON_Parse("{\"_id\":\"id0\"}"));
   cJSON_Delete(account);
   account = cJSON_CreateObject();
   told = pages = 0;
@@ -271,6 +293,39 @@ static void test_changed_meanwhile(void) {
   lib_set_progress("tt1", &it, "tt1", 300, 6000000, 1);
   answer_all();
   assert(st(lib_get("tt1"), "timeOffset") == 300 && st(cJSON_GetObjectItem(account, "tt1"), "timeOffset") == 300);
+  sb_forget_local();
+}
+/* closed during the sign-in, before the account's details came: asked for again with the addons until they are here. A
+   request that fails or is refused takes nothing away */
+static void test_details_again(void) {
+  sign_in();
+  store_remove("user");
+  sb_sync_addons(NULL, NULL);
+  assert(nAsked == 2 && !strcmp(asked[0].path, "getUser"));
+  sb_sync_addons(NULL, NULL); /* (it is still out: not twice) */
+  assert(nAsked == 3 && strcmp(asked[2].path, "getUser"));
+  answer(503);
+  answer_all();
+  assert(sb_signed_in() && !*sb_user_id());
+  sb_sync_addons(NULL, NULL);
+  assert(!strcmp(asked[0].path, "getUser"));
+  refused = 1;
+  answer_all();
+  refused = 0;
+  assert(sb_signed_in() && !strcmp(sb_auth_key(), "key") && !*sb_user_id());
+  sb_sync_addons(NULL, NULL);
+  answer_all();
+  assert(!strcmp(sb_user_id(), "id1") && !strcmp(sb_user_email(), "a@test"));
+  sb_sync_addons(NULL, NULL);
+  assert(nAsked == 1 && strcmp(asked[0].path, "getUser"));
+  answer_all();
+  /* another account's answer that comes late is not this one's */
+  store_remove("user");
+  sb_sync_addons(NULL, NULL);
+  sb_forget_local();
+  sign_in();
+  answer_all();
+  assert(!strcmp(sb_user_id(), "id0"));
   sb_forget_local();
 }
 /* signed out, and in with another account, with the first one's library still on its way */
@@ -379,6 +434,7 @@ int main(void) {
   root = cJSON_CreateObject();
   test_large();
   test_changed_meanwhile();
+  test_details_again();
   test_sign_out();
   test_clock_behind();
   test_whole_times();
