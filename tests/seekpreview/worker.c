@@ -9,7 +9,7 @@
 
 static atomic_int ticks, reads, blocked, refuse, conns, open_conns, memory = 512;
 static const char *wanted; /* the address the next reads are for */
-static int textures, freed;
+static int textures, freed, red;
 static const char *movie;
 Uint32 SDL_GetTicks(void) {
   return ticks;
@@ -32,7 +32,7 @@ void gfx_tex_free(GLuint id) {
 }
 GLuint gfx_tex_create(const unsigned char *p, int w, int h, int ch, int linear) {
   assert(w == SP_WIDTH && h == SP_HEIGHT && ch == 3 && linear);
-  assert(p[2] > 180 && p[0] < 60); /* never publish the cancelled red frame */
+  assert(red ? p[0] > 180 && p[2] < 60 : p[2] > 180 && p[0] < 60); /* never a picture that was given up */
   return ++textures;
 }
 NetRange *net_range_new(void) {
@@ -170,11 +170,15 @@ int main(int argc, char **argv) {
   assert(S.file && conns == 2);
   warmed = 0;
   seek_preview_clear();
-  assert(!seek_preview(url, 4));
+  /* a place already seen: its picture is still there */
+  count = reads;
+  assert(seek_preview(url, 4) == 2 && seek_preview_at() == 4 && !running() && reads == count);
+  seek_preview_clear();
+  assert(seek_preview_at() == -1 && !seek_preview(url, 3));
   ticks = 2600;
-  assert(!seek_preview(url, 4));
+  assert(!seek_preview(url, 3));
   wait_done();
-  assert(seek_preview(url, 4) == 2 && conns == 2 && open_conns == 1);
+  assert(seek_preview(url, 3) == 3 && conns == 2 && open_conns == 1);
   /* closed, and closed while it is read: the connection goes */
   seek_preview_clear();
   seek_preview_end();
@@ -199,27 +203,94 @@ int main(int argc, char **argv) {
   ticks = 3200;
   assert(!seek_preview(url, 4));
   wait_done();
-  assert(seek_preview(url, 4) == 3 && conns == 4);
-  /* pressed again while a picture is made: the second place waits for its turn, and its picture is shown */
+  assert(seek_preview(url, 4) == 4 && conns == 4);
+  /* pressed again while a picture is made, then no more: the second place's is next, and the first's is given up. The
+     nearest one stays on the screen meanwhile */
   blocked = 1;
   count = reads;
-  assert(!seek_preview(url, 1));
+  assert(seek_preview(url, 1) == 4 && seek_preview_at() == 4);
   ticks = 3800;
-  assert(!seek_preview(url, 1));
+  assert(seek_preview(url, 1) == 4);
   for (int i = 0; i < 5000 && reads == count; ++i)
     usleep(1000);
-  assert(!seek_preview(url, 3));
+  assert(seek_preview(url, 3) == 4);
   ticks = 4400;
-  assert(!seek_preview(url, 3) && running() && seek_preview_wait(3, 0));
+  assert(seek_preview(url, 3) == 4 && running() && seek_preview_wait(3, 0));
   blocked = 0;
   wait_done();
   assert(!ready && seek_preview_wait(3, 0));
-  assert(!seek_preview(url, 3) && seek_preview_wait(3, 0));
-  wait_done();
   assert(seek_preview(url, 3) == 4 && seek_preview_wait(3, 0));
+  wait_done();
+  assert(seek_preview(url, 3) == 5 && seek_preview_at() == 3 && seek_preview_wait(3, 0));
   ticks += SP_SHOW_MS;
   assert(!seek_preview_wait(3, 0));
   seek_preview_clear();
+  seek_preview_end();
+  /* the arrow held on a slow TV: the picture begun first is shown while the target goes on, for all that it is of
+     another moment, and then the one of the place where it stops */
+  blocked = 1;
+  ticks = 20000;
+  for (int i = 0; i < 4; i++, ticks += 50)
+    assert(!seek_preview(url, i ? 2 : 1));
+  assert(running() && jobAt == 2);
+  for (int i = 0; i < 9; i++, ticks += 50)
+    assert(!seek_preview(url, 100 + i * 60) && jobAt == 2); /* never still for 140 ms */
+  blocked = 0;
+  wait_done();
+  red = 1;
+  ticks += 50;
+  assert(seek_preview(url, 700) == 6 && seek_preview_at() == 2 && seek_preview_wait(700, 0));
+  red = 0;
+  wait_done();
+  ticks += 1000;
+  assert(seek_preview(url, 4) == 6); /* (none nearer yet) */
+  ticks += 600;
+  assert(seek_preview(url, 4) == 6);
+  wait_done();
+  assert(seek_preview(url, 4) == 7 && seek_preview_at() == 4);
+  seek_preview_clear();
+  /* one far from where a new seek begins is not shown for it: the film itself is nearer */
+  count = reads;
+  assert(!seek_preview(url, 60) && !seek_preview(url, 65) && reads == count);
+  seek_preview_clear();
+  seek_preview_end();
+  for (int i = 0; i < SP_AHEAD + SP_RECENT; i++)
+    assert(!kept[i]);
+  /* made ahead while the film plays: the nearest to the place first, a pause between them, not during a seek */
+  movie = "ahead.mkv";
+  ticks = 40000;
+  seek_preview_ahead(url, 80, 120);
+  wait_done();
+  ticks += SP_AHEAD_MS - 1;
+  seek_preview_ahead(url, 80, 120);
+  assert(!running() && kept[1] && kept[1]->second == 90 && !kept[0]);
+  ticks += 1;
+  assert(!seek_preview(url, 119));
+  seek_preview_ahead(url, 80, 120);
+  assert(!running());
+  seek_preview_clear();
+  seek_preview_ahead(url, 80, 120);
+  wait_done();
+  ticks += SP_AHEAD_MS;
+  seek_preview_ahead(url, 80, 120);
+  assert(!running() && kept[0] && kept[0]->second == 30);
+  count = reads;
+  assert(!seek_preview(url, 10)); /* (the seek's first press: the film's own picture is the nearest) */
+  assert(seek_preview(url, 70) == 8 && seek_preview_at() == 90 && reads == count);
+  assert(seek_preview(url, 40) == 9 && seek_preview_at() == 30 && reads == count);
+  seek_preview_clear();
+  seek_preview_end();
+  /* not where memory is short, and then not again */
+  memory = 100;
+  seek_preview_ahead(url, 80, 120);
+  wait_done();
+  memory = 512;
+  count = reads;
+  for (int i = 0; i < 3; i++) {
+    ticks += SP_AHEAD_MS;
+    seek_preview_ahead(url, 80, 120);
+    assert(!running() && reads == count);
+  }
   seek_preview_end();
   /* not a film the library knows: asked once */
   movie = "OpenGL/gl.h"; /* (any text) */
@@ -227,10 +298,11 @@ int main(int argc, char **argv) {
   wait_done();
   count = reads;
   assert(!S.file && count > 0 && !seek_preview(url, 2));
-  ticks = 6000;
+  ticks += 6000;
   assert(!seek_preview(url, 2) && !running() && reads == count && !seek_preview_wait(2, 0));
   seek_preview_clear();
   seek_preview_end();
-  puts("debounce, cancellation, low memory, one connection a film, reading ahead, the wait of a queued seek, texture "
-       "reuse and cleanup OK");
+  puts(
+      "debounce, cancellation, low memory, one connection a film, reading ahead, the wait of a queued seek, the nearest "
+      "picture while the arrow is held, pictures made ahead, texture reuse and cleanup OK");
 }

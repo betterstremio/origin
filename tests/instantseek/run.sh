@@ -31,11 +31,12 @@ cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OU
 
 sed -n -e '/^static const char \*preview_block(void) {/,/^}/p' -e '/^static double preview_time(void) {/,/^}/p' \
   -e '/^static int preview_holds(void) {/,/^}/p' -e '/^static void preview_announce(void) {/,/^}/p' -e '/^#define PREVIEW_WARM_S/p' \
-  -e '/^static void preview_warm(void) {/,/^}/p' \
+  -e '/^static void preview_warm(void) {/,/^}/p' -e '/^#define PREVIEW_AHEAD_S/p' \
+  -e '/^static int bars_wanted(void) {/,/^}/p' -e '/^static void preview_ahead(void) {/,/^}/p' \
   "$ROOT/src/screens/player.c" > "$OUT/preview_time.inc"
 for enabled in 0 1; do
   cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OUT" -I"$ROOT/src" \
-    -DSB_SEEK_PREVIEW=$enabled "$ROOT/tests/instantseek/preview_test.c" -o "$OUT/preview_gate_test"
+    -DSB_SEEK_PREVIEW=$enabled "$ROOT/tests/instantseek/preview_test.c" -lm -o "$OUT/preview_gate_test"
   "$OUT/preview_gate_test"
 done
 echo "all passed"

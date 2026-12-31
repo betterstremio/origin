@@ -76,9 +76,13 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   the stream links of what you chose, again when a link has run out, and gets the files from the servers those links
   name, also while the app is not in front. The files stay on your device until you delete them.
 - **Seek previews** are off by default. When enabled on Android, webOS or Windows, Origin reads the film's index from the
-  current stream provider a few seconds after playback starts, and moving along the seek bar can request extra byte
-  ranges from it. Origin decodes a nearby frame locally and keeps the thumbnail in memory while seeking. It sends
-  nothing to a thumbnail service.
+  current stream provider a few seconds after playback starts. On a TV or a computer it then requests up to 30 small
+  parts of the film while it plays, for pictures made ahead, and moving along the seek bar can request extra byte ranges.
+  Origin decodes the frames locally and keeps the thumbnails in memory until the film is closed. It sends nothing to a
+  thumbnail service.
+- **The picture size "No black bars"** (Settings > Playback, or Picture while watching) reads up to about seven small
+  parts of the film from the current stream provider, with Seek previews off too, to see where its own bars end. The
+  pictures are looked at on the device and not kept.
 - **Skip markers.** For films and episodes with an IMDb id, Origin asks IntroDB and TheIntroDB where the intro is. For
   anime episodes with a Kitsu id, it asks Kitsu for the MyAnimeList id, then AniSkip. The "Skip intros by themselves"
   switch decides only whether Origin skips; the lookup happens either way.
