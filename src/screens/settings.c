@@ -1325,7 +1325,15 @@ static void relang(void) {
   }
   for (int i = 0; i < ncat; i++)
     if (cats[i].opts == keyS) {
+      char on[sizeof keyS[0].k] = ""; /* the focus stays on its row when a playlist came in above it */
+      if (S.cat == i && S.idx >= 0 && S.idx < cats[i].n)
+        snprintf(on, sizeof on, "%s", keyS[S.idx].k);
       cats[i].n = keys_opts();
+      for (int k = 0; on[0] && k < cats[i].n; k++)
+        if (!strcmp(keyS[k].k, on)) {
+          S.idx = k;
+          break;
+        }
       if (S.cat == i && S.idx >= cats[i].n)
         S.idx = cats[i].n - 1;
     }
@@ -1339,10 +1347,15 @@ static void iptv_rows_again(void) {
 static unsigned collGen0;
 static int coll_done(void *ud) {
   (void)ud;
-  return board_col_gen() != collGen0;
+  if (board_col_gen() == collGen0)
+    return 0;
+  if (board_col_removed())
+    qrcard_done_says(T("Collections removed"), "");
+  return 1;
 }
 static void coll_card(void) {
   char url[600];
+  httpd_collections_there(colstore()->n > 0);
   httpd_url("/collections", url, sizeof url);
   collGen0 = board_col_gen();
   QrCardOpts o;
@@ -4025,11 +4038,37 @@ static void iptv_remove_asked(int yes, void *ud) {
 }
 static char iptvRemoveId[IPTV_LIST_ID_LEN + 1]; /* (the playlist the open question is about) */
 static void on_iptv_card(int added, void *ud) {
+  (void)added; /* (settings_phone_playlist has done it) */
   (void)ud;
-  if (added) {
-    iptv_show_tab();
-    iptv_rows_again();
+}
+/* the phone's page works on after its card is closed: a playlist sent then has to show too */
+void settings_phone_playlist(void) {
+  static unsigned seen;
+  static double badUntil; /* a failure stays to be read before the next thing is said */
+  unsigned g = iptv_phone_generation();
+  if (g != seen) {
+    seen = g;
+    if (qrcard_iptv_up() || app_now() < badUntil) { /* (the card has its own words for it) */
+      iptv_show_tab();
+      iptv_rows_again();
+    } else
+      iptv_added(1);
   }
+  IptvInfo in;
+  int r = app_now() < badUntil ? 0 : iptv_phone_news(&in);
+  if (!r || (r > 0 && in.state == IPTV_OK))
+    return;
+  if (r < 0)
+    iptv_added(r);
+  else {
+    char m[200];
+    snprintf(m, sizeof m, "%s: %s", in.name,
+             in.state == IPTV_NOT_A_LIST ? T("That link is not a playlist") : T("Could not reach it"));
+    toast(m, 6000, NULL);
+  }
+  badUntil = app_now() + 4;
+  if (qrcard_iptv_up())
+    qrcard_close();
 }
 
 static void editor_text(const char *text) {

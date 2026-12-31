@@ -136,9 +136,13 @@ static int key(int k) {
   return 1;
 } /* any key, Back too */
 static void tick(float dt) {
+  if (!Q.open) /* (called on after it has closed: it asked, and held the page's code, for ever) */
+    return;
   timer_tick(&Q.in, dt);
   timer_tick(&Q.tick, dt);
   sglass_tick(&glass, dt);
+  if (strcmp(Q.shown, Q.url)) /* (one of the phone pages: its token is not shown) */
+    httpd_hold();
   if (Q.closing) {
     if (timer_tick(&Q.out, dt) >= 1)
       finish();
@@ -156,6 +160,10 @@ static void tick(float dt) {
   }
   if (Q.done && now >= Q.closeAt)
     qrcard_close();
+}
+void qrcard_done_says(const char *title, const char *sub) {
+  snprintf(Q.doneTitle, sizeof Q.doneTitle, "%s", title);
+  snprintf(Q.doneSub, sizeof Q.doneSub, "%s", sub);
 }
 static void outside(int a, int b) {
   (void)a;
@@ -469,10 +477,20 @@ static struct {
   void (*cb)(int, void *);
   void *ud;
   unsigned gen;
+  double at; /* a playlist came: since when its first answer is waited for */
 } ip;
+/* added, and its server has answered: a mistyped link is told while the phone is still in the hand
+   (settings_phone_playlist tells it, and closes the card) */
 static int iptv_check(void *ud) {
   (void)ud;
-  return iptv_phone_generation() != ip.gen;
+  if (iptv_phone_generation() == ip.gen)
+    return 0;
+  if (!ip.at) {
+    ip.at = app_now();
+    snprintf(Q.sub, sizeof Q.sub, "%s", T("Playlist added: getting its channels"));
+    layout();
+  }
+  return !iptv_phone_waiting() || app_now() - ip.at > 10;
 }
 static void iptv_closed(void *ud) {
   (void)ud;
@@ -480,6 +498,9 @@ static void iptv_closed(void *ud) {
   ip.cb = NULL;
   if (cb)
     cb(iptv_phone_generation() != ip.gen, ip.ud);
+}
+int qrcard_iptv_up(void) {
+  return ip.cb != NULL;
 }
 void qrcard_show_iptv(void (*onClose)(int added, void *ud), void *ud) {
   iptv_phone_ready(); /* the Live TV side ready to take a playlist from the phone */
@@ -500,4 +521,5 @@ void qrcard_show_iptv(void (*onClose)(int added, void *ud), void *ud) {
   ip.cb = onClose;
   ip.ud = ud;
   ip.gen = iptv_phone_generation();
+  ip.at = 0;
 }

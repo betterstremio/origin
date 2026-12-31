@@ -61,6 +61,9 @@ const char *i18n_lang(void) {
 int i18n_rtl(void) {
   return 0;
 }
+int app_away(void) {
+  return 0;
+}
 const char *T(const char *s) {
   return s;
 }

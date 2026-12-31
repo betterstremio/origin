@@ -82,6 +82,43 @@ static void addresses(void) {
   if (taken >= 0)
     close(taken);
 }
+/* a collections file is answered once the main thread has saved it, or could not */
+static int colSaves, away, colTold;
+int app_away(void) {
+  return away;
+}
+static void *col_main(void *ud) {
+  (void)ud;
+  char *t = NULL;
+  for (int i = 0; i < 500 && !(t = httpd_take_collections()); i++)
+    usleep(5000);
+  assert(t);
+  free(t);
+  usleep(30000);
+  colTold = httpd_collections_done(colSaves);
+  return NULL;
+}
+static void collections_saved(void) {
+  static const int want[] = { 507, 204 };
+  for (colSaves = 0; colSaves < 2; colSaves++) {
+    pthread_t th;
+    assert(!pthread_create(&th, NULL, col_main, NULL));
+    assert(col_hand(strdup("[]")) == want[colSaves]);
+    pthread_join(th, NULL);
+    assert(colTold);
+  }
+  /* the app is in the back: kept for its return, and it is the app that tells how it went */
+  colSaves = 0;
+  away = 1;
+  assert(col_hand(strdup("[1]")) == 202);
+  away = 0;
+  col_main(NULL);
+  assert(!colTold);
+  pthread_t th;
+  assert(!pthread_create(&th, NULL, col_main, NULL) && col_hand(strdup("[]")) == 507);
+  pthread_join(th, NULL);
+  assert(colTold);
+}
 int main(void) {
   strcpy(tok, "0123456789abcdef");
   keyFn = traktFn = save;
@@ -96,22 +133,62 @@ int main(void) {
   check("GET /t/0123456789abcdef/tmdb/set?key=test HTTP/1.1\r\n\r\n", 404);
   check("POST /t/0123456789abcdef/tmdb/set HTTP/1.1\r\nContent-Length: 8\r\n\r\ntest", 400);
   assert(saves == 2);
-  /* no page has an id twice: a script would take the wrong field (the Xtream password was the page's background) */
+  /* what is typed is taken only while the search page looks for it, else the phone hears that it was not */
+  char typedText[80] = "";
+  typed.askedAt = mono() - 60;
+  check("GET /t/0123456789abcdef/q?text=dune HTTP/1.1\r\n\r\n", 409);
+  int seq = httpd_typed(0, typedText, sizeof typedText);
+  assert(seq == 0 && !typedText[0]);
+  check("GET /t/0123456789abcdef/q?text=dune HTTP/1.1\r\n\r\n", 204);
+  assert(httpd_typed(seq, typedText, sizeof typedText) == 1 && !strcmp(typedText, "dune"));
+  /* a page from an earlier start of the app, and every page has a word for it */
+  check("GET /t/fedcba9876543210/q?text=dune HTTP/1.1\r\n\r\n", 404);
   void (*pages[])(Buf *) = { search_page, tmdb_page, trakt_page, iptv_page, col_page };
   for (int i = 0; i < 5; i++) {
     Buf page = { 0 };
     pages[i](&page);
+    assert(strstr(page.p, "x.status===404?\"Scan the code on the TV again\":"));
+    free(page.p);
+  }
+  /* no page has an id twice (a script would take the wrong field: the Xtream password was the background), and every
+     text of a page is in the list that is translated */
+  for (int i = 0; i < 5; i++) {
+    Buf page = { 0 };
+    pages[i](&page);
     for (char *p = page.p; (p = strstr(p, " id=\"")); p += 5) {
+      char id[40];
+      snprintf(id, sizeof id, "%.*s\"", (int)strcspn(p + 5, "\""), p + 5);
       char tag[48];
-      snprintf(tag, sizeof tag, " id=\"%.*s\"", (int)strcspn(p + 5, "\""), p + 5);
+      snprintf(tag, sizeof tag, " id=\"%s", id);
       if (strstr(p + 5, tag)) {
-        fprintf(stderr, "page %d has%s twice\n", i, tag);
+        fprintf(stderr, "page %d has the id %s twice\n", i, id);
         abort();
       }
     }
     free(page.p);
   }
+  FILE *f = fopen("src/core/httpd.c", "r");
+  assert(f);
+  static char src[400000];
+  src[fread(src, 1, sizeof src - 1, f)] = 0;
+  fclose(f);
+  for (char *p = src; (p = strstr(p, "pt(\"")); p += 4) {
+    char line[700];
+    snprintf(line, sizeof line, "\n  \"%.*s\"", (int)strcspn(p + 4, "\""), p + 4);
+    if (!strstr(src, line)) {
+      fprintf(stderr, "not translated:%s", line);
+      abort();
+    }
+  }
+  /* a page in use keeps the server on; the log's plain address does not */
+  deadline = 0;
+  check("GET /t/0123456789abcdef/tmdb HTTP/1.1\r\n\r\n", 200);
+  assert(deadline > mono() + IDLE_SEC - 60);
+  deadline = 0;
+  check("GET /t/fedcba9876543210/tmdb HTTP/1.1\r\n\r\n", 404);
+  assert(!deadline);
   addresses();
+  collections_saved();
   puts("httpkeys passed");
   return 0;
 }

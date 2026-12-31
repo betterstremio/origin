@@ -23,6 +23,9 @@ void qrcard_show(const QrCardOpts *o);
 void qrcard_close(void);
 void qrcard_note(const char *msg); /* desktop: a line under the paste button, how the paste went */
 
+void qrcard_done_says(const char *title, const char *sub); /* (from check) other words for the tick */
+int qrcard_iptv_up(void); /* the playlist card is open: it says that a playlist came in */
+
 /* the ready-made cards */
 /* Settings > Language > Titles and descriptions: the TMDB key page; onClose(hasKey, ud) once it is closed */
 void qrcard_show_tmdb(void (*onClose)(int hasKey, void *ud), void *ud);

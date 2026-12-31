@@ -9,6 +9,8 @@ int settings_typing(void); /* a line of text is being typed */
 void settings_open_about(void);
 void settings_addons_changed(void); /* an open Settings page shows the addons as they are now */
 void settings_open_keys(void); /* Settings > Keys (the TMDB key, the Trakt id) */
+void settings_phone_playlist(void); /* every frame: a playlist sent from the phone switches Live TV on, and one
+                                       that does not work is told */
 void settings_reload_language(const char *lang);
 int settings_apply_pref(
     const char *key,
