@@ -8,6 +8,10 @@
 const char *T(const char *en) {
   return en;
 }
+const char *Tn(const char *en, long n) {
+  (void)n;
+  return en;
+}
 const char *T1(const char *en, const char *k, const char *v) {
   (void)k;
   (void)v;
@@ -197,6 +201,32 @@ int main(void) {
   eq("channels before a word that begins as a unit", au, "DTS-HD MA 5.1");
   best_audio_of("\xf0\x9f\x92\xbe 8.1GB Film 1080p DDP5.1", au, sizeof au);
   eq("size before the channels", au, "EAC3 5.1");
+  /* sizes written the French way, and with the thousands parted */
+  static const struct {
+    const char *text;
+    double mb;
+  } SIZE[] = { { "Film 1080p \xf0\x9f\x92\xbe 9.1 Go", 9318.4 },
+               { "Film 1080p 9,1 Go", 9318.4 },
+               { "Film 1080p 700 Mo", 700 },
+               { "Film 1080p 2.5 GiB", 2560 },
+               { "Film 1080p 1,234.5 MB", 1234.5 },
+               { "Film 1080p 1,234 MB", 1234 },
+               { "Film 1080p 2,125 GB", 2176 },
+               { "Film 1080p 12,345,678.5 MB", 12345678.5 },
+               { "Ready 2 Go 1080p 4 GB", 4096 },
+               { "ready 2 go 1080p", 0 },
+               { "Film 1080p 5.1 AAC", 0 },
+               { "Film 1.2.3 GB", 2355.2 },
+               { "Film 7,", 0 } };
+  for (size_t i = 0; i < sizeof SIZE / sizeof *SIZE; i++) {
+    Stream z = mk("A", SIZE[i].text, "", 0);
+    best_stream_tags(&z, NULL, "Film", &t);
+    num(SIZE[i].text, t.sizeMB, SIZE[i].mb);
+  }
+  best_audio_of("Film.2160p.True-HD.Atmos.7.1", au, sizeof au);
+  eq("True-HD", au, "TrueHD Atmos 7.1");
+  best_audio_of("Film.2160p.WEB.DDPA5.1.H265", au, sizeof au);
+  eq("DDPA", au, "EAC3 Atmos 5.1");
   printf(fails ? "%d FAILED\n" : "tags: all passed\n", fails);
   return fails != 0;
 }

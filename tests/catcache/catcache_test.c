@@ -1,5 +1,6 @@
 /* A catalogue row with a copy on disk: the copy shows at once, and the addon is asked only when an answer could
-   replace it (the copy is 12 h old or more, and older than the addon's own cacheMaxAge). */
+   replace it (the copy is older than the addon's own cacheMaxAge, 12 h where it names none, 15 min at least). An error
+   card is shown and never kept, and a page that is no answer is not the end of a list. */
 #include "core/addons.h"
 #include "core/net.h"
 #include "core/iptv.h"
@@ -12,6 +13,10 @@
 
 static long copyAge = -1, hintAge; /* -1: no copy on disk; the addon's cacheMaxAge, 0: none */
 static int asked, shown, written;
+static char lastName[80], hintWritten[24];
+static const char *kept = "Kept", *says; /* the title on disk; the answer, NULL: one new title */
+static int status = 200;
+static long headerAge = -1; /* the answer's Cache-Control, -1: none */
 static char slim[2000], firstId[64];
 static NetCb pendCb;
 static void *pendUd;
@@ -63,7 +68,8 @@ unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   if (!strncmp(key, "cah:", 4))
     snprintf(b, sizeof b, "%ld", hintAge);
   else if (copyAge >= 0)
-    snprintf(b, sizeof b, "[{\"id\":\"tt0000001\",\"type\":\"movie\",\"name\":\"Kept\"}]");
+    snprintf(b, sizeof b, "[{\"id\":\"%s\",\"type\":\"movie\",\"name\":\"%s\"}]",
+             strcmp(kept, "Kept") ? "error:limit" : "tt0000001", kept);
   else
     return NULL;
   *len = strlen(b);
@@ -80,12 +86,17 @@ void cache_write(const char *key, const unsigned char *data, size_t n) {
     written++;
     snprintf(slim, sizeof slim, "%.*s", (int)n, (const char *)data);
   }
+  if (!strncmp(key, "cah:", 4))
+    snprintf(hintWritten, sizeof hintWritten, "%.*s", (int)n, (const char *)data);
 }
 cJSON *net_json(const unsigned char *body) {
   return cJSON_Parse((const char *)body);
 }
 void net_json_free(cJSON *j) {
   cJSON_Delete(j);
+}
+long net_answer_age(void) {
+  return headerAge;
 }
 unsigned net_get(const char *url, NetCb cb, void *ud) {
   (void)url;
@@ -99,18 +110,40 @@ static void on_row(ItemList *l, int cached, void *ud) {
   (void)ud;
   if (l) {
     shown++;
+    snprintf(lastName, sizeof lastName, "%s", l->n ? l->items[0].name : "");
     snprintf(firstId, sizeof firstId, "%s", l->n ? l->items[0].id : "");
   }
   itemlist_free(l);
 }
 static void row(void) {
   asked = shown = written = 0;
+  hintWritten[0] = 0;
   pendCb = NULL;
   sb_catalog_url("https://addon.test/catalog/movie/top.json", "movie", 16, on_row, NULL);
   if (pendCb) {
-    const char *b = "{\"metas\":[{\"id\":\"tt0000002\",\"type\":\"movie\",\"name\":\"New\"}]}";
-    pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+    const char *b = says ? says : "{\"metas\":[{\"id\":\"tt0000002\",\"type\":\"movie\",\"name\":\"New\"}]}";
+    pendCb(status, (const unsigned char *)b, strlen(b), pendUd);
   }
+}
+/* a further page: how many titles it gave, -1 for no answer */
+static int pageGot;
+static void on_page(ItemList *l, int more, void *ud) {
+  (void)more;
+  (void)ud;
+  pageGot = l ? l->n : -1;
+  itemlist_free(l);
+}
+static int page(int st, const char *b) {
+  CatalogDef d = { .type = "movie", .path = "https://addon.test/catalog/movie/top", .skip = 1 };
+  sb_catalog_page(&d, 20, on_page, NULL);
+  pendCb(st, (const unsigned char *)b, strlen(b), pendUd);
+  return pageGot;
+}
+static int notice(const char *id, const char *name, int alone) {
+  Item it = { 0 };
+  snprintf(it.id, sizeof it.id, "%s", id);
+  snprintf(it.name, sizeof it.name, "%s", name);
+  return sb_item_notice(&it, alone);
 }
 
 int main(void) {
@@ -127,6 +160,65 @@ int main(void) {
   hintAge = 0; /* a day old: the copy shows, the answer replaces it */
   row();
   assert(asked == 1 && shown == 2 && written == 1);
+
+  /* the addon holds its lists for less than 12 h: asked again after that time, but not on every visit */
+  hintAge = 3600;
+  copyAge = 3000;
+  row();
+  assert(asked == 0 && shown == 1);
+  copyAge = 4000;
+  row();
+  assert(asked == 1 && shown == 2 && written == 1);
+  hintAge = 5; /* (as an older version wrote it down) */
+  copyAge = 600;
+  row();
+  assert(asked == 0);
+  copyAge = 1000;
+  row();
+  assert(asked == 1 && written == 1);
+  hintAge = 0; /* what it says is kept: nothing, or a time */
+  copyAge = -1;
+  row();
+  assert(!strcmp(hintWritten, "0"));
+  says = "{\"metas\":[{\"id\":\"tt2\",\"name\":\"New\"}],\"cacheMaxAge\":0}";
+  row();
+  assert(!strcmp(hintWritten, "900"));
+  says = "{\"metas\":[{\"id\":\"tt2\",\"name\":\"New\"}],\"cacheMaxAge\":7200}";
+  row();
+  assert(!strcmp(hintWritten, "7200"));
+  headerAge = 3600; /* the answer's own word comes before the header's, which counts where there is none */
+  row();
+  assert(!strcmp(hintWritten, "7200"));
+  says = NULL;
+  row();
+  assert(!strcmp(hintWritten, "3600"));
+  headerAge = 0;
+  row();
+  assert(!strcmp(hintWritten, "900"));
+  headerAge = 30 * 86400; /* a header never makes a row older than the 12 hours */
+  row();
+  assert(!strcmp(hintWritten, "0"));
+  headerAge = -1;
+
+  /* an error card in place of the titles: shown, not kept; the kept titles stay, and a kept card is no copy */
+  says = "{\"metas\":[{\"id\":\"error:limit\",\"name\":\"Rate limit reached, try again in 1 minute\"}]}";
+  row();
+  assert(asked == 1 && shown == 1 && !written && !strncmp(lastName, "Rate", 4));
+  copyAge = 86400;
+  row();
+  assert(asked == 1 && shown == 1 && !written && !strcmp(lastName, "Kept"));
+  says = NULL;
+  kept = "Rate limit reached";
+  copyAge = 60;
+  row();
+  assert(asked == 1 && shown == 1 && written == 1 && !strcmp(lastName, "New"));
+  assert(notice("x:1", "Service unavailable", 1) && !notice("x:1", "Service unavailable", 0));
+  assert(!notice("tt0111", "The Error", 1) && !notice("x:1", "Terror", 1) && !notice("terror:1", "A film", 0));
+
+  /* a login page or a page cut short is no answer; no titles, or a 404, is the end */
+  assert(page(200, "{\"metas\":[{\"id\":\"tt2\",\"name\":\"New\"}]}") == 1);
+  assert(page(200, "<html>Please log in</html>") == -1 && page(200, "{\"metas\":[{\"id\":\"tt2\",\"na") == -1);
+  assert(page(200, "{\"metas\":[]}") == 0 && page(404, "nothing") == 0 && page(503, "busy") == -1);
   { /* a channel with a whole address for its id: a stand-in on the card, the id itself in the copy on disk, and that
        copy gives the same card */
     static const char id[] = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2LmV4YW1wbGUubmV0L2NoYW5uZWxzL29uZQ==";
