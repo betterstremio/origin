@@ -1,5 +1,6 @@
 #include "core/addons.h"
 #include "core/fillstat.h"
+#include "core/filmclick.h"
 #include "core/scrollin.h"
 #include "core/form.h"
 #include "core/touch.h"
@@ -1407,29 +1408,29 @@ int main(int argc, char **argv) {
         float x, y;
         to_layout(win, e.button.x, e.button.y, &x, &y);
 #if SB_WINDOWED
-        static int eatUp, pausedBefore; /* a double click on a film: fullscreen and back; its second click is not a
-                                           click, and what the first did to play/pause is undone */
+        static int pausedBefore;
+        static FilmClick click; /* a double click on a film's picture: fullscreen and back; its second click is not a
+                                   click, and what the first did to play/pause is undone */
         if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN && e.button.clicks == 1)
           pausedBefore = video_state() == VID_PAUSED;
         if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN) {
-          eatUp = app_pointer_stale(e.button.clicks);
-          if (eatUp)
+          click.eat = app_pointer_stale(e.button.clicks); /* (its release is nobody's then) */
+          if (click.eat) {
+            click.bare = 0;
             continue;
+          }
         }
-        if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN && e.button.clicks == 2 &&
-            player_open()) {
+        if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN &&
+            fc_down(&click, e.button.clicks, player_open())) {
           if ((video_state() == VID_PAUSED) != pausedBefore) {
             app_key(K_PLAYPAUSE, 1, 0);
             app_key(K_PLAYPAUSE, 0, 0);
           }
           plat_fullscreen_toggle(); /* (from the mini player: back to the window) */
-          eatUp = 1;
           continue;
         }
-        if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONUP && eatUp) {
-          eatUp = 0;
+        if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONUP && fc_up(&click))
           continue;
-        }
         if (e.button.button == SDL_BUTTON_RIGHT && e.type == SDL_MOUSEBUTTONDOWN && app_pointer_menu(x, y))
           continue; /* right button: the card's menu there ... */
         if (e.button.button == SDL_BUTTON_RIGHT) /* ... else nothing: not Back (a stray one would leave the page, two
@@ -1442,6 +1443,10 @@ int main(int argc, char **argv) {
 #endif
         if (e.button.button == SDL_BUTTON_LEFT)
           app_pointer_button(e.type == SDL_MOUSEBUTTONDOWN, x, y);
+#if SB_WINDOWED
+        if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN)
+          fc_landed(&click, player_press_bare());
+#endif
       } else if (e.type == SDL_MOUSEWHEEL) {
 #if SB_WINDOWED
         float wx = e.wheel.preciseX, wy = e.wheel.preciseY;

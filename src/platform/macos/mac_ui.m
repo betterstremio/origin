@@ -171,7 +171,7 @@ void plat_menu_init(void) {
     handler = [OriginMenu new];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *ev) {
       fineWheel = ev.hasPreciseScrollingDeltas; /* (seen before SDL turns it into its event) */
-      return ev.momentumPhase != NSEventPhaseNone && player_open() ? nil : ev;
+      return ev.momentumPhase != NSEventPhaseNone && player_open() && !player_wheel_list() ? nil : ev;
     }];
     /* (on the main thread, and the Mac waits for it to return before it sleeps) */
     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceWillSleepNotification
