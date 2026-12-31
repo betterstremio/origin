@@ -10709,6 +10709,8 @@ static void mac_title(float a) {
     txt_sh(line3, x, y + 4, 20, 500, WHITE_A(160), 0, 900, ALIGN_LEFT, 128);
   gfx_opacity_pop();
 }
+#define CARD_H_MAX 540.0f /* the next episode's card, two lines of its story included */
+static int ph_forward_in(float x, float y, float w, float h);
 static void draw_osd(void) {
   {
     float t = (float)now_();
@@ -11194,9 +11196,11 @@ static void draw_osd(void) {
     PG.prompt = a > 0.5f && P.prompt.k;
     PG.card = 0;
     PG.npr = 0;
-    /* a phone lying down with the controls up: the card would lie over them, so its two choices are buttons */
-    if (pr->k == 3 && P.next.has && !(form_touch() && P.osd && H < 900)) {
-      float cw = 540, cx = W - rm - cw;
+    /* a phone or a tablet lying down with the controls up: the card would lie over them (a tap on "+10 s" started the
+       next episode), so its two choices are buttons */
+    float cw = 540, cx = W - rm - cw;
+    if (pr->k == 3 && P.next.has &&
+        !(form_touch() && P.osd && ph_forward_in(cx, H - pb - CARD_H_MAX, cw, CARD_H_MAX))) {
       float artH = 286, lh2 = text_line_height(21);
       static TMemo ovW;
       float ovn = P.next.ov[0] ? tm_wrap(&ovW, P.next.ov, cw - 44, 2, 24, 400, 0) : 0;
@@ -12626,6 +12630,11 @@ static struct PhGeo {
     int on;
   } row[PH_ROWS];
 } PHG;
+/* a rectangle reaches the "+10 s" button of a phone's controls (as they were drawn last) */
+static int ph_forward_in(float x, float y, float w, float h) {
+  const PhR *r = &PHG.ff;
+  return r->w > 0 && x < r->x + r->w && x + w > r->x && y < r->y + r->h && y + h > r->y;
+}
 static const float PH_RATES[6] = {
   1, 1.25f, 1.5f, 2, 0.5f, 0.75f
 }; /* a tap on Speed steps through them in this order */
