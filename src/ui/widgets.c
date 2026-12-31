@@ -546,6 +546,7 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
     tex = img_get_shaped(src, (int)w, (int)h, r, fit);
   if (!src || !*src) {
     ph_surface(x, y, w, h, r);
+    *shown = -1; /* (its name in the picture's place) */
     fill_art(1); /* (nothing to wait for) */
     return;
   }
@@ -575,17 +576,20 @@ int card_is_channel(const Item *it) {
 int card_fit(const Item *it, int wide) {
   return it->video             ? 1 /* (a video's picture, or its channel's face: never on a logo's light plate) */
          : card_is_channel(it) ? FIT_CONTAIN /* a channel's logo is contained */
-         : wide                ? 1
+         : wide || it->crop    ? 1
                                : 0;
 }
 static int card_episode(const Item *it, int *se, int *ep) {
   if (it->video)
     return 0; /* (a video's id can end as an episode's: "yt_id:abc:1:1") */
-  return ep_parse(it->videoId, it->up, it->upSe, it->upEp, se, ep);
+  return ep_of(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp, se, ep);
 }
 static int card_ep_name(const Item *it, char *out, size_t cap) {
-  return ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
-                it->anime || lib_id_is_anime(it->type, it->id), out, cap);
+  int se, ep,
+      is = ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
+                  it->anime || lib_id_is_anime(it->type, it->id), &se, &ep);
+  snprintf(out, cap, "%s", is ? Tep(se, ep, " ") : "");
+  return is;
 }
 int card_ep_tag(const Item *it, char *out, size_t cap) {
   out[0] = 0;
@@ -662,12 +666,12 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
   if (anime || badge)
     snprintf(cp->lbl, sizeof cp->lbl, "%s", it->name);
   else if (c && se >= 0)
-    snprintf(cp->lbl, sizeof cp->lbl, "%s  S%d E%d", it->name, se, ep);
+    snprintf(cp->lbl, sizeof cp->lbl, "%s  %s", it->name, Tep(se, ep, " "));
   else
     snprintf(cp->lbl, sizeof cp->lbl, "%s", it->name);
   char ea[24] = "";
   if (anime && !badge)
-    snprintf(ea, sizeof ea, "E%d \xC2\xB7 ", ep);
+    snprintf(ea, sizeof ea, "%s \xC2\xB7 ", Tep(-1, ep, ""));
   if (it->left > 0) {
     if (it->left < 1)
       snprintf(cp->left, sizeof cp->left, "%s%s", ea, T("Less than a minute left"));
@@ -685,9 +689,14 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
     snprintf(cp->left, sizeof cp->left, "%s%s", ea, T("Up next"));
     cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
   } else if (anime && it->progress <= 0.001f) {
-    snprintf(cp->left, sizeof cp->left, "E%d %s", ep, T("next"));
+    snprintf(cp->left, sizeof cp->left, "%s %s", Tep(-1, ep, ""), T("next"));
     cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
   }
+}
+/* the dark fade at a card's foot, with the card's own corners: a pixel larger, inside the card's clip, so that no light
+   edge of the picture shows around it */
+static void card_foot(float x, float y, float w, float h, float fh, int dark) {
+  gfx_rrect_v(x - 1, y + h - fh, w + 2, fh + 1, CARD_R + 1, BLACK_A(0), BLACK_A(dark));
 }
 static int card_body(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label,
                      int loadArt) {
@@ -719,15 +728,19 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
     char pu[512];
     card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, card_fit(it, 0), loadArt, &shown);
   }
+  if (shown < 0 && wide && !cp->crop && !card_is_channel(it) && it->poster[0]) { /* nor for Continue Watching's */
+    char pu[512];
+    card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, 1, loadArt, &shown);
+  }
   char tag[CARD_TAG];
   int ep = card_ep_tag(it, tag, sizeof tag);
   gfx_clip_push(x, y, w, h);
-  if (shown < 0)
+  if (shown < 0 && !wide && !label) /* (those have it at the foot) */
     text_draw_wrapped(it->name[0] ? it->name : it->id, app_rtl() ? x + w - 16 : x + 16, y + (ep ? 64 : 16), w - 32, 6,
                       28, 400, WHITE_A(230), 0, ALIGN_START, 28 * 1.3f); /* the title shows only when the art failed */
   if (label && !wide) {
     float lh = text_line_height(25), gh = 34 + lh + 13;
-    gfx_rrect_v(x, y + h - gh, w, gh, 0, BLACK_A(0), BLACK_A(235));
+    card_foot(x, y, w, h, gh, 235);
     text_draw(it->name, app_rtl() ? x + w - 15 : x + 15, y + h - 13 - lh, 25, 600, WHITE_A(255), 0, w - 30,
               ALIGN_START);
   }
@@ -767,7 +780,7 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
     /* Continue Watching as posters (Settings > Appearance): the time watched as a line at the foot, over a shade */
     if (it->progress > 0) {
       float bw = w - 28, pw = bw * (it->progress > 1 ? 1 : it->progress);
-      gfx_rrect_v(x, y + h - 56, w, 56, 0, BLACK_A(0), BLACK_A(170));
+      card_foot(x, y, w, h, 56, 170);
       gfx_rrect(x + 14, y + h - 13 - 6, bw, 6, 3, WHITE_A(61));
       if (pw >= 1)
         gfx_rrect(app_rtl() ? x + 14 + bw - pw : x + 14, y + h - 13 - 6, pw, 6, 3, WHITE_A(235));
@@ -776,7 +789,7 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
   if (wide) {
     /* the name over a fade (12 15 26 padding: the inset progress line sits under it), the time left in a chip */
     float lh = text_line_height(26), gh = 12 + lh + 26, lw = cp->left[0] ? cp->leftW : 0;
-    gfx_rrect_v(x, y + h - gh, w, gh, 0, BLACK_A(0), BLACK_A(224));
+    card_foot(x, y, w, h, gh, 224);
     text_draw(cp->lbl, app_rtl() ? x + w - 15 : x + 15, y + h - 26 - lh, 26, 600, WHITE_A(255), 0, w - 30 - lw,
               ALIGN_START);
     if (lw > 0)
@@ -947,9 +960,9 @@ void lift_end(unsigned long long key, float x, float y, float w, float h, float 
 }
 /* a remote key drawn as on the remote, then what it does: OK, Back and Down round, the colour keys a small rounded
    block with two dots; K_NONE the words alone (a desktop's hint for the mouse has no remote key). y is the line's
-   middle. Returns the width taken. */
+   middle. Returns the width taken. A phone has no such keys: the words alone. */
 float key_hint(float x, float y, int key, const char *label, uint32_t col, int alignRight) {
-  if (key == K_NONE) {
+  if (key == K_NONE || (form_touch() && label && *label)) {
     float w = label && *label ? text_width(label, 22, 600, 0) : 0;
     if (w > 0)
       text_draw(label, alignRight ? x - w : x, y - text_line_height(22) / 2.0f, 22, 600, col, 0, 0, ALIGN_LEFT);
