@@ -1965,6 +1965,9 @@ void app_open_external(const char *url, const char *name) {
       snprintf(list.title, sizeof list.title, "%s", c.title);
       list.src = &src;
       list.nsrc = 1;
+      static CatalogDef linked;
+      linked = c.def;
+      list.linked = &linked;
       const ColFolder *f = &list;
       link_page(SCR_COL, &f);
       return;

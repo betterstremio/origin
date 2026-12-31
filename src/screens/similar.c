@@ -276,12 +276,7 @@ static int sim_dismissed(int key) {
 /* left out: the title, one already in the list, one put away as "Not interested" (key: its TMDB key, 0 = look it up
    among the ids met this session, or by its IMDb id in Home's id file), a film seen, a series begun (an episode watched or part played;
    being in My List is not) */
-static int sim_skip(const char *id, int upto, int key) {
-  if (!id[0] || !strcmp(id, G.p.it.id))
-    return 1;
-  for (int i = 0; i < upto; i++)
-    if (!strcmp(G.items.items[i].id, id))
-      return 1;
+static int title_dismissed(const char *id, int key) { /* "Not interested" */
   if (!key)
     for (int i = 0; i < 256 && !key; i++)
       if (simIds[i].tt[0] && !strcmp(simIds[i].tt, id))
@@ -291,7 +286,15 @@ static int sim_skip(const char *id, int upto, int key) {
   for (int i = 0; i < nDisTT; i++)
     if (!strcmp(disTT[i], id))
       return 1;
-  return lib_seen(lib_get(id));
+  return 0;
+}
+static int sim_skip(const char *id, int upto, int key) {
+  if (!id[0] || !strcmp(id, G.p.it.id))
+    return 1;
+  for (int i = 0; i < upto; i++)
+    if (!strcmp(G.items.items[i].id, id))
+      return 1;
+  return title_dismissed(id, key) || lib_seen(lib_get(id));
 }
 static void sim_shown(void) { /* the first cards in: the grid fades up */
   if (G.loading) {
@@ -745,7 +748,7 @@ static void links_first(const cJSON *m) {
     int dup = 0;
     for (int i = 0; i < n; i++)
       dup |= !strcmp(in[i].id, it->id);
-    if (dup)
+    if (dup || title_dismissed(it->id, 0))
       continue;
     it->videoId[0] = 0; /* (the title's page: which episode is the viewer's place in it) */
     snprintf(it->name, sizeof it->name, "%s", nm);

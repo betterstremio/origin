@@ -794,7 +794,11 @@ static void col_rows(Board *b, const ColFolder *f) {
     return;
   static CatalogDef x[MAXROWS];
   int nx = 0;
-  for (int s = 0; s < f->nsrc && nx < MAXROWS; s++) {
+  if (f->linked) {
+    x[nx++] = *f->linked;
+    colSearched = 1; /* (nothing by its name) */
+  }
+  for (int s = 0; !f->linked && s < f->nsrc && nx < MAXROWS; s++) {
     const ColSource *c = &f->src[s];
     const char *ty = c->type;
     char ti[96], lb[24];
@@ -818,7 +822,7 @@ static void col_rows(Board *b, const ColFolder *f) {
       nx++;
   }
   CatalogDef named[12];
-  int nn = sb_name_defs(f->title, named, 12);
+  int nn = f->linked ? 0 : sb_name_defs(f->title, named, 12);
   for (int i = 0; i < nn && nx < MAXROWS; i++) {
     int dup = 0;
     for (int k = 0; k < nx && !dup; k++)

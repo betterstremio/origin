@@ -14,6 +14,7 @@ typedef struct {
   int shape, hideTitle;
   ColSource *src;
   int nsrc;
+  const struct CatalogDef *linked; /* an addon's link to a catalogue: exactly this one, its filters too */
 } ColFolder;
 typedef struct {
   char id[64], title[96];
