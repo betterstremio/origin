@@ -61,6 +61,7 @@ typedef struct {
   double sc, need, cap;
   int mute, res, weak, sized, tier, rank, place, noPicture;
   char sum[192];
+  int is3d; /* two pictures in one frame: behind every flat one */
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
                Dolby Vision with no HDR fallback, on a TV lacking it); sized: its size is known (Stream.size, else its
@@ -99,6 +100,7 @@ typedef struct {
   int res;
   unsigned qmask;
   int stype;
+  int byLang; /* the language ranking: a chosen "Stream type" comes before the resolution, as in the picture's */
 } BestOrder;
 enum { BEST_K_DEBRID, BEST_K_DIRECT, BEST_K_P2P };
 /* the kind of a stream: a debrid link (cached, or the addon says so; delivered over HTTPS), any other direct http(s)
@@ -148,6 +150,7 @@ int best_crit_count(void);
 const char *best_crit_id(int crit);
 void best_order_format(const BestOrder *o, char *out, size_t cap);
 void best_order_for(const char *rank, const char *list, BestOrder *o);
+int best_order_early(const BestOrder *o); /* Play may start before every addon has answered */
 void best_order_load(BestOrder *o); /* reads the store (the pure test build: the one best_set_order gave) */
 void best_set_order(const BestOrder *o); /* the order best_pick_l uses in the pure test build (NULL: picture) */
 /* the pick under an order given (best_pick_l uses the current setting); ties keep list order */
@@ -244,6 +247,9 @@ enum { BEST_LEFT_NONE = 0, BEST_LEFT_LOWER, BEST_LEFT_UNPLAYED };
    (English: most name none) */
 int best_lang_left(const char *vid);
 int best_skipped(const Stream *s); /* best_skip() was told of it within that half hour */
+/* a stream that broke while it played: its link may have run out (a long pause), so only the address is left out the
+   first time, and a fresh link to the same file may be chosen; broken again, as best_skip */
+void best_skip_link(const Stream *s);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

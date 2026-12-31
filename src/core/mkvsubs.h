@@ -74,6 +74,7 @@ long long mkv_attachments_at(MkvSession *s);
 void mkv_select(MkvSession *s, int n); /* -1 = none; any time (kept until the index is read) */
 void mkv_set_pos(MkvSession *s, double t,
                  double bufferedAhead); /* the player, every second or so (bufferedAhead -1 unknown) */
+double mkv_buffered(MkvSession *s); /* what mkv_set_pos was last told, -1 unknown */
 int mkv_lines_at(MkvSession *s, int n, double t, MkvLine *out, int max, char *textBuf,
                  int textCap); /* the lines showing at t */
 int mkv_lines_in(MkvSession *s, int n, double lo, double hi, MkvLine *out, int max, char *textBuf,
