@@ -125,7 +125,7 @@ static void env_identity(void *ud, PartyIdentity *id) {
 static int env_local(void *ud, PartyLocal *l) {
   (void)ud;
   player_party_local(l);
-  l->background = app_away();
+  l->background = app_away() && !app_away_ticks();
   return 1;
 }
 static void env_set_paused(void *ud, int paused) {

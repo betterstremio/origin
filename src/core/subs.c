@@ -779,6 +779,10 @@ int subs_hash_of(const char *url, char out[24], double *size) {
 }
 
 /* ---- the built-in OpenSubtitles list: asked by id alone, English first, then by name, 12 per language ---- */
+/* a provider's code: spl and spn are its Latin American and European Spanish (in ISO 639-3, Selepet and Sanapaná) */
+static void provider_lang(const char *lang, char *key, size_t cap) {
+  subs_lang_canon(!strcasecmp(lang, "spl") || !strcasecmp(lang, "spn") ? "spa" : lang, key, cap);
+}
 typedef struct {
   void (*cb)(SubEntry *, int, int, void *);
   void *ud;
@@ -796,19 +800,21 @@ static void on_list(int st, const unsigned char *b, size_t n, void *ud) {
   ListReq *r = ud;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *arr = js_arr(j, "subtitles"), *s;
-  SubEntry *out = calloc(256, sizeof *out);
-  int no = 0;
   char langs[64][24];
   int per[64], nl = 0;
-  if (arr)
+  /* room for every language: a well-known title has over 40, and those at the end of the answer were lost */
+  int no = 0, cap = arr ? cJSON_GetArraySize(arr) : 0, most = 12 * (int)(sizeof per / sizeof *per);
+  if (cap > most)
+    cap = most;
+  SubEntry *out = calloc(cap ? cap : 1, sizeof *out);
+  if (arr && out)
     cJSON_ArrayForEach(s, arr) {
-      if (no >= 256)
+      if (no >= cap)
         break;
       const char *url = js_str(s, "url", NULL);
       const char *lang = js_str(s, "lang", "");
       char key[24];
-      /* Subtitle providers use spl for Latin American Spanish. In ISO 639-3 it means Selepet. */
-      subs_lang_canon(!strcasecmp(lang, "spl") ? "spa" : lang, key, sizeof key);
+      provider_lang(lang, key, sizeof key);
       if (!*lang || !url || strlen(url) >= sizeof out->url)
         continue;
       int li = -1;
@@ -900,10 +906,12 @@ static void list_parse(SubJob *j) {
   char langs[64][24];
   int per[64], nl = 0;
   const SubFindSource *source = &j->fq->sources[j->src];
-  /* the languages with a name here take the 64 places first: machine-made captions come in 150 languages, by letter */
-  for (int rest = 0; rest < 2; rest++)
+  /* the languages with a name here take the 64 places first: machine-made captions come in 150 languages, by letter.
+     An answer longer than the list gives every language its first files, then the rest: the ones at its end stay */
+  int wide = j->raw > n, seen[64] = { 0 };
+  for (int pass = 0; pass < (wide ? 4 : 2); pass++)
     cJSON_ArrayForEach(s, arr) {
-      if ((subs_sub_name(js_str(s, "lang", "und")) == NULL) != rest)
+      if ((subs_sub_name(js_str(s, "lang", "und")) == NULL) != pass % 2)
         continue;
       if (j->ngot >= n) {
         j->sourceCap = j->raw - j->ngot - j->noUrl - j->longUrl - j->langCap;
@@ -911,19 +919,18 @@ static void list_parse(SubJob *j) {
       }
       const char *url = js_str(s, "url", NULL);
       if (!url || !*url) {
-        j->noUrl++;
+        j->noUrl += pass < 2;
         continue;
       }
       if (strlen(url) >= sizeof j->got->url) {
-        j->longUrl++;
+        j->longUrl += pass < 2;
         continue;
       }
       const char *lang = js_str(s, "lang", "und");
       if (!*lang)
         lang = "und";
       char key[24];
-      /* Subtitle providers use spl for Latin American Spanish. In ISO 639-3 it means Selepet. */
-      subs_lang_canon(!strcasecmp(lang, "spl") ? "spa" : lang, key, sizeof key);
+      provider_lang(lang, key, sizeof key);
       int li = -1;
       for (int i = 0; i < nl; i++)
         if (!strcmp(langs[i], key))
@@ -933,8 +940,12 @@ static void list_parse(SubJob *j) {
         snprintf(langs[li], sizeof langs[li], "%s", key);
         per[li] = 0;
       }
+      if (wide && pass < 2 && li >= 0 && per[li] >= 400 / 64)
+        continue; /* (after the other languages') */
+      if (pass >= 2 && li >= 0 && seen[li]++ < 400 / 64)
+        continue; /* (kept already) */
       if (li < 0 || per[li] >= 12) {
-        j->langCap++;
+        j->langCap += li >= 0 || pass < 2;
         continue;
       }
       per[li]++;
