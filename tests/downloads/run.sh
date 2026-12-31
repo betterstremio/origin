@@ -8,7 +8,7 @@ SAN="${SAN:-$([ "$(uname)" = Darwin ] && echo undefined || echo address,undefine
 F="-std=c11 -D_GNU_SOURCE -g -O1 -w -fsanitize=$SAN -I$ROOT/src -I$ROOT/third_party/cjson -I$ROOT/third_party/crypto $(sdl2-config --cflags) -I$(sdl2-config --prefix)/include"
 rc=0
 $CC $F -D__ANDROID__ -c "$ROOT/src/core/downloads.c" -o "$O/downloads.o" &&
-  $CC $F "$HERE/downloads_test.c" "$O/downloads.o" "$ROOT/third_party/cjson/cJSON.c" "$ROOT/third_party/crypto/sha256.c" $(sdl2-config --libs) -lm -lpthread -o "$O/t" &&
+  $CC $F "$HERE/downloads_test.c" "$O/downloads.o" "$ROOT/src/core/dlsubs.c" "$ROOT/third_party/cjson/cJSON.c" "$ROOT/third_party/crypto/sha256.c" $(sdl2-config --libs) -lm -lpthread -o "$O/t" &&
   "$O/t" "$O/data" || rc=1
 # the other platforms' half has every function the screens call
 names() { nm "$1" | sed -n 's/.* T _*\(downloads_[a-z_]*\)$/\1/p' | sort; }

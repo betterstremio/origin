@@ -20,6 +20,11 @@ int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **
 void subs_load(const char *url, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud);
 /* the same, for a file that is neither UTF-8 nor UTF-16 read as legacy (see subs_parse_body_as) */
 void subs_load_as(const char *url, int legacy, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud);
+/* the file as it came, when it has lines that can be read (else len is 0): to be kept on the device */
+void subs_load_raw(const char *url, void (*cb)(int status, const unsigned char *body, size_t len, void *ud), void *ud);
+/* The address subs_load and subs_load_as read a kept file by: len bytes from "from" on in a file whose name ends in
+   ".subs" (core/dlsubs.c) */
+#define SUBS_KEPT "download-subs:%ld:%ld:%s"
 void subs_pump(void); /* every frame while the player is open */
 void subs_free(Cue *c, int n);
 /* languages: one canonical code per language whatever the source uses (639-2 B/T, 639-1, BCP-47) */

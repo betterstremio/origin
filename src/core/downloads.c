@@ -5,6 +5,7 @@
 #include "core/app.h"
 #include "core/audiolang.h"
 #include "core/best.h"
+#include "core/dlsubs.h"
 #include "core/form.h"
 #include "core/json.h"
 #include "core/net.h"
@@ -31,6 +32,8 @@ typedef struct {
   double size; /* of the chosen source, as its addon says (0: not said) */
   int exact, maxRes, refreshed;
   Stream *source; /* URLs and request headers stay in memory */
+  int subs; /* its subtitles: how many times nobody answered, SUBS_DONE when that is settled for this run */
+  Uint32 subsAt; /* asked again from then on (0: now) */
 } Entry;
 
 typedef struct {
@@ -55,6 +58,8 @@ static int candidateWorse; /* 1: there is no room for it */
 static SDL_Thread *worker;
 static Transfer transfer;
 static char directory[448];
+enum { SUBS_DONE = 3 };
+static int subsKey; /* the entry whose subtitles are being fetched (core/dlsubs.c) */
 
 int downloads_enabled(void) {
   return form_touch();
@@ -115,7 +120,7 @@ static long long file_size(const char *file) {
   return !stat(file, &st) && S_ISREG(st.st_mode) ? st.st_size : 0;
 }
 static void delete_files(int key) {
-  const char *suffixes[] = { "video", "part", "etag" };
+  const char *suffixes[] = { "video", "part", "etag", "subs" };
   char file[512];
   for (size_t i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
     path(key, suffixes[i], file, sizeof file);
@@ -145,12 +150,12 @@ static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
          cJSON_AddStringToObject(o, "type", d->type) && cJSON_AddStringToObject(o, "title", d->title) &&
          cJSON_AddStringToObject(o, "label", d->label) && cJSON_AddNumberToObject(o, "season", d->season) &&
          cJSON_AddNumberToObject(o, "episode", d->episode) && cJSON_AddNumberToObject(o, "state", d->state) &&
-         cJSON_AddNumberToObject(o, "position", d->position) && cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
+         cJSON_AddNumberToObject(o, "position", d->position) && cJSON_AddStringToObject(o, "filename", e->filename) &&
+         cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
          (!e->exact ||
           (cJSON_AddStringToObject(o, "addon", addon) && cJSON_AddStringToObject(o, "link", e->link) &&
            cJSON_AddNumberToObject(o, "size", e->size) && cJSON_AddStringToObject(o, "hash", e->hash) &&
-           cJSON_AddStringToObject(o, "filename", e->filename) && cJSON_AddStringToObject(o, "name", e->name) &&
-           cJSON_AddStringToObject(o, "description", e->description)));
+           cJSON_AddStringToObject(o, "name", e->name) && cJSON_AddStringToObject(o, "description", e->description)));
 }
 
 static void save(void) {
@@ -820,6 +825,10 @@ void downloads_retry(int key) {
 }
 
 static void remove_entry(Entry *e) {
+  if (e->item.key == subsKey) {
+    dlsubs_stop();
+    subsKey = 0;
+  }
   delete_files(e->item.key);
   free(e->source);
   count--;
@@ -870,6 +879,91 @@ static void drop_lost_profiles(void) {
   }
 }
 
+/* the hash subtitle lists know a file by: its size and the sum of its first and last 64 KB */
+static void file_hash(const char *file, char *out, size_t cap) {
+  enum { END = 65536 };
+  unsigned long long h = (unsigned long long)file_size(file);
+  unsigned char *b = h >= 2 * END ? malloc(2 * END) : NULL;
+  FILE *f = b ? fopen(file, "rb") : NULL;
+  if (f && fread(b, 1, END, f) == END && !fseeko(f, -(off_t)END, SEEK_END) && fread(b + END, 1, END, f) == END) {
+    for (int i = 0; i < 2 * END; i += 8) {
+      unsigned long long x = 0;
+      for (int k = 7; k >= 0; k--)
+        x = x << 8 | b[i + k];
+      h += x;
+    }
+    snprintf(out, cap, "%016llx", h);
+  }
+  if (f)
+    fclose(f);
+  free(b);
+}
+static void sub_query(const Entry *e, SubQuery *q) {
+  char file[512];
+  path(e->item.key, "video", file, sizeof file);
+  snprintf(q->type, sizeof q->type, "%s", e->item.type);
+  snprintf(q->vid, sizeof q->vid, "%s", e->item.vid);
+  snprintf(q->filename, sizeof q->filename, "%s", e->filename);
+  file_hash(file, q->hash, sizeof q->hash);
+  q->size = (double)file_size(file);
+  q->hashable = 0;
+  q->skipOpenSubtitles = !strcmp(store_get("subsOpenSubtitles", "true"), "false");
+}
+/* source: where it came from, when that is known still (its link is in memory only) */
+static void ask_subs(Entry *e, const Stream *source) {
+  char file[512];
+  path(e->item.key, "subs", file, sizeof file);
+  if (!dlsubs_due(file)) {
+    e->subs = SUBS_DONE;
+    return;
+  }
+  SubQuery q = { 0 };
+  sub_query(e, &q);
+  SubEntry *own = NULL;
+  int n = source ? sb_stream_subs(source, &own) : 0;
+  subsKey = e->item.key;
+  dlsubs_start(&q, own, n, file);
+  free(own);
+}
+/* what is on the device gets its subtitles too, one entry after the other, beside the queue */
+static void subs_work(Uint32 now) {
+  static char lang[24];
+  const char *want = store_get("subsLang", "eng");
+  if (strcmp(lang, want)) { /* (another language is asked for at once) */
+    snprintf(lang, sizeof lang, "%s", want);
+    dlsubs_stop(); /* (what is under way was asked for in the old one) */
+    subsKey = 0;
+    for (int i = 0; i < count; i++)
+      entries[i].subs = 0, entries[i].subsAt = 0;
+  }
+  int r = dlsubs_pump();
+  if (r == 1)
+    return;
+  Entry *e = find(subsKey);
+  subsKey = 0;
+  if (r && e) {
+    e->subs = r > 0 ? SUBS_DONE : e->subs + 1;
+    e->subsAt = (now + 10 * 60 * 1000) | 1;
+  }
+  for (int i = 0; allowed && !subsKey && i < count; i++) {
+    e = &entries[i];
+    if (e->item.state == DL_READY && e->subs < SUBS_DONE && (!e->subsAt || (Sint32)(now - e->subsAt) >= 0) &&
+        visible(e))
+      ask_subs(e, NULL);
+  }
+}
+
+int downloads_subs(int key, SubQuery *q, SubEntry **out) {
+  char file[512];
+  const Entry *e = find(key);
+  *out = NULL;
+  if (!downloads_path(key, file, sizeof file))
+    return 0;
+  sub_query(e, q);
+  path(key, "subs", file, sizeof file);
+  return dlsubs_list(file, out);
+}
+
 static void worker_update(Entry *e) {
   SDL_AtomicLock(&transfer.progressLock);
   e->item.bytes = transfer.bytes;
@@ -885,10 +979,15 @@ static void worker_update(Entry *e) {
     return;
   }
   if (transfer.result == DL_READY) {
+    if (!e->exact)
+      snprintf(e->filename, sizeof e->filename, "%s", transfer.source.filename);
+    subs_filename_from_url(transfer.source.url, e->filename, sizeof e->filename);
     free(e->source);
     e->source = NULL;
     e->item.state = DL_READY;
     e->item.bytes = e->item.total = file_size(transfer.final);
+    if (!subsKey)
+      ask_subs(e, &transfer.source);
   } else {
     e->item.bytes = file_size(transfer.part);
     if (e->item.state == DL_RUNNING) {
@@ -924,7 +1023,7 @@ void downloads_pump(void) {
   if (check) {
     netChecked = now ? now : 1;
     connected = plat_download_network(downloads_wifi_only());
-    int progress = -2; /* idle */
+    int progress = connected && subsKey ? -1 : -2; /* idle */
     if (connected) {
       for (int i = 0; i < count; i++) {
         Entry *pending = &entries[i];
@@ -948,6 +1047,7 @@ void downloads_pump(void) {
   }
   if (worker)
     worker_update(e);
+  subs_work(now);
   if (active || !allowed || dirty)
     return;
   for (int i = 0; i < count; i++) {
@@ -968,6 +1068,8 @@ void downloads_pump(void) {
 }
 
 void downloads_shutdown(void) {
+  dlsubs_stop();
+  subsKey = 0;
   Entry *e = find(active);
   if (e) {
     stop_active(e);
@@ -1030,4 +1132,8 @@ void downloads_pause(int key) {}
 void downloads_retry(int key) {}
 void downloads_remove(int key) {}
 void downloads_save_position(int key, double position) {}
+int downloads_subs(int key, SubQuery *q, SubEntry **out) {
+  *out = NULL;
+  return 0;
+}
 #endif

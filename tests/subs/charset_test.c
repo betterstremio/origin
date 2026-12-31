@@ -22,6 +22,13 @@ static void on_cues(int status, Cue *cues, int n, void *ud) {
     snprintf(got.text, sizeof got.text, "%s", cues[0].t);
   subs_free(cues, n);
 }
+static const char *first_cue(void) {
+  for (int i = 0; i < 5000 && !got.done; i++) {
+    subs_pump();
+    usleep(1000);
+  }
+  return got.done && got.n > 0 ? got.text : "(no cue)";
+}
 /* the file's bytes opened the way the player does it (subs_load / subs_load_as, then subs_pump on the main thread);
    the text of the first cue as the player gets it */
 static const char *open_file(const unsigned char *b, size_t n, int legacy, int viaDefault) {
@@ -31,11 +38,7 @@ static const char *open_file(const unsigned char *b, size_t n, int legacy, int v
     subs_load("http://test.invalid/sub.srt", on_cues, NULL);
   else
     subs_load_as("http://test.invalid/sub.srt", legacy, on_cues, NULL);
-  for (int i = 0; i < 5000 && !got.done; i++) {
-    subs_pump();
-    usleep(1000);
-  }
-  return got.done && got.n > 0 ? got.text : "(no cue)";
+  return first_cue();
 }
 static void expect(const char *name, const char *got_, const char *want) {
   int same = !strcmp(got_, want);
@@ -123,6 +126,22 @@ int main(void) {
     be[i + 1] = le[i];
   }
   expect("utf16be BOM with 1250 chosen", open_file(be, sizeof be, SUBS_CS_1250, 0), "ěé");
+  /* a file kept beside a download is a part of another one, and read in the same way */
+  static const char kept[] = "{\"list\":[]}\n" SRT("\xcf\xf0\xe8") SRT("\xcf\xf0\xe8\xe2\xe5\xf2");
+  const char *dir = getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
+  char path[600], url[700];
+  for (int i = 0; i < 2; i++) {
+    snprintf(path, sizeof path, "%s/origin kept-%d.%s", dir, (int)getpid(), i ? "json" : "subs");
+    FILE *f = fopen(path, "wb");
+    assert(f && fwrite(kept, 1, sizeof kept - 1, f) == sizeof kept - 1);
+    fclose(f);
+    long from = 12 + (long)sizeof SRT("\xcf\xf0\xe8") - 1, len = (long)sizeof kept - 1 - from;
+    snprintf(url, sizeof url, SUBS_KEPT, from, len, path);
+    memset(&got, 0, sizeof got);
+    subs_load_as(url, SUBS_CS_1251, on_cues, NULL);
+    expect(i ? "no other file of the device" : "kept, as Windows-1251", first_cue(), i ? "(no cue)" : "Привет");
+    remove(path);
+  }
   /* the verdict itself */
   assert(subs_charset((const unsigned char *)"\xc9t\xe9", 3, 0) == SUBS_CS_1252);
   assert(subs_charset((const unsigned char *)"\xc9t\xe9", 3, SUBS_CS_1251) == SUBS_CS_1251);
