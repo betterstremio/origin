@@ -1,6 +1,7 @@
 /* The card menu (hold OK on any card or episode): a glass card as tall as its options, centred on its side, the
    accent highlight gliding under the focus. */
 #include "core/saved_collections.h"
+#include "core/addons.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "ui/osk.h"
@@ -16,6 +17,7 @@
 #include "screens/revpanel.h"
 #include "screens/sheet.h"
 #include "screens/streams.h"
+#include "core/anime_page.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -34,11 +36,12 @@
 #include <string.h>
 #include "core/epid.h"
 #include "core/hit.h"
+#include "screens/board.h"
 
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f /* an option, and 4 between them */
-#define MENU_ACTIONS 11
+#define MENU_ACTIONS 12
 #define COLLECTION_PAGE 6
 enum {
   A_STREAMS,
@@ -51,6 +54,7 @@ enum {
   A_REVIEWS,
   A_LIB,
   A_REMOVE_CW,
+  A_PUT_BACK,
   A_REFRESH,
   A_COLLECTIONS,
   A_WATCH,
@@ -58,17 +62,26 @@ enum {
   A_COLLECTION_NEW,
   A_COLLECTION_PREV,
   A_COLLECTION_NEXT,
+  A_COLLECTION_EDIT,
+  A_COLLECTION_RENAME,
+  A_COLLECTION_DELETE,
+  A_COLLECTION_DELETE_NOW,
   A_COLLECTION_ENTRY
 };
+/* the pages after "Collections": the ones to put the title in, the ones to edit, one of them, and whether to delete it
+ */
+enum { CP_NONE, CP_PICK, CP_EDIT, CP_ONE, CP_DELETE };
 static Screen menu;
 static struct {
   int open, closing, idx, n;
-  int acts[MENU_ACTIONS], collectionPage, editing;
+  int acts[MENU_ACTIONS], collectionPage, editing, cp;
+  int saidSeen, saidIn; /* what the rows were made for: the title was watched, was in the library */
   char labels[MENU_ACTIONS][96], collectionName[96];
+  char chosen[96], head[96]; /* the collection being edited; what the menu is about, when not the title held */
   const char *icons[MENU_ACTIONS];
   Osk keyboard;
   Item it;
-  char kind[32], sub[400];
+  char kind[96], sub[400];
   Tween x,
       op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */
   Tween out, grow;
@@ -79,6 +92,16 @@ static struct {
   float h, titleLines;
   float from[5]; /* the card that was held, as it sat on screen: Reviews grows out of it */
 } M;
+/* the title taken out of Continue Watching last: for a while the menu of any title puts it back, as its own card is
+   gone from the row */
+#define PUT_BACK_S 600
+static struct {
+  char id[sizeof M.it.id], name[sizeof M.it.name];
+  double at;
+} gone;
+static int can_put_back(void) {
+  return gone.id[0] && app_now() - gone.at < PUT_BACK_S && lib_cw_put_back(gone.id, 1);
+}
 static void menu_close(void) {
   if (!M.open)
     return;
@@ -125,10 +148,32 @@ static void toggle_watched(const Item *held, const cJSON *m) {
 }
 /* a series' episode list came: ud is the title the menu was held on, kept with the request, since the menu may be open
    on another card by the time the addons answer (sb_meta calls this once, whatever the answer) */
+typedef struct {
+  Item it;
+  int scr, at; /* the page and the card's place when it was asked for (at: it had one) */
+  float x, y;
+} Held;
+static int card_at(float *x, float *y) {
+  Screen *sc = screens[SCR];
+  return sc && sc->origin && sc->origin(x, y);
+}
+static void fx_start(int kind, const char *icon, const char *text);
+/* said only once it is so: without the episode list nothing can be marked. The menu could not know whether the episode
+   was watched already, and offered to mark it: that is what is done, never the opposite */
 static void on_meta_toggle(cJSON *m, void *ud) {
-  Item *held = ud;
-  toggle_watched(held, m);
-  free(held);
+  Held *h = ud;
+  if (!lib_is_marked_watched(&h->it))
+    toggle_watched(&h->it, m);
+  float x = 0, y = 0;
+  int same = h->scr == SCR && h->at && card_at(&x, &y) && fabsf(x - h->x) < 1 && fabsf(y - h->y) < 1;
+  if (!lib_is_marked_watched(&h->it))
+    toast(T("Could not load title"), 2600, NULL);
+  else if (same) {
+    fx_start(3, "check", T("Marked as watched"));
+    card_mark_pop(h->it.id);
+  } else
+    toast(T("Marked as watched"), 2600, NULL);
+  free(h);
 }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
@@ -147,8 +192,7 @@ static struct {
                                                                                            watched, 4 unwatched */
 static void fx_start(int kind, const char *icon, const char *text) {
   float x = SB_W / 2, y = SB_H / 2;
-  Screen *sc = screens[SCR];
-  if (!(sc && sc->origin && sc->origin(&x, &y))) {
+  if (!card_at(&x, &y)) {
     x = SB_W / 2;
     y = SB_H / 2;
   }
@@ -372,23 +416,52 @@ static void fx_draw(void) {
 static float items_y(void);
 static float card_x(void);
 
-static void collection_rows(void) {
+static const char *heading(void) {
+  return M.head[0] ? M.head : M.it.name;
+}
+static void heading_set(const char *head) {
+  snprintf(M.head, sizeof M.head, "%s", head);
+  M.titleLines = (float)text_wrap_count(heading(), CW - 2 * PX, 2, 38, 700, -0.5f);
+  if (M.titleLines < 1)
+    M.titleLines = 1;
+}
+static void collection_text(const char *text);
+static void collection_rows(int page) {
   const cJSON *all = saved_collections();
-  int total = cJSON_GetArraySize(all);
+  int total = cJSON_GetArraySize(all), edits = page == CP_EDIT, last = total ? (total - 1) / COLLECTION_PAGE : 0;
+  M.cp = page;
   M.n = M.idx = 0;
-  if (M.collectionPage > 0)
-    add(A_COLLECTION_PREV, "k_up", T("Previous"));
-  add(A_COLLECTION_NEW, "plus", T("New collection"));
-  for (int i = 0; i < COLLECTION_PAGE; i++) {
-    int index = M.collectionPage * COLLECTION_PAGE + i;
-    const cJSON *entry = cJSON_GetArrayItem(all, index);
-    if (!entry)
-      break;
-    add(A_COLLECTION_ENTRY + index, saved_collection_has(entry, &M.it) ? "check" : "plus", saved_collection_name(entry));
+  if (M.collectionPage > last)
+    M.collectionPage = last;
+  if (page == CP_ONE) {
+    add(A_COLLECTION_RENAME, "col_edit", T("Rename"));
+    add(A_COLLECTION_DELETE, "col_delete", T("Delete"));
+  } else if (page == CP_DELETE) {
+    add(A_COLLECTION_EDIT, "k_back", T("Cancel"));
+    add(A_COLLECTION_DELETE_NOW, "col_delete", T("Delete"));
+  } else {
+    if (M.collectionPage > 0)
+      add(A_COLLECTION_PREV, "k_up", T("Previous"));
+    if (!edits)
+      add(A_COLLECTION_NEW, "plus", T("New collection"));
+    for (int i = 0; i < COLLECTION_PAGE; i++) {
+      int index = M.collectionPage * COLLECTION_PAGE + i;
+      const cJSON *entry = cJSON_GetArrayItem(all, index);
+      if (!entry)
+        break;
+      add(A_COLLECTION_ENTRY + index,
+          edits                                ? "col_edit"
+          : saved_collection_has(entry, &M.it) ? "check"
+                                               : "plus",
+          saved_collection_name(entry));
+    }
+    if ((M.collectionPage + 1) * COLLECTION_PAGE < total)
+      add(A_COLLECTION_NEXT, "k_down", T("Next"));
+    if (!edits && total)
+      add(A_COLLECTION_EDIT, "col_edit", T("Edit collections"));
   }
-  if ((M.collectionPage + 1) * COLLECTION_PAGE < total)
-    add(A_COLLECTION_NEXT, "k_down", T("Next"));
-  snprintf(M.kind, sizeof M.kind, "%s", T("Collections"));
+  heading_set(page == CP_PICK ? "" : edits ? T("Edit collections") : M.chosen);
+  snprintf(M.kind, sizeof M.kind, "%s", T(page == CP_DELETE ? "Delete this collection?" : "Collections"));
   M.h = items_y() + M.n * (IH + 4) + 30;
   app_occluder_drop();
   sglass_bake(&M.glass, card_x(), SB_H / 2 - M.h / 2, CW, M.h);
@@ -403,8 +476,34 @@ static void collection_apply(const char *name) {
     return;
   }
   sound_play(SND_TOGGLE);
-  app_refresh_boards();
+  board_collections_changed();
   toast(T(result ? "Added to collection" : "Removed from collection"), 2500, NULL);
+}
+/* renamed or deleted: the pages show it, and the menu goes back to the ones there are */
+static void collection_edited(int ok, const char *said) {
+  toast(T(ok ? said : "Could not save collection"), 2500, NULL);
+  if (ok) {
+    sound_play(SND_TOGGLE);
+    board_collections_changed();
+  }
+  collection_rows(cJSON_GetArraySize(saved_collections()) ? CP_EDIT : CP_PICK);
+}
+static void collection_type(const char *name) { /* the keyboard, for a new name or another one */
+  M.editing = 1;
+  menu.text = collection_text;
+  snprintf(M.collectionName, sizeof M.collectionName, "%s", name);
+  app_occluder_drop();
+  if (osk_system())
+    osk_system_open(M.collectionName, KB_NAME);
+  else
+    osk_open(&M.keyboard);
+}
+static void collection_typed(void) { /* the keyboard goes, the menu stays */
+  if (osk_system())
+    nkb_close();
+  osk_close(&M.keyboard);
+  M.editing = 0;
+  menu.text = NULL;
 }
 
 static void collection_text(const char *text) {
@@ -430,45 +529,65 @@ static void collection_submit(void) {
     start[--len] = 0;
   if (!*start)
     return;
+  int renames = M.cp == CP_ONE;
   const cJSON *entry;
   cJSON_ArrayForEach(entry, saved_collections())
-    if (!strcmp(start, saved_collection_name(entry))) {
+    if (!strcmp(start, saved_collection_name(entry)) && !(renames && !strcmp(start, M.chosen))) {
       toast(T("A collection already has this name"), 2500, NULL);
       return;
     }
-  collection_apply(start);
+  if (!renames) {
+    collection_apply(start);
+    return;
+  }
+  collection_typed();
+  if (strcmp(start, M.chosen))
+    collection_edited(saved_collection_rename(M.chosen, start), "Collection renamed");
 }
 static void act(int a) {
   Item it = M.it;
   fpill_press(&M.pill);
   if (a >= A_COLLECTION_ENTRY) {
     const cJSON *entry = cJSON_GetArrayItem(saved_collections(), a - A_COLLECTION_ENTRY);
-    if (entry)
+    if (entry && M.cp == CP_EDIT) {
+      snprintf(M.chosen, sizeof M.chosen, "%s", saved_collection_name(entry));
+      collection_rows(CP_ONE);
+    } else if (entry)
       collection_apply(saved_collection_name(entry));
+    return;
+  }
+  if ((a == A_WATCHED || a == A_LIB) && addon_id_lost(it.id)) { /* (the library refuses it: no chip says it did) */
+    menu_close();
+    toast(T("Could not load title"), 2200, NULL);
     return;
   }
   switch (a) {
   case A_COLLECTIONS:
     M.collectionPage = 0;
-    collection_rows();
+    collection_rows(CP_PICK);
     break;
   case A_COLLECTION_PREV:
     M.collectionPage--;
-    collection_rows();
+    collection_rows(M.cp);
     break;
   case A_COLLECTION_NEXT:
     M.collectionPage++;
-    collection_rows();
+    collection_rows(M.cp);
     break;
   case A_COLLECTION_NEW:
-    M.editing = 1;
-    menu.text = collection_text;
-    M.collectionName[0] = 0;
-    app_occluder_drop();
-    if (osk_system())
-      osk_system_open(M.collectionName, KB_NAME);
-    else
-      osk_open(&M.keyboard);
+    collection_type("");
+    break;
+  case A_COLLECTION_EDIT:
+    collection_rows(M.cp == CP_DELETE ? CP_ONE : CP_EDIT);
+    break;
+  case A_COLLECTION_RENAME:
+    collection_type(M.chosen);
+    break;
+  case A_COLLECTION_DELETE:
+    collection_rows(CP_DELETE);
+    break;
+  case A_COLLECTION_DELETE_NOW:
+    collection_edited(saved_collection_delete(M.chosen), "Collection deleted");
     break;
   case A_STREAMS:
     menu_close();
@@ -485,9 +604,22 @@ static void act(int a) {
   case A_REMOVE_CW:
     menu_close();
     if (lib_cw_remove(it.id)) {
+      snprintf(gone.id, sizeof gone.id, "%s", it.id);
+      snprintf(gone.name, sizeof gone.name, "%s", it.name);
+      gone.at = app_now();
       sound_play(SND_TOGGLE);
       app_refresh_boards();
+      toast(T("Removed from Continue Watching. The menu of any title can put it back"), 5000, NULL);
     }
+    break;
+  case A_PUT_BACK:
+    menu_close();
+    if (lib_cw_put_back(gone.id, 0)) {
+      sound_play(SND_TOGGLE);
+      app_refresh_boards();
+      toast(T1("Back in Continue Watching: {name}", "name", gone.name), 3000, NULL);
+    }
+    gone.id[0] = 0;
     break;
   case A_DETAILS: {
     menu_close();
@@ -514,14 +646,21 @@ static void act(int a) {
   case A_WATCHED: {
     int series = !strcmp(it.type, "series");
     cJSON *m = series ? sb_meta_cached(it.type, it.id) : NULL;
-    Item *held = series && !m ? malloc(sizeof *held) : NULL;
+    Held *held = series && !m ? calloc(1, sizeof *held) : NULL;
     if (series && !m && !held) {
       menu_close();
       break; /* cannot wait for the episodes: leave the watched state and feedback alone */
     }
     int was = lib_is_marked_watched(&it);
+    if (was != M.saidSeen) { /* (another device did it meanwhile: it is as the row says) */
+      free(held);
+      menu_close();
+      break;
+    }
     sound_play(SND_TOGGLE);
-    if (was)
+    if (held)
+      ; /* (said when the episodes are in) */
+    else if (was)
       fx_start(4, "eyeOff", T("Marked as unwatched"));
     else {
       fx_start(3, "check", T("Marked as watched"));
@@ -529,7 +668,9 @@ static void act(int a) {
     }
     menu_close();
     if (held) {
-      *held = it;
+      held->it = it;
+      held->scr = SCR;
+      held->at = card_at(&held->x, &held->y);
       sb_meta(it.type, it.id, on_meta_toggle, held);
     } else
       toggle_watched(&it, m);
@@ -563,6 +704,10 @@ static void act(int a) {
     break;
   case A_LIB: {
     int in = lib_has(it.id);
+    if (in != M.saidIn) {
+      menu_close();
+      break;
+    }
     sound_play(SND_TOGGLE);
     fx_start(in ? 2 : 1, in ? "minus" : "plus", T(in ? "Removed from Library" : "Added to Library"));
     sb_poster_of(&it, FX.poster, sizeof FX.poster);
@@ -578,11 +723,7 @@ static void act(int a) {
 static int key(int k) {
   if (M.editing) {
     if (k == K_BACK) {
-      if (osk_system())
-        nkb_close();
-      osk_close(&M.keyboard);
-      M.editing = 0;
-      menu.text = NULL;
+      collection_typed();
     } else if (k == K_OK && nkb_on() && !M.collectionName[0] && !SDL_IsTextInputActive()) {
       /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
       osk_system_open(M.collectionName, KB_NAME);
@@ -601,6 +742,9 @@ static int key(int k) {
   else if (k == K_OK) {
     act(M.acts[M.idx]);
     return 1;
+  } else if (k == K_BACK && M.cp >= CP_EDIT) {
+    collection_rows(M.cp - 1);
+    return 1;
   } else if (k == K_LEFT || k == K_BACK) {
     menu_close();
     return 1;
@@ -610,7 +754,7 @@ static int key(int k) {
   return 1;
 }
 static float items_y(void) {
-  return 40 + 30 + 6 + M.titleLines * 46 + (M.sub[0] ? 4 + text_line_height(24) : 0) + 26;
+  return 40 + 30 + 6 + M.titleLines * 46 + (M.sub[0] && !M.head[0] ? 4 + text_line_height(24) : 0) + 26;
 }
 static void tick(float dt) {
   osk_tick(&M.keyboard, dt);
@@ -655,10 +799,10 @@ static void draw(void) {
     float w = fminf(920, SB_W - 48), x = (SB_W - w) / 2, y = fmaxf(20, (SB_H - osk_height() - 150) / 2);
     gfx_rect(0, 0, SB_W, SB_H, BLACK_A(180));
     hit_shield(0, 0, SB_W, SB_H);
-    text_draw(T("New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
+    text_draw(T(M.cp == CP_ONE ? "Rename" : "New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
     gfx_rrect(x, y + 52, w, 62, 16, WHITE_A(32));
-    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), x + 20, y + 66, 27, 600, WHITE_A(230),
-              0, w - 40, ALIGN_START);
+    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), app_rtl() ? x + w - 20 : x + 20, y + 66, 27,
+              600, WHITE_A(230), 0, w - 40, ALIGN_START);
     if (form_touch()) {
       gfx_rrect(x, y + 130, w, 52, 16, acc_a(0.55f));
       text_draw(T("Done"), x + w / 2, y + 142, 24, 600, WHITE_A(255), 0, w - 24, ALIGN_CENTER);
@@ -700,9 +844,9 @@ static void draw_menu(void) {
   float y = cy + 40;
   text_draw(M.kind, lx, y + (30 - text_line_height(24)) / 2, 24, 600, WHITE_A(184), 0, W, al);
   y += 30 + 6;
-  text_draw_wrapped(M.it.name, lx, y + (46 - text_line_height(38)) / 2, W, 2, 38, 700, WHITE_A(255), -0.5f, al, 46);
+  text_draw_wrapped(heading(), lx, y + (46 - text_line_height(38)) / 2, W, 2, 38, 700, WHITE_A(255), -0.5f, al, 46);
   y += M.titleLines * 46;
-  if (M.sub[0]) {
+  if (M.sub[0] && !M.head[0]) {
     y += 4;
     text_draw(M.sub, lx, y, 24, 400, WHITE_A(199), 0, W, al);
     y += text_line_height(24);
@@ -744,6 +888,10 @@ static Screen menu = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
 /* the same chip for an action taken elsewhere (the title page's Library button): added flies to the Library tab,
    removed comes down from it, from the focused element */
 void cwmenu_fx_lib(int added, const Item *it) {
+  if (it && addon_id_lost(it->id)) {
+    toast(T("Could not load title"), 2200, NULL);
+    return;
+  }
   app_overlay_keep(&menu);
   fx_start(added ? 1 : 2, added ? "plus" : "minus", T(added ? "Added to Library" : "Removed from Library"));
   if (it)
@@ -769,12 +917,15 @@ void cwmenu_show(const Item *it) {
   M.from[4] = held ? fr : 0;
   float cur = M.closing ? M.out.v : M.open ? M.op.v : 0;
   M.it = *it;
+  anime_page_map_item(&M.it);
+  it = &M.it; /* (the options speak of the title they act on) */
   int live = !form_touch() && sb_is_channel(it) && !it->video && !it->ep, plays = live && live_plays_itself(it),
       page = plays && !live_opens_now();
   M.open = 1;
   M.closing = 0;
   M.idx = 0;
   M.n = 0;
+  menu.light = 1;
   app_overlay = &menu;
   snprintf(M.kind, sizeof M.kind, "%s",
            T(it->video == VID_CHANNEL      ? "Channel"
@@ -797,7 +948,7 @@ void cwmenu_show(const Item *it) {
     snprintf(s, sizeof s, "%d", se);
     snprintf(e, sizeof e, "%d", ep);
     if (kind == EPID_ANIME)
-      snprintf(M.sub, sizeof M.sub, "E%d", ep); /* (no season of its own: as on its card) */
+      snprintf(M.sub, sizeof M.sub, "%s", Tep(-1, ep, "")); /* (no season of its own: as on its card) */
     else
       snprintf(M.sub, sizeof M.sub, "%s", T2("Season {s} · Episode {e}", "s", s, "e", e));
     if (it->epName[0]) {
@@ -817,16 +968,21 @@ void cwmenu_show(const Item *it) {
     add(A_RESTART, "restart", T("Watch from the beginning"));
   if (it->cw)
     add(A_REMOVE_CW, "minus", T("Remove from Continue Watching"));
+  if (can_put_back())
+    add(A_PUT_BACK, "restart", T1("Put back: {name}", "name", gone.name));
   if (!it->ep)
     add(A_DETAILS, "info", T("Details"));
   if (plays && !page)
     add(A_WATCH, "play", T("Watch live"));
-  if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
+  /* a title with a page and sources: also one of a type its addon made up ("anime", "Arabic movie") */
+  int titled =
+      !strcmp(it->type, "movie") || !strcmp(it->type, "series") || (!plays && !it->video && !sb_is_channel(it));
+  if (!it->ep && !it->airs && titled)
     add(A_REFRESH, "refresh", T("Refresh sources"));
   int canMark = !it->airs && it->video != VID_CHANNEL &&
                 ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
   if (canMark) {
-    int w = lib_is_marked_watched(it);
+    int w = M.saidSeen = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));
   }
   if (trailer_available(sb_meta_cached(it->type, it->id), it->id))
@@ -835,19 +991,18 @@ void cwmenu_show(const Item *it) {
     add(A_SIMILAR, "similar", T("Watch something similar"));
   if (!it->ep && sb_is_imdb(it->id))
     add(A_REVIEWS, "reviews", T("Reviews"));
-  int inL = lib_has(it->id);
+  int inL = M.saidIn = lib_has(it->id);
   if (live)
     add(A_FAV, live_favourite(it->id) ? "lt_star" : "g_star",
         T(live_favourite(it->id) ? "Remove from favorites" : "Add to favorites"));
   else
     add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
-  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series") || it->anime))
+  if (!it->ep && (titled || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
-  M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f);
-  if (M.titleLines < 1)
-    M.titleLines = 1;
+  M.cp = CP_NONE;
+  heading_set("");
   if (items_y() + M.n * (IH + 4) + 30 > SB_H - 32)
     drop(A_REFRESH); /* (every option and a zoomed interface: it is in the list of streams too) */
   M.h = items_y() + M.n * (IH + 4) + 30; /* as tall as its options */
