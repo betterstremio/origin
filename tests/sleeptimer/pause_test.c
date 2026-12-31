@@ -8,10 +8,10 @@
 
 typedef enum { VID_IDLE, VID_LOADING, VID_PLAYING, VID_PAUSED, VID_BUFFERING, VID_ENDED, VID_ERROR } VidState;
 static struct {
-  int open, closing, live;
+  int open, closing, live, failed;
   double endGoAt, lastSave;
   struct {
-    int autoN;
+    int autoN, ask;
   } prompt;
 } P;
 static SleepTimer sleepT;
@@ -53,6 +53,7 @@ static void sleep_fade_tick(int now) {
   (void)now;
 }
 static void build_btns(void) {}
+#include "sleep_waits.inc"
 #include "sleep_away.inc"
 #include "sleep_tick.inc"
 
