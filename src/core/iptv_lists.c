@@ -915,8 +915,8 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
       flush_waits(L);
       return;
     }
+    st = n < 0 ? IPTV_NO_ANSWER : nl.skipped ? IPTV_NO_ADDRESS : IPTV_NOT_A_LIST;
     iptv_free(&nl);
-    st = n < 0 ? IPTV_NO_ANSWER : IPTV_NOT_A_LIST;
   }
   L->state = st;
   fetch_failed(L);
@@ -1087,6 +1087,7 @@ int iptv_info(int i, IptvInfo *out) {
   out->refreshing = L->busy;
   out->state = L->state;
   out->truncated = L->loaded && L->data.truncated;
+  out->skipped = L->loaded ? L->data.skipped : 0;
   return 1;
 }
 
