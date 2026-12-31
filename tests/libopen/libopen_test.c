@@ -29,6 +29,9 @@ unsigned store_serial(void) {
 const char *T(const char *en) {
   return en;
 }
+double app_now(void) {
+  return 0;
+}
 static double ms(struct timespec a, struct timespec b) {
   return (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6;
 }
