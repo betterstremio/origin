@@ -20,9 +20,6 @@
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #endif
-#if TARGET_OS_TV
-#include "platform/tvos/displayrate.h"
-#endif
 #if SB_PIP
 #include "platform/ios/pip_ios.h"
 #include "platform/ios/pip_tone.h"
@@ -1313,9 +1310,6 @@ void video_pump(void) {
     on = 1;
 #endif
   keep_awake(on);
-#if TARGET_OS_TV
-  tv_rate_follow(video_frame_rate());
-#endif
 }
 /* playback speed: held controls and the phone's Speed choice */
 void video_set_audio_delay(int ms) {
