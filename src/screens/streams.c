@@ -613,8 +613,9 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   tween_to(&S.x, 0, 0.26f, EASE_CSS_EASEOUT);
   snprintf(S.title, sizeof S.title, "%s", title ? title : "");
   snprintf(S.ep, sizeof S.ep, "%s", epLabel ? epLabel : "");
-  /* minimised and reopened: keep the results (and the focus) instead of asking every addon again */
-  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < 600) {
+  /* minimised and reopened: keep the results (and the focus) instead of asking every addon again. A channel's or a
+     match's change by the minute (a link that has gone, one more as it begins): only for a moment */
+  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < (sb_live_play(type, id, vid) ? 60 : 600)) {
     for (int g = 0; g < S.ng; g++)
       S.groups[g].bestOk = 0; /* (what the TV plays or the settings may have changed since: scored again) */
     if (langs_refresh())
@@ -657,6 +658,10 @@ void streams_close(int instant) {
   tween_to(&S.out, 0, 0.18f, EASE_IN_OUT);
   tween_to(&S.x, 32, 0.2f, EASE_CSS_EASEOUT);
 }
+void streams_played(const char *vid) {
+  if (S.open && vid[0] && strcmp(vid, S.vid))
+    streams_close(1);
+}
 static void play(int i) {
   const Stream *s = S.items[i];
   fpill_press(&S.pill);
@@ -668,9 +673,12 @@ static void play(int i) {
     return;
   }
   if (S.kind[i] != R_PLAIN) /* the last played and the best rows: chosen by the app, a failure moves on by itself */
-    app_play_auto(s, S.type, S.id, S.vid, 0);
-  else
-    app_play(s, S.type, S.id, S.vid, 0);
+    S.kind[i] == R_BEST ? app_play_best(s, S.type, S.id, S.vid) : app_play_auto(s, S.type, S.id, S.vid, 0);
+  else {
+    Stream c = *s;
+    c.picked = 1;
+    app_play(&c, S.type, S.id, S.vid, 0);
+  }
 }
 /* the best pick's details: the row grows into a panel that hugs the stream's own words (every line as the addon wrote
    it, wrapped, nothing cut), on the sheets' glass; a long one scrolls with Up/Down */
