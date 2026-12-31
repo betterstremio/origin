@@ -613,8 +613,9 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   tween_to(&S.x, 0, 0.26f, EASE_CSS_EASEOUT);
   snprintf(S.title, sizeof S.title, "%s", title ? title : "");
   snprintf(S.ep, sizeof S.ep, "%s", epLabel ? epLabel : "");
-  /* minimised and reopened: keep the results (and the focus) instead of asking every addon again */
-  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < 600) {
+  /* minimised and reopened: keep the results (and the focus) instead of asking every addon again. A channel's or a
+     match's change by the minute (a link that has gone, one more as it begins): only for a moment */
+  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < (sb_live_play(type, id, vid) ? 60 : 600)) {
     for (int g = 0; g < S.ng; g++)
       S.groups[g].bestOk = 0; /* (what the TV plays or the settings may have changed since: scored again) */
     if (langs_refresh())
