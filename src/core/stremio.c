@@ -2239,7 +2239,12 @@ typedef struct {
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
+  int answered; /* one of them did, with details or without */
 } MetaReq;
+static int metaSilent;
+int sb_meta_unanswered(void) {
+  return metaSilent;
+}
 static void meta_try(MetaReq *r);
 /* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
    examples answer with) */
@@ -2248,6 +2253,7 @@ static int meta_real(const cJSON *m) {
 }
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
 static void meta_done(MetaReq *r, cJSON *m) {
+  metaSilent = !m && r->nb && !r->answered;
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
   free(r);
@@ -2265,6 +2271,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   if (meta_moved(r))
     return;
   cJSON *j = st == 200 ? net_json(b) : NULL;
+  r->answered |= j || st == 404; /* (an error of the server's own, or a login page of the network, is no answer) */
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
   if (!meta_real(m)) {
@@ -2352,6 +2359,7 @@ static void iptv_prime(const char *type, const char *id) {
 }
 /* the addons that describe this id (above), each asked in turn until one answers */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
+  metaSilent = 0;
   if (iptv_is_id(id)) {
     iptv_prime(type, id);
     cb(sb_meta_cached(type, id), ud);
