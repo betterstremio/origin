@@ -4837,7 +4837,8 @@ static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
-static float ph_ctl_h(void);
+static float ph_ctl_h(float need);
+static float sub_line_h(void);
 static float tray_sub_b(void);
 /* this stream again from its link, at a place */
 static void play_again(double at) {
@@ -9165,11 +9166,12 @@ static void css(void) {
 
   mo_to(&P.prA, P.prompt.k ? 1 : 0, .3f, C_EASE, 0);
   mo_to(&P.prY, P.prompt.k ? 0 : 20, .3f, C_OUT, 0);
-  float ctl = P.osd && form_touch() ? ph_ctl_h() : 0; /* (a phone upright, or a split window: they stand higher) */
-  mo_to(&P.prB, P.osd ? (form_touch() ? fmaxf(200, ctl) : 440) : 104, .3f, C_EASE, 0);
+  int over = P.osd && form_touch(); /* (a phone upright, or a split window: the controls stand higher) */
+  float pill = over ? ph_ctl_h(74) : 0, lines = over ? ph_ctl_h(2 * sub_line_h()) : 0;
+  mo_to(&P.prB, P.osd ? (form_touch() ? fmaxf(200, pill) : 440) : 104, .3f, C_EASE, 0);
   mo_to(&P.subB,
         tr      ? tray_sub_b()
-        : P.osd ? fmaxf(form_touch() ? fmaxf(230, ctl) : 420, sub_rest())
+        : P.osd ? fmaxf(form_touch() ? fmaxf(230, lines) : 420, sub_rest())
         : P.skm ? fmaxf(200, sub_rest())
                 : sub_rest(),
         .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
@@ -10244,6 +10246,9 @@ static const SubStyle *sub_style(void) {
   st.edge = subedge_flags(store_get("subsEdge", "outline"));
   st.op = opacity;
   return &st;
+}
+static float sub_line_h(void) {
+  return sub_style()->px * 1.35f;
 }
 /* subtitles below full opacity: the lines (outline, letters, box) go into one picture, made again only when what is
    shown changes, and that picture is shown see-through. At 100 % (the default) they are drawn straight, as before */
@@ -12556,11 +12561,11 @@ static struct PhGeo {
     int on;
   } row[PH_ROWS];
 } PHG;
-/* how high the controls at the bottom stand, the times over the bar with them (as last drawn) */
-static float ph_ctl_h(void) {
-  if (PHG.H < 290 * PHG.d)
-    return 0; /* (the largest sizes: over the times would be on the Pause button; between them, as ever) */
-  return PHG.H - PHG.timesY + 8 * PHG.d;
+/* how high the controls at the bottom stand, the times over the bar with them (as last drawn): the foot of what is
+   shown over them, "need" high. With the largest sizes there is no such room under the Pause button: then only so high
+   that it stays under that, between the times */
+static float ph_ctl_h(float need) {
+  return fminf(PHG.H - PHG.timesY + 8 * PHG.d, PHG.H - (PHG.pp.y + PHG.pp.h) - need);
 }
 static const float PH_RATES[6] = {
   1, 1.25f, 1.5f, 2, 0.5f, 0.75f
