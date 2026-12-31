@@ -3,6 +3,7 @@
 #include "core/iptv_lists.h"
 #include "core/kidsgate.h"
 #include "core/net.h"
+#include "core/services.h"
 #include "core/stremio.h"
 #include <SDL2/SDL_timer.h>
 #include <stdio.h>
@@ -73,6 +74,30 @@ int app_anime_on(void) {
   return 0;
 }
 
+/* ---- a streaming service: TMDB's pages of twenty, one title in ten without an IMDb id */
+int services_is(const char *url) {
+  return !strncmp(url, "services://", 11);
+}
+void services_catalog(const char *url, ServicesCb cb, void *ud) {
+  const char *k = strstr(url, "skip=");
+  int skip = k ? atoi(k + 5) : 0, n = 0;
+  cJSON *l = cJSON_CreateArray();
+  for (int i = skip + 1; i <= last && n < 20; i++, n++) {
+    if (i % 10 == 0)
+      continue;
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "id", id);
+    cJSON_AddStringToObject(m, "type", "movie");
+    cJSON_AddStringToObject(m, "name", id);
+    cJSON_AddItemToArray(l, m);
+  }
+  asks++;
+  cb(l, n, skip + n < last, ud);
+  cJSON_Delete(l);
+}
+
 /* ---- the gate: one title in `every` is for a child */
 static int kids, every;
 int kg_on(void) {
@@ -130,12 +155,13 @@ static void first(ItemList *l, int cached, void *ud) { /* a row's first titles, 
     snprintf(G.id[G.n++], sizeof G.id[0], "%s", l->items[i].id);
   itemlist_free(l);
 }
+static const char *from = "http://a";
 static int pages(const char *type, int row) {
   CatalogDef d = { 0 };
   int got = 0;
   snprintf(d.type, sizeof d.type, "%s", type);
-  snprintf(d.path, sizeof d.path, "http://a/catalog/%s/top", type);
-  snprintf(d.url, sizeof d.url, "http://a/catalog/%s/top.json", type);
+  snprintf(d.path, sizeof d.path, "%s/catalog/%s/top", from, type);
+  snprintf(d.url, sizeof d.url, "%s/catalog/%s/top.json", from, type);
   memset(&G, 0, sizeof G);
   G.more = 1;
   asks = 0;
@@ -191,6 +217,13 @@ int main(void) {
   last = 30; /* one short page */
   see_all("movie");
   ok("one page", G.n == 30 && asks == 2);
+  from = "services://tmdb";
+  last = 300;
+  every = 3;
+  ok("a streaming service's row, by the age too", pages("movie", 1) == 6);
+  ok("and what follows it", G.n == 90 && !G.dups);
+  from = "http://a";
+  last = 30;
   kids = 0;
   see_all("movie");
   ok("the usual profile after it", G.n == 30 && G.most == 30);

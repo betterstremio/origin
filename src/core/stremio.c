@@ -1823,7 +1823,7 @@ static void on_service(const cJSON *metas, int counted, int more, void *ud) {
     if (r->noAnime)
       exclude_anime(l);
   }
-  r->cb(l, r->page ? more : 0, r->ud);
+  hand_out(l, r->page ? more : 0, 0, 0, r->cb, r->ud); /* (in Kids, every title of it is looked up) */
   free(r);
 }
 static void service_rows(const char *url, const char *type, int noAnime, int page, void (*cb)(ItemList *, int, void *),
