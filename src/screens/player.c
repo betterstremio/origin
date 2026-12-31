@@ -5259,7 +5259,7 @@ static void play_again(double at) {
   snprintf(vid, sizeof vid, "%s", P.vid);
   double delay = P.subDelay; /* (the same file, and the same subtitle by core/trackmem.h) */
   int held = P.live && paused();
-  play_stream(&again, vid, resume_sane(at) ? at : 0);
+  play_stream(&again, vid, resume_sane(at) ? at : at < 0 ? -1 : 0); /* (-1: from the start, whatever is saved) */
   P.heldOn = held;
   P.subDelay = delay;
 }
