@@ -26,6 +26,11 @@ int main(void) {
   T("10 min and over is always the title", nc_is(600, 7200, 0, 0), 0);
   T("half a film", nc_is(3000, 7200, 0, 0), 0);
   T("a few MB for a whole film, 2 min", nc_is(120, 0, 0, 1), 1);
+  T("a few MB for a whole film, 80 s, as before", nc_is(80, 0, 0, 1), 1);
+  T("a cartoon of 7 min, the size of its season given", nc_is(420, 420, 0, 1), 0);
+  T("the same with no runtime", nc_is(420, 0, 0, 1), 0);
+  T("one of 2 min, the size of its season given", nc_is(125, 120, 0, 1), 0);
+  T("2 min 30, played before as 4 min", nc_is(150, 0, 240, 1), 0);
   T("the length not known yet", nc_is(0, 7200, 0, 1), 0);
   printf(bad ? "noticeclip: %d FAILED\n" : "noticeclip: ok\n", bad);
   return bad != 0;
