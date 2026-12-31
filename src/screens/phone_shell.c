@@ -511,6 +511,16 @@ const char *phone_meta(const char *line) {
   }
   return out;
 }
+/* a page's word in the middle of it ("The addon did not answer"): on more lines when it is wider than w; what the
+   lines after the first take comes back */
+float phone_say(const char *t, float cx, float y, float w, int px, int weight) {
+  if (text_width(t, px, weight, 0) <= w) {
+    text_draw(t, cx, y, px, weight, PH_TXT, 0, w, ALIGN_CENTER);
+    return 0;
+  }
+  float lh = px * 1.25f;
+  return (text_draw_wrapped(t, cx, y, w, 3, px, weight, PH_TXT, 0, ALIGN_CENTER, lh) - 1) * lh;
+}
 float phone_button_w(const char *label) {
   return text_width(label, PH_TX_BODY, 700, 0) + 20 + 6 + 2 * 12 + 1;
 }

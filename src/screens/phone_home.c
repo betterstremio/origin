@@ -752,14 +752,15 @@ static void retry_act(int a, int b) {
    the TV; returns the height taken */
 static float offline_draw(int why, int retrying, float y) {
   float tw = SB_W - 2 * PH_M - 16;
-  text_draw(T("No connection"), SB_W / 2, y, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
+  float y0 = y;
+  y += phone_say(T("No connection"), SB_W / 2, y, SB_W - 2 * PH_M, PH_TX_ROW + 5, 700);
   const char *why_s = retrying ? "" : board_offline_reason(why);
   int nl = text_draw_wrapped(why_s, SB_W / 2, y + 36, tw, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
   float by = y + 36 + (nl > 2 ? nl : 2) * text_line_height(PH_TX_BODY) + 16;
   const char *lbl = retrying ? T("Trying again…") : T("Try again");
   float w = fminf(SB_W - 32, text_width(lbl, PH_TX_ROW, 600, 0) + 72);
   phone_button(lbl, retrying ? NULL : "restart", (SB_W - w) / 2, by, w, 44, 1, retry_act, 0, 0);
-  return by + 44 + 24 - y;
+  return by + 44 + 24 - y0;
 }
 static void draw_page(void) {
   Ph *p = cur();
@@ -802,7 +803,7 @@ static void draw_page(void) {
     y = ey + offline_draw(why, retrying, ey);
   } else if (kind == 1 && board_disc_type() == 3 && board_ph_empty(kind)) {
     float ey = y0 + th + 120;
-    text_draw(T("No catalogues yet"), SB_W / 2, ey, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
+    ey += phone_say(T("No catalogues yet"), SB_W / 2, ey, SB_W - 2 * PH_M, PH_TX_ROW + 5, 700);
     const char *hid = board_catalogue_hidden();
     text_draw_wrapped(hid ? hid
                           : T("Addons you install in Stremio or Nuvio show their catalogues here. Collections you "

@@ -89,6 +89,7 @@ void phone_wide(const Item *it, float x, float y, float w,
 /* a card's line of details as text: an anime's (core/anilist.h) keeps its parts apart with a sign that is not drawn.
    Valid until the next call */
 const char *phone_meta(const char *line);
+float phone_say(const char *t, float cx, float y, float w, int px, int weight);
 float phone_button_w(const char *label); /* the least width that shows its label whole, beside an icon */
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b); /* a pill button; its width (w 0: fits) */

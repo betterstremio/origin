@@ -610,7 +610,7 @@ void phone_live_draw(void) {
     else
       list_draw(row, &r, x, w, top, bottom, now);
   } else if (board_live_nothing())
-    text_draw(T("No live channels"), SB_W / 2, top + 100, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
+    phone_say(T("No live channels"), SB_W / 2, top + 100, SB_W - 2 * PH_M, PH_TX_ROW + 5, 700);
   else
     waiting(x, top, w, bottom, list_h());
   bar_draw(has ? &r : NULL);
