@@ -1269,7 +1269,8 @@ static void on_hero_cat(ItemList *l, int cached, void *ud) {
     l->items = NULL;
   }
   itemlist_free(l);
-  hero_stale();
+  if (n || !heroTries) /* (asked again and still nothing: Home stays as it is) */
+    hero_stale();
 }
 /* the hero's titles from the catalogue Settings chose, into b->feat: how many (0: the Top picks) */
 static int hero_cat_fill(Board *b) {
@@ -1315,7 +1316,7 @@ static void rows_retry(Board *b) {
     heroTries++;
     heroFailAt = 0;
     heroCatState = 0;
-    hero_stale();
+    hero_cat_fill(b); /* (asks; Home is made again only when titles come) */
   }
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];

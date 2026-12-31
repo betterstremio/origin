@@ -126,6 +126,13 @@ static void on_whole(ItemList *l, int cached, void *ud) {
     itemlist_free(l);
     l = NULL;
   }
+  if (l && G.p.def.noAnime) { /* (the row it is of leaves anime out) */
+    int n = 0;
+    for (int i = 0; i < l->n; i++)
+      if (!l->items[i].anime)
+        l->items[n++] = l->items[i];
+    l->n = n;
+  }
   on_page(l, 0, ud);
 }
 static void page_ask(void) {

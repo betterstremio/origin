@@ -1703,7 +1703,8 @@ unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, voi
   r->nocache = 1;
   r->cb = cb;
   r->ud = ud;
-  int ms = vid_type(type) ? 25000 : 10000; /* (a video addon looks each search up on the site: 3-15 s) */
+  /* a video addon looks each search up on the site: 3-15 s; a whole catalogue (See All) has the time its row has */
+  int ms = vid_type(type) || n >= 1000 ? 25000 : 10000;
   return bg ? net_get_bg(url, ms, on_catalog, r) : net_get_timeout(url, ms, on_catalog, r);
 }
 void sb_catalog(const CatalogDef *d, void (*cb)(ItemList *, int, void *), void *ud) {
