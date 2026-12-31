@@ -5,6 +5,7 @@
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
 #include "core/loadwatch.h"
+#include "core/dvstream.h"
 #include "core/creditprompt.h"
 #include "core/livewin.h"
 #include "core/postcredits.h"
@@ -622,6 +623,7 @@ static struct {
     VidTrack original[AUDIO_MAX]; /* platform inventory when Matroska metadata is unavailable */
     int dv, copyA, dvTried, dvSeen; /* dv: the Dolby Vision profile sent through the local stream (7 or 5), else 0 */
     int dvOut; /* the profile the local stream signals (0 none) */
+    int dvOnly; /* converted for the picture alone: the TV has this sound's track in the file itself to go back to */
     double dvAt;
     int fellBack; /* the sound couldn't be converted: the original stream plays the TV's own way, no conversion again */
     int prevPick; /* the file track the TV was playing before one picked in Audio was converted, plus one */
@@ -3239,7 +3241,7 @@ static int audio_convert(int ord, int copy, int dv, const char *why) {
   P.dts.hevc = hevc;
   P.dts.convT0 = now_();
   P.dts.dv = dv;
-  P.dts.copyA = copy;
+  P.dts.copyA = P.dts.dvOnly = copy;
   P.dts.outCh = 0;
   P.dts.indexed = P.dts.played = 0;
   P.dts.dvOut = 0;
@@ -3263,7 +3265,7 @@ static int audio_convert(int ord, int copy, int dv, const char *why) {
 /* ---- Dolby Vision profile 7 (Blu-ray remuxes: a base layer, an enhancement layer and the RPU in one track). A TV
    with Dolby Vision shows such a file as HDR10 only; converted here to single-layer profile 8.1 (the enhancement
    layer dropped, each RPU rewritten, the base layer as it is) it shows as Dolby Vision, through the same pipeline from
-   local HLS, with the audio track copied (converted when this TV can't decode it). Only for an http file whose head
+   local HLS, with the audio track copied (DTS and TrueHD converted: core/dvstream.h). Only for an http file whose head
    says profile 7, on a TV with Dolby Vision, with the setting on, and unless this TV has shown that HEVC from local
    HLS fails or that the converted picture still shows as HDR10. Anything that fails plays the file as before.
    A profile 5 picture (web copies, no enhancement layer) goes the same way with its RPU as it is: it has no HDR10
@@ -3309,8 +3311,11 @@ static int dv7_convert(const AudioTracks *a, int ord, const char *why) {
     return 0;
   P.dts.dvTried = 1;
   int kind = aud_kind(a->file[ord].codec);
-  int copy = !aud_convert_needed(kind) && aud_copyable(a->file[ord].codec);
-  return (copy || dts_allowed(kind)) && audio_convert(ord, copy, dv, why);
+  int sound = dvs_sound(kind, aud_copyable(a->file[ord].codec), dts_allowed(kind));
+  if (sound == DVS_NO || !audio_convert(ord, sound == DVS_COPY, dv, why))
+    return 0;
+  P.dts.dvOnly = !aud_convert_needed(kind);
+  return 1;
 }
 /* A stream whose text says Dolby Vision from a Blu-ray (a remux, FEL / MEL) on a TV with Dolby Vision: the first load
    waits for the file's head (a moment), so a profile 7 picture starts converted instead of switching after a second */
@@ -3367,7 +3372,7 @@ static void dts_fallback_native_note(int reload, double at, const char *why, con
   hls_conv_stop(); /* (a converter's late answer is dropped with it) */
   P.dts.conv = 0;
   P.dts.dv = 0;
-  P.dts.copyA = 0;
+  P.dts.copyA = P.dts.dvOnly = 0;
   P.dts.nativeOrd = 0;
   P.dts.deferUntil = 0;
   P.dts.fellBack = 1;
@@ -3451,7 +3456,11 @@ static void audio_file_select(int ord) {
     return;
   }
   if (P.dts.conv) {
-    if (aud_copyable(a.file[ord].codec) && audio_convert(ord, 1, P.dts.dv, "selected in Audio")) {
+    int can = aud_copyable(a.file[ord].codec);
+    /* (#81's one stream isn't HLS: any sound the TV decodes goes in as it is) */
+    int sound = P.r81.on ? (can ? DVS_COPY : DVS_NO) : dvs_sound(kind, can, P.dts.dv && dts_allowed(kind));
+    if (sound != DVS_NO && audio_convert(ord, sound == DVS_COPY, P.dts.dv, "selected in Audio")) {
+      P.dts.dvOnly = 1; /* (a sound that needs converting was taken above) */
       tm_note_audio(lang, name);
       sound_changed();
       return;
@@ -3548,7 +3557,7 @@ static void dts_conv_tick(void) {
     }
     if (st < 0) {
       fprintf(stderr, "[dts] audio track %d: %s\n", P.dts.convOrd, why);
-      if (P.dts.copyA) {
+      if (P.dts.dvOnly) {
         audio_restore_native(P.dts.convOrd, P.dts.convAt);
       } else if (P.dts.dv == 7) { /* (profile 5 has no such retry: the stream would be the same) */
         P.dts.dv = 0;
@@ -3621,7 +3630,7 @@ static void dts_conv_tick(void) {
              Vision, "none" too, it brings nothing on this TV) */
           if (P.dts.dv == 5 ? P.dts.dvOut == 5 : (yes || strcasestr(h, "hdr")))
             best_learn(dv_lesson(P.dts.dv), yes);
-          if (!yes && P.dts.dv == 5 && P.dts.copyA) /* (nothing gained: the original plays on from here; with the
+          if (!yes && P.dts.dv == 5 && P.dts.dvOnly) /* (nothing gained: the original plays on from here; with the
                                                        sound converted the stream stays, the sound needs it) */
             audio_restore_native(P.dts.convOrd, audio_position());
         } else if (now_() - P.dts.dvAt >= 15)
@@ -3639,6 +3648,16 @@ static int hls_video_refused(const char *why, int videoErr) {
          (tv_code(why, 201, 201) || (P.dts.dv == 5 ? strcasestr(why, "video codec or format not supported") != NULL
                                                    : (strstr(why, "Codec") || strstr(why, "codec"))));
 }
+/* The last converted profile 7 film with no picture (core/dvstream.h), kept over a restart: a TV that gives no reason
+   would wait at one such film in every evening otherwise */
+static DvsFails dv7Fails;
+static void dv7_fails_get(void) {
+  snprintf(dv7Fails.id, sizeof dv7Fails.id, "%s", store_get("dv7Failed", ""));
+}
+static void dv7_fails_put(void) {
+  if (strcmp(store_get("dv7Failed", ""), dv7Fails.id))
+    store_set("dv7Failed", dv7Fails.id);
+}
 static void dts_conv_failed(const char *why, int videoErr) {
   if (P.r81.on) { /* (#81: no retry, no original stream) */
     r81_fail(why);
@@ -3646,14 +3665,19 @@ static void dts_conv_failed(const char *why, int videoErr) {
   }
   fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, log_player_message(why));
   double at = audio_position();
-  if (P.dts.dv == 7)
-    best_learn("dv81Hls", 0);
+  if (P.dts.dv == 7) {
+    dv7_fails_get();
+    if (dvs_refused(&dv7Fails, P.vid[0] ? P.vid : P.id, P.dts.played, hls_video_refused(why, videoErr),
+                    best_learned("dv81Hls") == 1))
+      best_learn("dv81Hls", 0);
+    dv7_fails_put();
+  }
   /* (profile 5 only when the TV refused the picture before any: a sound refused, another error or a timeout is this
      film's trouble, not the TV's) */
   else if (P.dts.dv == 5 && P.dts.dvOut == 5 && !P.dts.played && hls_video_refused(why, videoErr) &&
            best_learned("dv5Hls") != 1)
     best_learn("dv5Hls", 0);
-  if (P.dts.copyA) {
+  if (P.dts.dvOnly) {
     audio_restore_native(P.dts.convOrd, at);
     return;
   }
@@ -3691,14 +3715,14 @@ static int audio_plays_natively_somewhere(void) {
 }
 /* The converted stream keeps running the TV's player out of film (core/stallwatch.h): the converter, or the link it
    reads, cannot keep up with this file (a UHD remux on a TV's processor). The original stream is what the TV's own
-   player reads from the link itself, as any other app does. When the sound was only copied (Dolby Vision 7 was the
-   reason for converting) the same track plays from the original; when it was converted (DTS / TrueHD) another track the
-   TV plays is chosen once the original is up, if the file has one. With none the conversion goes on: a film with no
-   sound is not better than one that waits. Once per playback. 1: went back to the original */
+   player reads from the link itself, as any other app does. When the picture was the only reason for
+   converting (Dolby Vision 7) the same track plays from the original; when it was converted (DTS / TrueHD) another
+   track the TV plays is chosen once the original is up, if the file has one. With none the conversion goes on: a film
+   with no sound is not better than one that waits. Once per playback. 1: went back to the original */
 static int dts_stall_giveup(void) {
   double at = audio_position();
   const StallWatch *w = &P.dts.sw;
-  int can = P.dts.dv != 5 && (P.dts.copyA || audio_plays_natively_somewhere()); /* (profile 5 has no picture to fall
+  int can = P.dts.dv != 5 && (P.dts.dvOnly || audio_plays_natively_somewhere()); /* (profile 5 has no picture to fall
                                                                                       back on: wrong colours) */
   fprintf(stderr, "[dts] the converted stream stalls: %.0f s of %.0f s watched buffering, %d time(s); %s\n", w->bufS,
           w->bufS + w->playS, w->nStalls,
@@ -3707,7 +3731,7 @@ static int dts_stall_giveup(void) {
                           : "no other sound the TV plays: converting on");
   if (!can)
     return 0;
-  if (P.dts.copyA) {
+  if (P.dts.dvOnly) {
     toast(T("This film stalled when converted: playing the original stream"), 6000, NULL);
     audio_restore_native(P.dts.convOrd, at);
   } else
@@ -7414,7 +7438,7 @@ static void r81_fail(const char *why) {
   hls_conv_stop();
   P.r81.on = P.r81.armed = P.r81.holding = 0;
   P.dts.conv = 0;
-  P.dts.copyA = 0;
+  P.dts.copyA = P.dts.dvOnly = 0;
   P.dts.dv = 0;
   P.dts.fellBack = 1; /* (nothing converts again in this film) */
   P.loadAt = P.r81.target; /* (the saved place stays) */
@@ -9661,6 +9685,10 @@ void player_tick(float dt) {
   }
   if (P.dts.conv == 2 && video_live())
     P.dts.played = 1; /* (each frame: a picture that ran, however briefly, says the TV plays it) */
+  if (P.dts.conv == 2 && P.dts.dv == 7 && P.dts.played) { /* (each frame: written once) */
+    dvs_played(&dv7Fails);
+    dv7_fails_put();
+  }
   if (P.dts.conv == 2 && !P.failed && !P.r81.on && !P.dts.fellBack &&
       sw_tick(&P.dts.sw, now_(), vs == VID_BUFFERING,
               P.seekT >= 0 || paused() || video_settling() || !video_live() || !P.live) &&
