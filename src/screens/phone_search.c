@@ -49,6 +49,8 @@ static void clear_act(int a, int b) {
   (void)a;
   (void)b;
   search_set_query("");
+  if (SDL_IsTextInputActive())
+    plat_keyboard_emptied(KB_SEARCH);
   kb(1);
   scroller_set(&Q.page, 0);
 }

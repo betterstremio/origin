@@ -34,7 +34,7 @@ static inline int plat_keyboard_shown(void) {
 }
 #endif
 /* the kind of field the system keyboard types: its keys (an @ for an e-mail) and its Return key's name */
-enum { KB_TEXT, KB_SEARCH, KB_EMAIL, KB_NAME, KB_SECRET };
+enum { KB_TEXT, KB_SEARCH, KB_EMAIL, KB_NAME, KB_SECRET, KB_EMPTIED = 100 };
 /* Before the system keyboard opens (SDL_StartTextInput), or as it moves to another field: the text the field holds now,
    so that the keyboard shows it and edits it, not what an earlier field left there, and its kind. KB_SECRET gives the
    keyboard nothing to show or learn. Only where SB_UIKIT_KEYBOARD is set (iOS, tvOS: SDL's one hidden UITextField
@@ -48,6 +48,14 @@ static inline void plat_keyboard_field(const char *text, int kind) {
   (void)kind;
 }
 #endif
+/* the field being typed in was emptied by the app (a Clear button): without this the keyboard's word goes on, and what
+   is typed next is corrected and completed as the rest of a word that is gone */
+static inline void plat_keyboard_emptied(int kind) {
+#if SB_KEYBOARD_KINDS
+  kind = KB_EMPTIED; /* (the same field: it is only told to start again) */
+#endif
+  plat_keyboard_field("", kind);
+}
 #if SB_UIKIT_KEYBOARD
 /* a password typed in the system's own secure field, in a dialog of its own (the dialog's title, the password so far,
    its two buttons' words): 1 when it is up. plat_secret_poll then says 2 while it is, 1 with the text in out when Done
