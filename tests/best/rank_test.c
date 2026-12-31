@@ -57,6 +57,8 @@ static int pick(const char *rank, const char *list, const char *lang, Stream *st
 }
 /* the same with the preferences: ceiling (p), ticked source types (BEST_Q_*, 0 all) and stream type (0 both, 1 debrid,
    2 p2p) */
+static int maxGB; /* the largest file, for pickp */
+static const char *avoid = ""; /* and the words to avoid */
 static int pickp(const char *rank, const char *list, Stream *st, int n, int res, unsigned qmask, int stype) {
   const Stream *ptr[8];
   for (int i = 0; i < n; i++)
@@ -66,6 +68,8 @@ static int pickp(const char *rank, const char *list, Stream *st, int n, int res,
   o.res = res;
   o.qmask = qmask;
   o.stype = stype;
+  o.maxGB = maxGB;
+  snprintf(o.avoid, sizeof o.avoid, "%s", avoid);
   BestLangs L = { "", "", "" };
   BestRate r;
   const Stream *b = best_pick_o(ptr, n, durMin, tvc, lineMbps, &r, &L, &o);
@@ -345,6 +349,67 @@ int main(void) {
                                    !strcmp(best_source_of("x 1080p BDRip"), "Blu-ray") &&
                                    !strcmp(best_source_of("WEB-DL"), "WEB") && !strcmp(best_source_of("HDTV x264"), "HDTV") &&
                                    !strcmp(best_source_of("Movie 1080p"), ""), 1);
+  }
+  {
+    /* the largest file: one over it is only played when nothing else is found, and then the smallest */
+    Stream ls[4] = { mk("A", "Movie 2160p REMUX", 60, 0), mk("B", "Movie 2160p WEB-DL", 18, 0),
+                     mk("C", "Movie 1080p WEB-DL", 8, 0), mk("D", "Movie 720p WEB-DL", 0, 0) };
+    const char *const ways[] = { "picture", "lang", "custom" };
+    for (int w = 0; w < 3; w++) {
+      maxGB = 0;
+      want("size: no limit", pickp(ways[w], "res", ls, 4, 0, 0, 0) <= 1, 1);
+      maxGB = 20;
+      want("size: up to 20 GB", pickp(ways[w], "res", ls, 4, 0, 0, 0), 1);
+      maxGB = 10;
+      want("size: up to 10 GB", pickp(ways[w], "res", ls, 4, 0, 0, 0), 2);
+      maxGB = 4;
+      want("size: up to 4 GB, one names no size", pickp(ways[w], "res", ls, 4, 0, 0, 0), 3);
+      want("size: all of them over it, the smallest", pickp(ways[w], "res", ls, 3, 0, 0, 0), 2);
+    }
+    maxGB = 0;
+  }
+  {
+    /* the words to avoid: whole ones, in any case and with any separator; one that has them only when all do */
+    Stream ws[3] = { mk("Addon A", "Movie.2160p.WEB-DL.x265-ABC", 18, 0),
+                     mk("Addon B", "Movie 1080p WEB-DL [x264]", 8, 0), mk("Addon C", "Movie 720p HDTV", 2, 0) };
+    static const struct {
+      const char *words;
+      int is;
+    } W[] = { { "", 0 },
+              { "X265", 1 },
+              { "x26", 0 },
+              { "x265 abc", 1 },
+              { " x265-abc ,", 1 },
+              { ",, ,", 0 },
+              { "x265,x264", 2 },
+              { "x265, web dl", 2 },
+              { "movie", 0 },
+              { "x265, x264, hdtv", 0 },
+              { "addon a", 1 },
+              { "abc movie", 0 },
+              { "x265\xd8\x8c x264", 2 },
+              { "x265\xe3\x80\x81x264", 2 },
+              { "x265\xef\xbc\x8cx264; hevc", 2 } };
+    const char *const ways[] = { "picture", "lang", "custom" };
+    for (int w = 0; w < 3; w++)
+      for (size_t i = 0; i < sizeof W / sizeof *W; i++) {
+        avoid = W[i].words;
+        want(W[i].words, pickp(ways[w], "res", ws, 3, 0, 0, 0), W[i].is);
+      }
+    lineMbps = 20; /* the line carries the 1080p one only: the other is still better than one to avoid */
+    avoid = "x264, hdtv";
+    want("avoid: before the line's speed", pickp("picture", "", ws, 3, 0, 0, 0), 0);
+    lineMbps = 500;
+    avoid = "";
+    BestOrder so;
+    best_order_for("picture", "", &so);
+    snprintf(so.avoid, sizeof so.avoid, "x265");
+    best_set_order(&so);
+    BestRate r;
+    BestLangs L = { "", "", "" };
+    want("avoid: never the early pick",
+         best_rate(&ws[0], tvc, lineMbps, 100, &r) && !best_pick_is_ideal(&r, tvc, lineMbps, &L), 1);
+    best_set_order(NULL);
   }
   {
     /* stream type */
