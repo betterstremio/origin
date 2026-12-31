@@ -2447,7 +2447,7 @@ static int auto_sub_in(const char *want) {
     for (int i = 0; P.downloadKey && i < P.nAdx; i++) /* (one that is on the device is not kept waiting for others) */
       if (P.adx[i].from == SUB_STREAM && auto_candidate(&P.adx[i], w)) {
         auto_external(2, &P.adx[i], "kept beside the download");
-        return;
+        return 1;
       }
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return 1;
