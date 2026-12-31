@@ -6,7 +6,7 @@
 
 #define RQ_KEY "recentSearches"
 #define RQ_MAX 5
-#define RQ_CAP 41 /* with its 0: as long as the search box takes */
+#define RQ_CAP 128 /* with its 0: what a suggestion has room for */
 /* the list with q first: the same words (any case) are there once, the oldest go. list may be NULL, and is not changed.
    NULL when there is nothing to keep (q is blank) or no memory */
 cJSON *rq_with(const cJSON *list, const char *q);

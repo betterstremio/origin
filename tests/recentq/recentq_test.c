@@ -45,16 +45,24 @@ int main(void) {
   CHECK(!strcmp(w, "nolan"), "the words typed, when they are not");
   rq_words("dune", "", 1, w);
   CHECK(!strcmp(w, "dune"), "the words typed, for a title without a name");
-  rq_words("strange", "Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb", 1, w);
-  CHECK(!strcmp(w, "Dr. Strangelove or: How I Learned to"), "a long name ends after a whole word");
-  rq_words("x", "0123456789012345678901234567890123456789", 1, w);
-  CHECK(strlen(w) == 40, "40 bytes fit whole");
+  rq_words("strange",
+           "Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb, the whole of it, in the longest cut "
+           "that was ever shown to anybody",
+           1, w);
+  CHECK(!strcmp(w, "Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb, the whole of it, in the "
+                   "longest cut that was ever shown"),
+        "a long name ends after a whole word");
+#define D40 "0123456789012345678901234567890123456789"
+  rq_words("x", D40 D40 D40 "0123456", 1, w);
+  CHECK(strlen(w) == 127, "127 bytes fit whole");
   rq_words("x",
+           D40 D40
+           "0123456"
            "\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0"
            "\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0\xd0\xb0"
            "a\xd0\xb0\xd0\xb0",
            1, w);
-  CHECK(strlen(w) == 39, "a long single word ends after a whole character");
+  CHECK(strlen(w) == 126, "a long single word ends after a whole character");
 
   cJSON *odd = cJSON_Parse("[1, null, \"  \", \"ok\", {\"a\":1}]");
   CHECK(rq_read(odd, got) == 1 && !strcmp(got[0], "ok"), "entries that are no words are passed over");

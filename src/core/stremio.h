@@ -33,8 +33,9 @@ typedef struct {
 
 /* url: the first page as asked (also the cache's name); path: the address before the extra part, extra: what the
    first page is asked with (a required property's first option, or none), skip: the catalog takes "skip" (pages) */
+#define DEF_EXTRA_MAX 560 /* a search of 160 bytes, each one written as %XX, and what goes with it */
 typedef struct CatalogDef {
-  char title[96], type[16], url[ADDON_URL_MAX + 256], key[48], path[ADDON_URL_MAX], extra[200];
+  char title[96], type[16], url[ADDON_URL_MAX + DEF_EXTRA_MAX + 16], key[48], path[ADDON_URL_MAX], extra[DEF_EXTRA_MAX];
   int skip, noAnime;
   int video; /* a catalogue of videos or their channels (core/videos.h) */
 } CatalogDef;

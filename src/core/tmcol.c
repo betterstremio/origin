@@ -92,7 +92,7 @@ static void on_search(int st, const unsigned char *body, size_t len, void *ud) {
   free(r);
 }
 unsigned tmcol_search(const char *query, const char *lang, TmcolCb cb, void *ud) {
-  char q[160], lg[16], path[300];
+  char q[260], lg[16], path[400];
   enc(query ? query : "", q, sizeof q);
   lang_arg(lang, lg, sizeof lg);
   snprintf(path, sizeof path, "/search/collection?query=%s&language=%s&include_adult=false", q, lg);

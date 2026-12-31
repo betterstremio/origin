@@ -9,6 +9,7 @@
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include "ui/tedit.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +38,7 @@
    the session (not across restarts) */
 static int liveOnly; /* SEARCH_LIVE, or SEARCH_VIDEOS: the same page over the Videos tab's catalogues; 0 everything */
 static int chipScope = SEARCH_LIVE; /* which of the two the chip turns on: the one Search was last opened from */
-static unsigned channelSearchSerial;
+static unsigned askedOf; /* scope_sig() when the catalogs were asked */
 #define LV_W 360.0f
 #define LV_H 202.5f
 #define LV_PX 388.0f /* a tile and the space beside it */
@@ -85,6 +86,8 @@ const char *search_scope_none(void) {
 static int chip_shown(void) {
   return liveOnly || scope_there(SEARCH_LIVE) || scope_there(SEARCH_VIDEOS);
 }
+#define Q_MAX 160 /* bytes: 80 letters of Cyrillic, Greek or Arabic, 53 of Chinese or Hindi */
+#define Q_CAP (Q_MAX + 8)
 enum { QUERY_FIELD = 3, LIVE_CHIP = 4, RETRY = 5 };
 enum {
   FAIL_NONE,
@@ -96,7 +99,7 @@ enum {
 static struct {
   int zone; /* 0 keyboard, 1 suggestions, 2 results, 3 native input field, 4 the Live TV chip, 5 Try again */
   int kr, kc, si, ri;
-  char q[48];
+  char q[Q_CAP];
   unsigned tok;
   int built;
   ItemList items;
@@ -130,7 +133,7 @@ static struct {
   int hold; /* a phone: its results are scrolled or touched */
   unsigned reqSug, reqCol,
       reqCat[NCAT]; /* the requests out for the query asked (dropped from their queues when a newer one is asked) */
-  char askedQ[48]; /* the query those answers are for */
+  char askedQ[Q_CAP]; /* the query those answers are for */
   int catGone; /* its catalogs were asked (until then it is not whole) */
   int catCine[NCAT]; /* the catalog is Cinemeta's (English): the same title from another addon is shown as that one has
                         it */
@@ -285,12 +288,12 @@ static void live(void);
 /* ---- the searches of this session, kept in memory: Backspace and a query typed again show their results at once ----
  */
 typedef struct {
-  char q[48];
+  char q[Q_CAP];
   Item *items;
   int n;
   char sug[6][128];
   int nsug;
-  unsigned storeSerial;
+  unsigned of; /* scope_sig() */
   double at;
 } SMem;
 static SMem smem[12];
@@ -307,6 +310,27 @@ static void q_key(const char *q, char *out, size_t cap) { /* trimmed, lower case
     n--;
   out[n > n0 ? n : 0] = 0;
 }
+/* the catalogs a search asks now, in one number: answers are of use while it is the same */
+static unsigned scope_sig(void) {
+  static unsigned seen, sig;
+  static int of = -1;
+  if (of == liveOnly && seen == store_serial())
+    return sig;
+  CatalogDef *d = malloc(NCAT * sizeof *d);
+  if (!d)
+    return sig;
+  int n = sb_search_defs_chosen("a", d, NCAT, liveOnly);
+  sig = 5381 + (unsigned)liveOnly;
+  sig = sig * 33 + (unsigned)atoi(store_get("nvProfile", "0")); /* (a profile's answers are its own) */
+  sig = sig * 33 + (unsigned)atoi(store_get("spProfile", "0"));
+  for (int i = 0; i < n; i++)
+    for (const char *p = d[i].path; *p; p++)
+      sig = sig * 33 + (unsigned char)*p;
+  free(d);
+  of = liveOnly;
+  seen = store_serial();
+  return sig;
+}
 static void smem_drop(SMem *m) {
   free(m->items);
   memset(m, 0, sizeof *m);
@@ -317,9 +341,9 @@ static void smem_put(const char *q, const ItemList *l) {
     smemN = mb > 0 && mb < 1200 ? 6 : 12; /* (a Firestick keeps fewer) */
     smemItems = smemN == 6 ? 200 : 800;
   }
-  char k[48];
+  char k[Q_CAP];
   q_key(q, k, sizeof k);
-  if (!*k || !l->n || l->n > smemItems || (liveOnly && channelSearchSerial != store_serial()))
+  if (!*k || !l->n || l->n > smemItems || askedOf != scope_sig())
     return;
   int at = 0;
   for (int i = 0; i < smemN; i++) {
@@ -351,17 +375,19 @@ static void smem_put(const char *q, const ItemList *l) {
   snprintf(m->q, sizeof m->q, "%s", k);
   memcpy(m->sug, S.sug, sizeof m->sug);
   m->nsug = S.nsug;
-  m->storeSerial = liveOnly ? channelSearchSerial : 0;
+  m->of = askedOf;
   m->at = app_now();
+  for (int c = 0; c < S.ncat; c++)
+    if (S.catFail[c])
+      m->at = app_now() - 540; /* (one gave no answer: asked again a minute from now, not ten) */
 }
 static const SMem *smem_get(const char *q) {
-  char k[48];
+  char k[Q_CAP];
   q_key(q, k, sizeof k);
   if (!*k)
     return NULL;
   for (int i = 0; i < 12; i++)
-    if (smem[i].items && !strcmp(smem[i].q, k) && app_now() - smem[i].at < 600 &&
-        (!liveOnly || smem[i].storeSerial == store_serial()))
+    if (smem[i].items && !strcmp(smem[i].q, k) && app_now() - smem[i].at < 600 && smem[i].of == scope_sig())
       return &smem[i];
   return NULL;
 } /* (10 minutes) */
@@ -459,7 +485,7 @@ static int from_memory(void) {
   S.items.n = m->n;
   posters_resolve();
   if (liveOnly)
-    channelSearchSerial = m->storeSerial;
+    askedOf = m->of;
   memcpy(S.sug, m->sug, sizeof S.sug);
   S.nsug = m->nsug;
   snprintf(S.askedQ, sizeof S.askedQ, "%s", S.q);
@@ -483,7 +509,7 @@ static size_t query_prefix(const char *text, size_t limit) {
   return len;
 }
 static void copy_query(const char *query) {
-  size_t len = query_prefix(query, 40);
+  size_t len = query_prefix(query, Q_MAX);
   memmove(S.q, query, len);
   S.q[len] = 0;
   if (S.recent)
@@ -511,7 +537,8 @@ static void set_q(const char *q) {
   qLogged = 0;
   if (from_memory())
     return;
-  if (liveOnly && channelSearchSerial != store_serial()) {
+  if (askedOf != scope_sig()) { /* (an addon came, went or was switched since) */
+    askedOf = scope_sig();
     drop_asked();
     itemlist_clear(&S.items);
     S.nsug = 0;
@@ -523,16 +550,16 @@ static void set_q(const char *q) {
   S.catPending = 0;
 } /* (live() asks for the catalogs again) */
 static void type_key(int ki) {
-  char q[64];
+  char q[Q_CAP];
   snprintf(q, sizeof q, "%s", S.q);
   size_t n = strlen(q);
   if (ki < NK) {
     char k[8];
     key_text(ki, 0, k, sizeof k);
-    if (n + strlen(k) <= 40)
+    if (n + strlen(k) <= Q_MAX)
       snprintf(q + n, sizeof q - n, "%s", k);
   } else if (ki == NK) {
-    if (n && n < 40 && q[n - 1] != ' ') {
+    if (n && n < Q_MAX && q[n - 1] != ' ') {
       q[n] = ' ';
       q[n + 1] = 0;
     }
@@ -595,7 +622,7 @@ static void submit_query(void) {
 
 /* Select All picks the whole query (the arrows here move over the keys, so there is no caret): the next typed text or
    Backspace replaces it, Copy and Cut take it. It holds only while the query is as it was when it was picked */
-static char qSelQ[64];
+static char qSelQ[Q_CAP];
 static int qSel;
 static int sel_on(void) {
   return qSel && S.q[0] && !strcmp(qSelQ, S.q);
@@ -611,9 +638,9 @@ static void text_in(const char *s) {
     kbTyped = 1;
     return;
   }
-  char q[64];
+  char q[Q_CAP];
   size_t n = sel_on() ? 0 : strlen(S.q), m = 0;
-  while (m < 40 - n && (unsigned char)s[m] >= ' ')
+  while (m < Q_MAX - n && (unsigned char)s[m] >= ' ')
     m++;
   m = query_prefix(s, m);
   if (!m)
@@ -647,7 +674,7 @@ static int edit(int cmd) {
   case TE_PASTE: {
     if (!tedit_clipboard(c, sizeof c))
       return 1;
-    size_t room = sel_on() ? 40 : 40 - strlen(S.q), m = strlen(c);
+    size_t room = sel_on() ? Q_MAX : Q_MAX - strlen(S.q), m = strlen(c);
     if (m > room) { /* what fits, whole characters */
       m = room;
       while (m && ((unsigned char)c[m] & 0xc0) == 0x80)
@@ -673,7 +700,7 @@ static int edit(int cmd) {
       text_in("\b");
       return 1;
     }
-    char q[64];
+    char q[Q_CAP];
     snprintf(q, sizeof q, "%s", S.q);
     size_t n = strlen(q);
     while (n && q[n - 1] == ' ')
@@ -716,26 +743,29 @@ static int same_title(const Item *a, const Item *b) {
          (!strcmp(a->type, b->type) && !strcasecmp(a->name, b->name) && !strncmp(a->metaLine, b->metaLine, 4));
 }
 /* a notice an addon sends as a result (its search failing, a missing key): not a title. Its id says so, or a name
-   saying so on an id that is no title's */
+   saying so on an id that is no title's, when it is all the addon answered (alone). Whole words: "Terror" is no error
+ */
 static int has_word(const char *s, const char *const *w, int n) { /* w lower-case */
   for (int i = 0; i < n; i++) {
     size_t L = strlen(w[i]);
     for (const char *p = s; *p; p++)
-      if (!strncasecmp(p, w[i], L))
+      if (!strncasecmp(p, w[i], L) && !isalpha((unsigned char)p[L]) && (p == s || !isalpha((unsigned char)p[-1])))
         return 1;
   }
   return 0;
 }
-static int notice_item(const Item *it) {
+static int notice_item(const Item *it, int alone) {
   static const char *const ID[] = { "error", "unavailable", "notice", "placeholder", "failed" },
                            *NM[] = { "unavailable", "error", "failed", "api key", "not configured", "try again" };
   static const char *const TP[] = { "tt", "tmdb:", "tvdb:", "kitsu:", "mal:", "anilist:", "anidb:", "imdb" };
+  if (it->video || tmcol_is(it))
+    return 0;
   if (has_word(it->id, ID, 5))
     return 1;
   for (int i = 0; i < 8; i++)
     if (!strncmp(it->id, TP[i], strlen(TP[i])) && (i || (it->id[2] >= '0' && it->id[2] <= '9')))
       return 0;
-  return has_word(it->name, NM, 6);
+  return alone && has_word(it->name, NM, 6);
 }
 /* the results being put together: each with what makes it the same title as another (same_title), as two numbers, so
    that hundreds of them are compared quickly */
@@ -760,8 +790,8 @@ static MKey mix_key(const Item *it, int cine) {
     k.name = k.name * 33 + (unsigned char)it->metaLine[i];
   return k;
 }
-static void mix_add(Mix *m, const Item *it, int cine) {
-  if (!it->id[0] || (!tmcol_is(it) && notice_item(it)))
+static void mix_add(Mix *m, const Item *it, int cine, int alone) { /* alone: all its addon answered */
+  if (!it->id[0] || notice_item(it, alone))
     return;
   MKey k = mix_key(it, cine);
   for (int d = 0; d < m->n; d++)
@@ -798,13 +828,13 @@ static ItemList mix_answers(int keep) {
     m.k[m.n] = mix_key(&m.it[m.n], 0);
   }
   for (int i = 0; i < S.col.n; i++)
-    mix_add(&m, &S.col.items[i], 0); /* a collection card goes first; the titles stay as they were */
+    mix_add(&m, &S.col.items[i], 0, 0); /* a collection card goes first; the titles stay as they were */
   for (int i = 0; i < S.top.n; i++)
-    mix_add(&m, &S.top.items[i], 0);
+    mix_add(&m, &S.top.items[i], 0, 0);
   for (int j = 0; j < most; j++)
     for (int c = 0; c < S.ncat; c++)
       if (j < S.cat[c].n)
-        mix_add(&m, &S.cat[c].items[j], S.catCine[c]); /* the catalogs take turns */
+        mix_add(&m, &S.cat[c].items[j], S.catCine[c], S.cat[c].n == 1); /* the catalogs take turns */
   if (strcmp(S.askedQ, S.q)) {
     int k = keep;
     for (int i = keep; i < m.n; i++)
@@ -950,7 +980,7 @@ static void on_cat(ItemList *l, int cached, void *ud) {
   if (!S.catFail[c]) {
     int k = 0;
     for (int i = 0; i < l->n; i++)
-      if (!notice_item(&l->items[i]))
+      if (!notice_item(&l->items[i], l->n == 1))
         k++;
       else
         fprintf(stderr, "[search] catalog %d sent a notice, left out: %s (%s)\n", c, l->items[i].name, l->items[i].id);
@@ -984,7 +1014,7 @@ static void urlenc(const char *s, char *out, size_t cap) {
   out[o] = 0;
 }
 static void live(void) {
-  char q[48];
+  char q[Q_CAP];
   snprintf(q, sizeof q, "%s", S.q);
   char *e = q + strlen(q);
   while (e > q && e[-1] == ' ')
@@ -1041,7 +1071,7 @@ static void live(void) {
   S.catPending = 1; /* (cat_go at once when the query came whole: a suggestion, the phone, Enter) */
 }
 static void cat_go(void) {
-  char q[48];
+  char q[Q_CAP];
   snprintf(q, sizeof q, "%s", S.askedQ);
   char *e = q + strlen(q);
   while (e > q && e[-1] == ' ')
@@ -1056,7 +1086,7 @@ static void cat_go(void) {
     merge();
     return;
   }
-  channelSearchSerial = store_serial();
+  askedOf = scope_sig();
   int n = sb_search_defs_chosen(p, defs, NCAT, liveOnly);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
     free(defs);
@@ -1066,7 +1096,7 @@ static void cat_go(void) {
     return;
   }
   if (!n && !sb_search_defs_type(p, defs, 1, 0)) {
-    char enc[200];
+    char enc[Q_MAX * 3 + 1];
     urlenc(p, enc, sizeof enc);
     const char *ty[2] = { "movie", "series" }; /* no installed catalog searches: Cinemeta's */
     for (int i = 0; i < 2; i++) {
@@ -1127,7 +1157,7 @@ static void phone_tick(void) {
   if (!S.qrOk || now - S.typedAt < 0.1)
     return;
   S.typedAt = now; /* (a lock and a number: cheap. Every 2 s, as it was, a phone's search started up to 2 s late) */
-  char t[96];
+  char t[Q_CAP];
   int sq = httpd_typed(S.seqKnown ? S.seq : 0, t, sizeof t);
   if (!S.seqKnown) {
     S.seqKnown = 1;
@@ -1200,7 +1230,7 @@ static void warm_hosts(void) {
 static void enter(const void *p) {
   (void)p;
   warm_hosts();
-  if (liveOnly && channelSearchSerial != store_serial())
+  if (S.q[0] && askedOf != scope_sig())
     set_q(S.q);
   recent_show(); /* (another profile's, or one more since) */
   S.zone = (S.zone == 2 && S.items.n) ? 2 : query_is_field() ? QUERY_FIELD : 0;
@@ -1611,6 +1641,21 @@ static void query_clear(int a, int b) {
   query_focus(a, b);
   type_key(NK + 2);
 }
+/* the words as the box shows them: their end, where one types, when they are longer than it */
+static const char *query_shown(float room) {
+  static char of[Q_CAP], out[Q_CAP + 4];
+  if (out[0] && !strcmp(of, S.q))
+    return out;
+  snprintf(of, sizeof of, "%s", S.q);
+  snprintf(out, sizeof out, "%s", S.q);
+  for (const char *p = S.q; *p && text_width(out, 32, 600, 0) > room;) {
+    p++;
+    while (((unsigned char)*p & 0xc0) == 0x80)
+      p++;
+    snprintf(out, sizeof out, "\xe2\x80\xa6%s", p);
+  }
+  return out;
+}
 static void draw(void) {
   int rtl = app_rtl();
   float ia = ease_apply(EASE_CSS_EASE, timer_x(&S.in)), iy = 22 * (1 - ia);
@@ -1640,7 +1685,8 @@ static void draw(void) {
     gfx_rect(tx, qy + 20, sw < 552 - 120 ? sw : 552 - 120, 36, col_alpha(ACC | 0xff000000u, 0.4f));
   }
   if (S.q[0])
-    cw = text_draw(S.q, tx, qy + (76 - th) / 2, 32, 600, WHITE_A(255), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+    cw = text_draw(query_shown(552 - 120), tx, qy + (76 - th) / 2, 32, 600, WHITE_A(255), 0, 552 - 120,
+                   rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   else
     text_draw(liveOnly ? search_scope_hint() : T("Search films and series"), rtl ? tx - 14 : tx + 14,
               qy + (76 - th) / 2, 32, 500, WHITE_A(133), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
@@ -1722,7 +1768,7 @@ static void draw(void) {
   int busy = search_busy(); /* (typing's pause before the search, or answers still out) */
   float chipW = chip_shown() ? text_width(search_chip_label(), 24, 600, 0) + 56 : 0; /* (the hint leaves room for it) */
   if (S.drawn || busy) {
-    static char h[160], hq[48];
+    static char h[Q_CAP + 80], hq[Q_CAP];
     static int hn = -1, hLive, hFail;
     static unsigned hLg; /* the hint line: made when the query, the results, the busy state or the language change */
     int noLive = liveOnly && search_scope_none();

@@ -48,6 +48,7 @@ double app_now(void) {
 int plat_mem_total_mb(void) {
   return 0;
 }
+static unsigned serial = 1;
 void net_cancel_queued(unsigned id) {
   (void)id;
 }
@@ -56,7 +57,7 @@ int net_link_down(void) {
   return linkDown;
 }
 unsigned store_serial(void) {
-  return 1;
+  return serial;
 }
 int tmcol_is(const Item *it) {
   (void)it;
@@ -121,6 +122,16 @@ static void sources(void) {
   assert(sb_search_from_set(f, n, 1, 0));
   asks("b b ", 0);
   assert(sb_search_defs_type("x", d, 8, 0) == 3);
+  { /* 80 letters of two bytes: all of them are in the address, and its end */
+    char q[161] = "";
+    for (int i = 0; i < 80; i++)
+      strcat(q, "\xd0\xb6");
+    assert(sb_search_defs_type(q, d, 8, 0) == 3);
+    for (int i = 0; i < 3; i++) {
+      const char *s = strstr(d[i].url, "search=");
+      assert(s && strlen(s) == 7 + 480 + 5 && !strcmp(s + 7 + 474, "%D0%B6.json"));
+    }
+  }
   /* only IMDb: no catalogue at all, but the only Live TV addon still answers a search of the channels */
   n = sb_search_from(f, 8);
   assert(!f[1].on && sb_search_from_set(f, n, 2, 0));
@@ -199,6 +210,71 @@ static void results(void) {
   snprintf(S.q, sizeof S.q, "matrix");
   keep_fitting();
   shown("");
+}
+/* an addon's notice is left out; a title that only has such a word in its name is not */
+static void notices(void) {
+  for (int c = 0; c < S.ncat; c++)
+    itemlist_clear(&S.cat[c]);
+  itemlist_clear(&S.top);
+  snprintf(S.q, sizeof S.q, "terror");
+  snprintf(S.askedQ, sizeof S.askedQ, "terror");
+  S.ncat = 2;
+  put(&S.cat[0], "trakt:the-terror", "The Terror");
+  put(&S.cat[0], "simkl:404", "Trial and Error");
+  put(&S.cat[0], "yt_id:terrorvision", "Terrorvision");
+  put(&S.cat[1], "addon.notice", "Add your key first");
+  merge();
+  shown("The Terror|Trial and Error|Terrorvision|");
+  itemlist_clear(&S.cat[0]);
+  put(&S.cat[0], "x:1", "Search failed: try again");
+  merge();
+  shown("");
+  itemlist_clear(&S.cat[0]);
+  put(&S.cat[0], "yt_id:1", "How to fix error 404");
+  S.cat[0].items[0].video = 1;
+  merge();
+  shown("How to fix error 404|");
+}
+/* the answers kept in memory are of the addons asked then, and those of a failing one are not kept long */
+static void memory(void) {
+  liveOnly = 0;
+  store_set("adOn_b", "true");
+  serial++;
+  askedOf = scope_sig();
+  unsigned both = askedOf;
+  S.catFail[0] = S.catFail[1] = 0;
+  smem_put("terror", &S.items);
+  assert(smem_get("terror"));
+  serial++; /* any setting written */
+  assert(scope_sig() == both && smem_get("terror"));
+  store_set("nvProfile", "2"); /* somebody else's profile, with the same addons */
+  serial++;
+  assert(!smem_get("terror"));
+  store_set("nvProfile", "0");
+  serial++;
+  assert(smem_get("terror"));
+  store_set("adOn_a", "false");
+  store_set("adOn_b", "false");
+  serial++;
+  assert(scope_sig() != both && !smem_get("terror"));
+  store_set("adOn_a", "true");
+  store_set("adOn_b", "true");
+  serial++;
+  assert(smem_get("terror") && smem_get("terror")->at == app_now());
+  S.catFail[1] = 1;
+  smem_put("terror", &S.items);
+  assert(smem_get("terror")->at == app_now() - 540);
+}
+/* "Гарри Поттер и узник Азкабана" goes to the addons whole */
+static void long_words(void) {
+  static CatalogDef d[1];
+  const char *q = "Гарри Поттер и узник Азкабана, часть 3+";
+  copy_query(q);
+  assert(!strcmp(S.q, q));
+  store_set("adOn_a", "true");
+  assert(sb_search_defs_type(S.q, d, 1, 0) == 1);
+  size_t n = strlen(d[0].url);
+  assert(n > 12 && !strcmp(d[0].url + n - 12, "%203%2B.json"));
 }
 static void ask(const char *q, int ncat) { /* a search with nothing answered yet */
   drop_asked();
@@ -309,6 +385,12 @@ static void failures(void) {
   says("Your addons did not answer"); /* (IMDb did) */
   S.catFail[1] = 0;
   linkDown = 0;
+  /* Live TV and Videos ask their catalogues only: IMDb has nothing to do with it */
+  liveOnly = SEARCH_LIVE;
+  S.catFail[1] = 1;
+  says("Your addons did not answer");
+  S.catFail[1] = 0;
+  liveOnly = 0;
   put(&S.cat[1], "z1", "ZZ Top");
   says("");
 }
@@ -354,6 +436,9 @@ int main(void) {
   sources();
   language();
   results();
+  notices();
+  memory();
+  long_words();
   late_answers();
   all_shown();
   failures();
