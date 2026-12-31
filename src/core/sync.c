@@ -57,6 +57,9 @@ static void on_addons(int changed, void *ud) {
   (void)ud;
   if (changed <= 0)
     return;
+  sync_addons_came();
+}
+void sync_addons_came(void) {
   toast(T("Addons updated"), 2600, NULL);
   board_addons_changed();
   homeSettingsWanted = 0;
