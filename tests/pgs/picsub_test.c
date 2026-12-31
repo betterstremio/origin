@@ -60,6 +60,44 @@ static int is(const PgsPicture *q, int x, int y, int w, int h, uint32_t rgb) {
   return 1;
 }
 static const char IDX[] = "size: 720x480\npalette: 000000, 101010, 202020, 3060c0, 404040\n";
+/* a line that comes or goes in steps, ALPHA one after the other, stopped after the last */
+static void spu_fade(Buf *o, const u8 *alpha, int n) {
+  Buf d = { 0 };
+  BYTES(&d, 0, 0, 0, 0, 0x13, 0x00, 0x00, 0x13, 0x00, 0x00); /* (as in spu) */
+  int cmd = (int)d.n;
+  d.b[3] = (u8)cmd;
+  for (int i = 0; i <= n; i++) {
+    num(&d, (unsigned)i * 20, 2);
+    long next = d.n;
+    num(&d, 0, 2);
+    if (!i)
+      BYTES(&d, 1, 3, 0x32, 0x10, 5, 40 >> 4, (40 & 15) << 4 | 47 >> 8, 47, 50 >> 4, (50 & 15) << 4 | 51 >> 8, 51, 6, 0,
+            4, 0, 7);
+    if (i < n)
+      BYTES(&d, 4, (u8)(alpha[i] * 17), (u8)(alpha[i] << 4), 0xff);
+    else
+      BYTES(&d, 2, 0xff);
+    long to = i < n ? d.n : next - 2; /* (the last one names itself) */
+    d.b[next] = (u8)(to >> 8), d.b[next + 1] = (u8)to;
+  }
+  d.b[0] = (u8)(d.n >> 8), d.b[1] = (u8)d.n;
+  add(o, d.b, d.n);
+  free(d.b);
+}
+static void fades(void) {
+  static const u8 STEPS[2][5] = { { 15, 10, 5, 1, 0 }, { 1, 5, 10, 15, 15 } }; /* out, in */
+  for (int i = 0; i < 2; i++) {
+    Buf b = { 0 };
+    PgsPicture q;
+    spu_fade(&b, STEPS[i], 5);
+    PicDec *d = picdec_new(PICSUB_VOB, (const u8 *)IDX, (long)strlen(IDX));
+    picdec_feed(d, b.b, b.n);
+    CHECK(picdec_picture(d, &q) == 1 && is(&q, 40, 50, 4, 2, 0x3060c0)); /* (not see-through) */
+    free(q.rgba);
+    picdec_free(d);
+    free(b.b);
+  }
+}
 static void decoders(void) {
   Buf b = { 0 };
   PgsPicture q;
@@ -277,6 +315,7 @@ static void endless(void) {
 }
 int main(void) {
   decoders();
+  fades();
   endless();
   in_a_film();
   damaged(20000);

@@ -50,10 +50,19 @@ static inline int pgs_peek(const unsigned char *b, long n, int *objects) {
 }
 /* where the subtitles' frame lies on the screen, for a film shown in the rectangle x, y, w, h: a frame as wide or as
    high as the picture lies over its middle, so the lines of a film cut to 1920x800 keep their size and may stand in the
-   black under it. A frame of a DVD's size has pixels that are not square and is as large as the picture */
+   black under it. A frame of a DVD's size has pixels that are not square and is as large as the picture; one much wider
+   than 16:9 had its black bars cut off, and the frame is 16:9 around it */
 static inline void pgs_place(int fw, int fh, float *x, float *y, float *w, float *h) {
-  if (fw <= 0 || fh <= 0 || fh <= 576)
+  if (fw <= 0 || fh <= 0)
     return;
+  if (fh <= 576) {
+    if (*w > *h * 1.9f) {
+      float full = *w * 9 / 16;
+      *y -= (full - *h) / 2;
+      *h = full;
+    }
+    return;
+  }
   float kx = *w / fw, ky = *h / fh, k = kx > ky ? kx : ky;
   *x += (*w - fw * k) / 2;
   *y += (*h - fh * k) / 2;

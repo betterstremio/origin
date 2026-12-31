@@ -94,10 +94,15 @@ static int spu_read(cu8 *b, long n, Spu *s) {
       else if (cmd == 3 && s->to <= 0)
         for (int i = 0; i < 4; i++)
           s->colour[3 - i] = b[o + i / 2] >> (i & 1 ? 0 : 4) & 15;
-      else if (cmd == 4 && s->to <= 0 && (b[o] | b[o + 1])) /* (a fade out ends at nothing) */
-        for (int i = 0; i < 4; i++)
-          s->alpha[3 - i] = b[o + i / 2] >> (i & 1 ? 0 : 4) & 15;
-      else if (cmd == 5) {
+      else if (cmd == 4 && s->to <= 0) { /* (a fade's fainter steps must not be what stays) */
+        int a[4], now = 0, had = 0;
+        for (int i = 0; i < 4; i++) {
+          now += a[3 - i] = b[o + i / 2] >> (i & 1 ? 0 : 4) & 15;
+          had += s->alpha[i];
+        }
+        if (now > had)
+          memcpy(s->alpha, a, sizeof a);
+      } else if (cmd == 5) {
         int x1 = b[o] << 4 | b[o + 1] >> 4, x2 = (b[o + 1] & 15) << 8 | b[o + 2];
         int y1 = b[o + 3] << 4 | b[o + 4] >> 4, y2 = (b[o + 4] & 15) << 8 | b[o + 5];
         s->x = x1;
