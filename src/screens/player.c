@@ -535,6 +535,7 @@ static struct {
   int httpSt, sizeAns, canNext;
   double errAt;
   int heldOn; /* loaded again while paused: it is held once its picture is there */
+  int wasPaused; /* paused when its picture was last there (after an error the player's state no longer says it) */
   int cutOff; /* handled as an error: 1 its server went away twice at the same place, 2 it ended with nothing played */
   /* pictured: this source's picture has run at least once (a failure after it is not a stream that "didn't play");
      autoNextAt: an auto-picked stream that failed tries the next one by itself then */
@@ -5370,13 +5371,15 @@ static int ph_rate_sync(void);
 /* this stream again from its link, at a place */
 static void play_again(double at) {
   Stream again = P.st;
+  if (at <= 0 && P.goesOn > 0)
+    at = P.goesOn; /* (asked for again before, and no picture came: still the same place) */
   double on = P.pictured || P.goesOn > 0 ? at : 0;
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
   double delay = P.subDelay; /* (the same file, and the same subtitle by core/trackmem.h) */
-  int held = P.live && paused();
+  int held = (P.live && paused()) || P.wasPaused;
   play_stream(&again, vid, resume_sane(at) ? at : 0);
-  P.heldOn = held;
+  P.heldOn = P.wasPaused = held;
   P.goesOn = on;
   P.subDelay = delay;
 }
@@ -8165,7 +8168,7 @@ static void start_video(void) {
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
   P.liveCh = 0;
-  P.heldOn = P.cutOff = 0;
+  P.cutOff = 0;
   P.air = 0;
   memset(&P.aw, 0, sizeof P.aw);
   if ((SB_WEBOS ? live_channel() : live_tv()) && !P.isHls) {
@@ -10184,6 +10187,8 @@ void player_tick(float dt) {
       start_video();
   }
   VidState vs = video_state();
+  if (P.live && (vs == VID_PLAYING || vs == VID_PAUSED))
+    P.wasPaused = vs == VID_PAUSED;
   if (P.started && !P.failed && !P.pictured && P.cutOff != 2 && video_live()) {
     P.pictured = 1;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
