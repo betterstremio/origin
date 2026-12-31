@@ -114,6 +114,84 @@ static void t_unconfirmed_save(void) {
   cJSON_Delete(lib);
   cJSON_Delete(empty);
 }
+/* a channel whose id is a whole address: not sent while Nuvio does not have it (its server could refuse the whole list
+   for it) and not taken for one removed on the phone; one that Nuvio has stays in the list */
+static void t_long_id(void) {
+  char id[3001], row[3200];
+  memset(id, 'a', 3000);
+  id[3000] = 0;
+  cJSON *lib = obj_with(item("tt1", "movie", 0, NEW, OLD, 0, 0, "")), *ch = item("x", "tv", 0, OLD, OLD, 0, 0, "");
+  cJSON_ReplaceItemInObject(ch, "_id", cJSON_CreateString(id));
+  cJSON_ReplaceItemInObject(cJSON_GetObjectItem(ch, "state"), "timesWatched", cJSON_CreateNumber(1));
+  cJSON_AddItemToObject(lib, id, ch);
+  cJSON *empty = J("[]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut o, next;
+  nm_merge(&in, &o);
+  CHECK(o.pushLib && strstr(o.pushLib, "\"tt1\"") && !strstr(o.pushLib, id), "a new long id is not sent, the rest is");
+  CHECK(!o.pushW || !strstr(o.pushW, id), "nor its watched mark");
+  in.prevIds = o.libIds;
+  in.prevLocalIds = o.libLocalIds;
+  nm_merge(&in, &next);
+  CHECK(!js_bool(cJSON_GetObjectItem(lib, id), "removed", 1), "and stays saved here");
+  nm_out_free(&next);
+  nm_out_free(&o);
+  snprintf(row, sizeof row, "[{\"content_id\":\"%s\",\"content_type\":\"tv\",\"name\":\"x\"}]", id);
+  cJSON *rl = J(row);
+  in = base(lib, rl, empty, empty);
+  nm_merge(&in, &o);
+  CHECK(o.pushLib && strstr(o.pushLib, "\"tt1\"") && strstr(o.pushLib, id), "one that Nuvio has stays in the list");
+  nm_out_free(&o);
+  cJSON_Delete(rl);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
+/* a long id that is sent: unwatched on the phone, it is unwatched here and not sent again. And one that is not sent is
+   known here all the same: removed here, a list that has it does not bring it back */
+static void t_long_id_back(void) {
+  char id[241], b[600];
+  memset(id, 'a', 240);
+  id[240] = 0;
+  cJSON *ch = item("x", "tv", 0, OLD, OLD, 0, 0, ""), *empty = J("[]");
+  cJSON_ReplaceItemInObject(ch, "_id", cJSON_CreateString(id));
+  cJSON_ReplaceItemInObject(cJSON_GetObjectItem(ch, "state"), "timesWatched", cJSON_CreateNumber(1));
+  cJSON *lib = obj_with(ch);
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut o;
+  snprintf(b, sizeof b, "[\"%s\"]", id);
+  in.prevW = J(b);
+  nm_merge(&in, &o);
+  CHECK(js_num(js_obj(cJSON_GetObjectItem(lib, id), "state"), "timesWatched", 9) == 0, "unwatched on the phone");
+  CHECK(!o.pushW || !strstr(o.pushW, id), "and not sent back");
+  nm_out_free(&o);
+  cJSON_Delete(in.prevW);
+  cJSON_Delete(lib);
+  char far[301];
+  memset(far, 'b', 300);
+  far[300] = 0;
+  ch = item("x", "tv", 0, OLD, OLD, 0, 0, "");
+  cJSON_ReplaceItemInObject(ch, "_id", cJSON_CreateString(far));
+  lib = obj_with(ch);
+  in = base(lib, empty, empty, empty);
+  in.libCapped = 1;
+  nm_merge(&in, &o);
+  cJSON *l = cJSON_GetObjectItem(lib, far);
+  cJSON_ReplaceItemInObject(l, "removed", cJSON_CreateTrue());
+  cJSON_ReplaceItemInObject(l, "_mtime", cJSON_CreateString(NEW));
+  snprintf(b, sizeof b, "[{\"content_id\":\"%s\",\"content_type\":\"tv\",\"name\":\"x\"}]", far);
+  cJSON *rl = J(b);
+  NmOut next;
+  in = base(lib, rl, empty, empty);
+  in.prevIds = o.libIds;
+  in.prevLocalIds = o.libLocalIds;
+  nm_merge(&in, &next);
+  CHECK(js_bool(cJSON_GetObjectItem(lib, far), "removed", 0), "removed here, it stays removed");
+  nm_out_free(&next);
+  nm_out_free(&o);
+  cJSON_Delete(rl);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
 static void t_remove_before_confirmation(void) {
   cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *empty = J("[]");
   cJSON *remote = J("[{\"content_id\":\"tt1\",\"content_type\":\"movie\"}]");
@@ -163,6 +241,92 @@ static void t_removed_on_phone(void) {
   cJSON_Delete(lib);
   cJSON_Delete(e);
   cJSON_Delete(ids);
+}
+static void
+t_other_type_stays(void) { /* a saved title of type "other" was dropped from the account by the first sync */
+  cJSON *lib = cJSON_CreateObject();
+  cJSON *rl = J("[{\"content_id\":\"tt1\",\"content_type\":\"movie\",\"name\":\"A\",\"added_at\":1000},"
+                "{\"content_id\":\"lec:9\",\"content_type\":\"other\",\"name\":\"Lecture\",\"added_at\":1000}]");
+  NmIn in = base(lib, rl, NULL, NULL);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(!o.pushLib, "a title of type other: nothing to send");
+  cJSON *l = cJSON_GetObjectItem(lib, "lec:9");
+  CHECK(l && !cJSON_IsTrue(cJSON_GetObjectItem(l, "removed")), "and it is saved here");
+  nm_out_free(&o);
+  cJSON_AddItemToObject(lib, "tt2", item("tt2", "movie", 0, NEW, OLD, 0, 0, ""));
+  cJSON_AddItemToObject(lib, "lec:1", item("lec:1", "other", 0, NEW, OLD, 0, 0, ""));
+  nm_merge(&in, &o);
+  CHECK(o.nLib == 3 && strstr(o.pushLib, "lec:9") && strstr(o.pushLib, "tt2"), "another title saved: it goes along");
+  CHECK(!strstr(o.pushLib, "lec:1"), "one saved here only is not sent");
+  nm_out_free(&o);
+  cJSON_Delete(rl);
+  cJSON_Delete(lib);
+}
+static void t_one_id_two_types(void) { /* TMDB's film 1399 and series 1399 */
+  cJSON *lib = cJSON_CreateObject();
+  cJSON *rl = J(
+      "[{\"content_id\":\"tmdb:1399\",\"content_type\":\"series\",\"name\":\"Show\",\"description\":\"S\",\"added_at\":1000},"
+      "{\"content_id\":\"tmdb:1399\",\"content_type\":\"movie\",\"name\":\"Film\",\"description\":\"F\",\"genres\":[\"Drama\"],"
+      "\"added_at\":2000}]");
+  NmIn in = base(lib, rl, NULL, NULL);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(!o.pushLib, "one id twice, two types: nothing to send");
+  nm_out_free(&o);
+  cJSON_AddItemToObject(lib, "tt2", item("tt2", "movie", 0, NEW, OLD, 0, 0, ""));
+  nm_merge(&in, &o);
+  cJSON *p = cJSON_Parse(o.pushLib ? o.pushLib : "{}"), *a = cJSON_GetObjectItem(p, "p_items"), *e;
+  int film = 0, show = 0;
+  cJSON_ArrayForEach(e, a) {
+    const char *ty = js_str(e, "content_type", ""), *d = js_str(e, "description", ""), *nm = js_str(e, "name", "");
+    film += !strcmp(ty, "movie") && !strcmp(d, "F") && !strcmp(nm, "Film") &&
+            js_num(e, "added_at", 0) == 2000000 && /* (ms) */
+            cJSON_GetArraySize(cJSON_GetObjectItem(e, "genres")) == 1;
+    show += !strcmp(ty, "series") && !strcmp(d, "S") && !strcmp(nm, "Show");
+  }
+  CHECK(cJSON_GetArraySize(a) == 3 && film == 1 && show == 1, "another title saved: each goes along as it was");
+  cJSON_Delete(p);
+  nm_out_free(&o);
+  cJSON *l = cJSON_GetObjectItem(lib, "tmdb:1399");
+  cJSON_ReplaceItemInObject(l, "removed", cJSON_CreateTrue());
+  cJSON_ReplaceItemInObject(l, "_mtime", cJSON_CreateString(NEW));
+  in.prevLocalIds = J("[\"tmdb:1399\"]");
+  nm_merge(&in, &o);
+  CHECK(o.nLib == 1 && !strstr(o.pushLib, "1399"), "taken out here: out of the account");
+  cJSON_Delete((cJSON *)in.prevLocalIds);
+  nm_out_free(&o);
+  /* the series is taken off on the phone, the film stays there; then another title is saved here */
+  cJSON *lib3 = cJSON_CreateObject(),
+        *r3 = J("[{\"content_id\":\"tmdb:1399\",\"content_type\":\"movie\",\"name\":\"Film\",\"description\":\"F\","
+                "\"added_at\":2000}]");
+  cJSON_AddItemToObject(lib3, "tmdb:1399", item("tmdb:1399", "series", 0, OLD, OLD, 0, 0, ""));
+  cJSON_AddItemToObject(lib3, "tt2", item("tt2", "movie", 0, NEW, OLD, 0, 0, ""));
+  in = base(lib3, r3, NULL, NULL);
+  nm_merge(&in, &o);
+  p = cJSON_Parse(o.pushLib ? o.pushLib : "{}");
+  a = cJSON_GetObjectItem(p, "p_items");
+  film = 0;
+  cJSON_ArrayForEach(e, a)
+    film += !strcmp(js_str(e, "content_type", ""), "movie") && !strcmp(js_str(e, "name", ""), "Film") &&
+            !strcmp(js_str(e, "description", ""), "F");
+  CHECK(cJSON_GetArraySize(a) == 2 && film == 1, "the film stays the film, and the series does not come back");
+  cJSON_Delete(p);
+  nm_out_free(&o);
+  cJSON_Delete(r3);
+  cJSON_Delete(lib3);
+  /* the only row says another type than here: one row, not two */
+  cJSON *lib2 = cJSON_CreateObject(),
+        *r2 = J("[{\"content_id\":\"kitsu:1\",\"content_type\":\"anime\",\"name\":\"A\",\"added_at\":1000}]");
+  cJSON_AddItemToObject(lib2, "kitsu:1", item("kitsu:1", "series", 0, OLD, OLD, 0, 0, ""));
+  in = base(lib2, r2, NULL, NULL);
+  nm_merge(&in, &o);
+  CHECK(!o.pushLib, "one row of another type than here: still one");
+  nm_out_free(&o);
+  cJSON_Delete(r2);
+  cJSON_Delete(lib2);
+  cJSON_Delete(rl);
+  cJSON_Delete(lib);
 }
 static void t_shrink_refused(void) {
   cJSON *lib = cJSON_CreateObject(), *rl = cJSON_CreateArray(), *e = J("[]"), *ids = cJSON_CreateArray();
@@ -476,9 +640,13 @@ int main(void) {
   t_pull_new_title();
   t_removed_here_stays();
   t_unconfirmed_save();
+  t_long_id();
+  t_long_id_back();
   t_remove_before_confirmation();
   t_partial_pull();
   t_removed_on_phone();
+  t_other_type_stays();
+  t_one_id_two_types();
   t_shrink_refused();
   t_capped_no_push();
   t_progress_down();
