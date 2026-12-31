@@ -5,16 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <time.h>
 
 #define CONNECT_MS 10000
-#define LOOK_MS 500 /* how often a wait looks whether it is still wanted */
+#define READ_MS 30000 /* an answer that does not come in this long: the connection is given up */
 #define BODY_MAX (4 << 20) /* a part is under 1 MB; one far larger is not a part of a film */
 
 struct NntpConn {
   NetSock *s;
-  int waitMs, quiet; /* how long to wait for the next bytes; the last wait ended with none */
-  const volatile int *stop;
   char buf[65536];
   size_t at, len;
 };
@@ -124,11 +121,6 @@ void nntp_server_label(const NntpServer *sv, char *out, size_t cap) {
 }
 
 /* ---- the connection ---- */
-static long long now_ms(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
 static int fill(NntpConn *c) {
   if (c->at && c->at == c->len)
     c->at = c->len = 0;
@@ -139,10 +131,7 @@ static int fill(NntpConn *c) {
   }
   if (c->len == sizeof c->buf)
     return 0;
-  long k = -2;
-  for (long long end = now_ms() + c->waitMs, left; k == -2 && !(c->stop && *c->stop) && (left = end - now_ms()) > 0;)
-    k = net_sock_recv(c->s, c->buf + c->len, sizeof c->buf - c->len, (int)(left < LOOK_MS ? left : LOOK_MS));
-  c->quiet = k == -2 && !(c->stop && *c->stop);
+  long k = net_sock_recv(c->s, c->buf + c->len, sizeof c->buf - c->len, READ_MS);
   if (k <= 0)
     return 0;
   c->len += (size_t)k;
@@ -182,38 +171,28 @@ static int too_many(const char *l) {
   return strcasestr(l, "too many") || strcasestr(l, "connections") || strcasestr(l, "connection limit");
 }
 static int cmd(NntpConn *c, const char *line, char *ans, size_t cap) {
-  if (!net_sock_send(c->s, line, strlen(line), c->waitMs))
+  if (!net_sock_send(c->s, line, strlen(line), READ_MS))
     return -1;
   if (!get_line(c, ans, cap, NULL))
     return -1;
   return code_of(ans);
 }
-static int lost(const NntpConn *c) { /* why nothing came */
-  return c->quiet ? NNTP_QUIET : NNTP_NET;
-}
-void nntp_wait(NntpConn *c, int waitMs) {
-  c->waitMs = waitMs;
-}
-NntpConn *nntp_open(const NntpServer *sv, int waitMs, const volatile int *stop, int *err, char *why, size_t whyCap) {
+NntpConn *nntp_open(const NntpServer *sv, int *err, char *why, size_t whyCap) {
   NntpConn *c = calloc(1, sizeof *c);
   if (!c) {
     *err = NNTP_NET;
     snprintf(why, whyCap, "%s", "no memory");
     return NULL;
   }
-  c->waitMs = waitMs;
-  c->stop = stop;
-  int conMs = waitMs < CONNECT_MS ? waitMs : CONNECT_MS;
-  long long t0 = now_ms();
-  c->s = net_sock_open(sv->host, sv->port, sv->tls, conMs, why, whyCap);
+  c->s = net_sock_open(sv->host, sv->port, sv->tls, CONNECT_MS, why, whyCap);
   if (!c->s) {
     free(c);
-    *err = now_ms() - t0 >= conMs - 100 ? NNTP_QUIET : NNTP_NET; /* (refused at once, or no answer at all) */
+    *err = NNTP_NET;
     return NULL;
   }
   char l[512];
   if (!get_line(c, l, sizeof l, NULL)) {
-    *err = lost(c);
+    *err = NNTP_NET;
     snprintf(why, whyCap, "%s", "no greeting");
     nntp_close(c);
     return NULL;
@@ -241,7 +220,7 @@ NntpConn *nntp_open(const NntpServer *sv, int waitMs, const volatile int *stop, 
     }
     memset(line, 0, sizeof line);
     if (code != 281) {
-      *err = code < 0 ? lost(c) : code == 400 || too_many(l) ? NNTP_BUSY : NNTP_AUTH;
+      *err = code < 0 ? NNTP_NET : code == 400 || too_many(l) ? NNTP_BUSY : NNTP_AUTH;
       snprintf(why, whyCap, "sign-in answered %d", code);
       nntp_close(c);
       return NULL;
@@ -256,7 +235,7 @@ static int article_cmd(NntpConn *c, const char *verb, const char *msgid, int wan
   snprintf(line, sizeof line, "%s <%s>\r\n", verb, msgid);
   int code = cmd(c, line, l, sizeof l);
   if (code < 0)
-    return lost(c);
+    return NNTP_NET;
   if (code == want)
     return NNTP_OK;
   if (code == 430 || code == 423 || code == 420)
@@ -315,7 +294,7 @@ int nntp_body(NntpConn *c, const char *msgid, char **out, size_t *len) {
     }
     if (!got) {
       free(b);
-      return lost(c);
+      return NNTP_NET;
     }
     size_t ll = o - start; /* with its LF (and maybe CR) */
     size_t body = ll - 1 - (ll >= 2 && b[o - 2] == '\r');
@@ -358,8 +337,6 @@ const char *nntp_why(int err) {
     return "connection failed";
   case NNTP_BUSY:
     return "server busy";
-  case NNTP_QUIET:
-    return "no answer in time";
   default:
     return "unexpected answer";
   }

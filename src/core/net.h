@@ -143,7 +143,7 @@ void net_ws_close(NetWs *w);
 
 /* A raw connection for a protocol other than HTTP (Usenet's NNTP, core/nntp.c): libcurl connects, with TLS when asked
    (the app's certificates, the host name checked), then only carries bytes. Worker threads only: it blocks. why: the
-   reason when it fails. net_sock_recv: the bytes read (0: the server closed), -1 on an error, -2 after timeoutMs with
+   reason when it fails. net_sock_recv: the bytes read (0: the server closed), -1 on an error or after timeoutMs with
    nothing; net_sock_send: 1 when all of it went */
 typedef struct NetSock NetSock;
 NetSock *net_sock_open(const char *host, int port, int tls, int timeoutMs, char *why, size_t whyCap);
