@@ -1,7 +1,7 @@
 /* Search on a phone: a field at the top typed on the system's keyboard (it opens when the page does, and when the
-   field is tapped; scrolling the results or Enter puts it away), the names IMDb suggests as chips, then the results
-   in a grid of posters. The search itself is the TV's (search.c: IMDb first, then every catalog that searches,
-   remembered for Backspace). A tap opens a title, a long press its card. */
+   field is tapped; Enter, scrolling the results or a touch beside them puts it away), the names IMDb suggests as chips,
+   then the results in a grid of posters. The search itself is the TV's (search.c: IMDb first, then every catalog that
+   searches, remembered for Backspace). A tap opens a title, a long press its card. */
 #include "screens/phone.h"
 #include "screens/search.h"
 #include "core/form.h"
@@ -39,6 +39,11 @@ static void field_act(int a, int b) {
   (void)b;
   kb(1);
 }
+static void page_act(int a, int b) {
+  (void)a;
+  (void)b;
+  kb(0);
+}
 static void retry_act(int a, int b) {
   (void)a;
   (void)b;
@@ -49,6 +54,8 @@ static void clear_act(int a, int b) {
   (void)a;
   (void)b;
   search_set_query("");
+  if (SDL_IsTextInputActive())
+    plat_keyboard_emptied(KB_SEARCH);
   kb(1);
   scroller_set(&Q.page, 0);
 }
@@ -211,6 +218,8 @@ static void draw_page(void) {
   /* the results */
   float top = y;
   touch_region(0, top, SB_W, bottom - top, NULL, &Q.page);
+  if (Q.typing) /* a touch beside the results puts the keyboard away (an iPhone has no Back for it) */
+    hit_act(0, top, SB_W, bottom - top, page_act, 0, 0);
   gfx_clip_push(0, top, SB_W, bottom - top);
   int cols = (int)((SB_W - 2 * PH_M + 8) / 126);
   if (cols < 3)
