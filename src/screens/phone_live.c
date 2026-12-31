@@ -265,18 +265,20 @@ void phone_live_tick(float dt) {
     scroller_set(&V.gx, fmaxf(0, V.gx.off - (float)(base - V.base) / 60 * per_min()));
   V.base = base;
   /* an addon's channels in view: their details have what is on (a playlist's come from its guide) */
-  static int askRow = -1, ask0, ask1;
+  static int askRow = -1, ask0, ask1, first;
   static double since;
   if (askRow != row || ask0 != V.seen0 || ask1 != V.seen1) {
     askRow = row;
     ask0 = V.seen0;
     ask1 = V.seen1;
     since = app_now() + 0.25;
-  } else if (since > 0 && app_now() >= since) {
-    since = 0;
+    first = 1;
+  } else if (app_now() >= since) { /* and again while they stay in view: what is on runs out */
+    since = app_now() + 60;
+    first = 0;
     board_live_seen(row, ask0, ask1);
   }
-  if (since > 0)
+  if (first)
     touch_note_moving(); /* (a frame to ask in) */
 }
 
