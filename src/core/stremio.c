@@ -3165,6 +3165,18 @@ int lib_item_is_anime(const cJSON *it) {
          meta_is_anime(it) || js_bool(store_node(ANIME_LIBRARY_KINDS), id, 0) ||
          meta_is_anime(sb_meta_cached(type, id));
 }
+int lib_title_is_anime(const char *type, const char *id) {
+  char t[64];
+  if (!id || lib_id_is_anime(type, id))
+    return id != NULL;
+  /* the title of an episode: "tt123:1:2" is tt123, "tmdb:5:1:2" is tmdb:5 */
+  size_t n = strcspn(id, ":");
+  if (strncmp(id, "tt", 2) && id[n])
+    n += 1 + strcspn(id + n + 1, ":");
+  snprintf(t, sizeof t, "%.*s", (int)n, id);
+  return js_bool(store_node(ANIME_LIBRARY_KINDS), t, 0) || meta_is_anime(sb_meta_cached(type, id)) ||
+         meta_is_anime(sb_meta_cached(type, t));
+}
 /* Old library records often contain just an IMDb ID and artwork. Resolve their in-progress titles in the
    background and remember the classification on this device. */
 static unsigned animeLibraryVer, animeProbeLibVer;

@@ -406,6 +406,7 @@ static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" 
 #if SB_PIP
 static Setting pipAutoBase; /* Picture in picture (iPhone, iPad) */
 #endif
+static const Opt ORIGO[] = { { "false", "Off" }, { "anime", "Only for anime" }, { "true", "For every title" } };
 static const Opt MAXGBO[] = { { "0", "No limit" }, { "2", "2 GB" },   { "4", "4 GB" },   { "6", "6 GB" },
                               { "10", "10 GB" },   { "15", "15 GB" }, { "20", "20 GB" }, { "30", "30 GB" },
                               { "40", "40 GB" },   { "60", "60 GB" } };
@@ -2391,7 +2392,8 @@ static void build(void) {
         "false"); /* (no stored key: it is autoBestRank lang / picture) */
   prefBase[PB_BEST].sub = 1;
   set_s(&prefBase[PB_ORIG], "forceOrigAudio", "Force original language",
-        "A title in the language it was made in when a stream has it. Otherwise the default language", OO, 2, "false");
+        "A title in the language it was made in when a stream has it. Otherwise the default language", ORIGO, 3,
+        "false");
   set_s(&prefBase[PB_SUBS], "subsLang", "Subtitles", "Chosen by itself when a film starts", COMMON_LANGUAGES,
         sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES, "eng");
   static Opt reso[sizeof RESO / sizeof *RESO]; /* (its first choice names what the app runs on) */

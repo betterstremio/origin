@@ -4,6 +4,7 @@
 #include "core/anime_map.h"
 #include "core/app.h"
 #include "core/store.h"
+#include "core/stremio.h"
 #include "core/subs.h"
 #include "core/tmdb.h"
 #include "cJSON.h"
@@ -28,8 +29,9 @@ static struct {
 int audiolang_auto(void) {
   return strcmp(store_get("enableDefaultAudioTrack", "true"), "true") == 0;
 }
-int audiolang_force(void) {
-  return strcmp(store_get("forceOrigAudio", "false"), "true") == 0;
+int audiolang_force(const char *type, const char *id) {
+  const char *v = store_get("forceOrigAudio", "false");
+  return !strcmp(v, "true") || (!strcmp(v, "anime") && lib_title_is_anime(type, id));
 }
 unsigned audiolang_version(void) {
   return ver;
@@ -217,7 +219,7 @@ const char *audiolang_original(const char *type, const char *id) {
   return "";
 }
 void audiolang_prefetch(const char *type, const char *id) {
-  if (audiolang_auto() && audiolang_force())
+  if (audiolang_auto() && audiolang_force(type, id))
     (void)audiolang_original(type, id);
 }
 void audiolang_for(const char *type, const char *id, char pri[4], char fb[4]) {
@@ -228,9 +230,11 @@ void audiolang_for(const char *type, const char *id, char pri[4], char fb[4]) {
   if (!*def)
     def = "eng";
   snprintf(pri, 4, "%s", def);
-  if (!audiolang_force())
+  if (!audiolang_force(type, id))
     return;
   const char *o = audiolang_original(type, id);
+  if ((!o[0] || o[0] == '-') && !strcmp(store_get("forceOrigAudio", "false"), "anime"))
+    o = "jpn"; /* (nobody says, or not yet. A Chinese one has no Japanese sound, and the default comes next) */
   if (!o[0] || o[0] == '-' || !strcmp(o, def) || (!strcmp(o, "por") && !strcmp(def, "pob")))
     return; /* not known (yet), or the default already */
   snprintf(pri, 4, "%s", o);
