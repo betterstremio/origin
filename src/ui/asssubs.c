@@ -62,6 +62,7 @@ typedef struct Inst {
   MkvSession *mkv;
   int track;
   char url[4096], lang[16];
+  char *script; /* a file from outside the film, whole: no track of the film's then (the thread's, freed once read) */
   /* from the main thread (under mu) */
   double t, tAt;
   int playing;
@@ -71,7 +72,7 @@ typedef struct Inst {
   float vx, vy, vww, vhh, scale, raise;
   /* to it */
   Frame *pending;
-  int slow, fail;
+  int slow, fail, unread;
 } Inst;
 static Inst *cur; /* the open one (main thread) */
 static struct {
@@ -447,11 +448,21 @@ static void *run(void *arg) {
   if (lib)
     ass_set_message_cb(lib, ass_log, NULL);
   ASS_Renderer *rd = lib ? ass_renderer_init(lib) : NULL;
-  ASS_Track *tr = lib ? ass_new_track(lib) : NULL;
+  int haveHeader = 0, script = A->script != NULL;
+  ASS_Track *tr = NULL;
+  if (lib && A->script) {
+    ass_set_extract_fonts(lib, 1); /* (a file can have its fonts in it, as text) */
+    tr = ass_read_memory(lib, A->script, strlen(A->script), NULL);
+    free(A->script);
+    A->script = NULL;
+    haveHeader = 1;
+  } else if (lib)
+    tr = ass_new_track(lib);
   if (!rd || !tr) {
-    fprintf(stderr, "[ass] libass would not start\n");
+    int unread = rd && script; /* (events, but no styles and no ScriptType) */
+    fprintf(stderr, unread ? "[ass] libass cannot read this file\n" : "[ass] libass would not start\n");
     pthread_mutex_lock(&A->mu);
-    A->fail = 1;
+    *(unread ? &A->unread : &A->fail) = 1;
     pthread_mutex_unlock(&A->mu);
     goto out;
   }
@@ -461,11 +472,11 @@ static void *run(void *arg) {
   ass_set_cache_limits(rd, mem >= 800 ? 10000 : 800, keep < 96 ? keep : 96);
   ass_set_hinting(rd, ASS_HINTING_NONE);
   ass_set_shaper(rd, ASS_SHAPING_COMPLEX);
-  int fontsAsked = 0;
+  int fontsAsked = 0, attachAsked = 0;
   long long attach = -1;
   unsigned cursor = 0, gen = ~0u;
   Feed events = { .tr = tr };
-  int haveHeader = 0, captions = 0, fw = 0, fh = 0, vw = 0, vh = 0;
+  int captions = 0, fw = 0, fh = 0, vw = 0, vh = 0;
   float scale = 0, lastX = 0, lastY = 0, lastW = 0, lastH = 0, lastRaise = 0;
   long long nextAt = -1, lastNow = -1;
   int anim = 0;
@@ -488,7 +499,7 @@ static void *run(void *arg) {
     int nfw = A->fw, nfh = A->fh, nvw = A->vw, nvh = A->vh;
     float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh, nraise = A->raise;
     int fed = 0, fontsIn = fonts.in, fontsGive = fonts.give;
-    if (!haveHeader && mkv_listed(A->mkv)) {
+    if (!haveHeader && A->track >= 0 && mkv_listed(A->mkv)) {
       mkv_style(A->mkv, A->track, 1);
       char *h = mkv_track_header(A->mkv, A->track);
       if (h) {
@@ -497,11 +508,14 @@ static void *run(void *arg) {
         free(h);
       }
       haveHeader = 1;
+    }
+    if (!attachAsked && A->mkv && mkv_listed(A->mkv)) {
+      attachAsked = 1;
       attach = mkv_attachments_at(A->mkv);
     }
     events.t = t;
     events.shows = 0;
-    if (haveHeader)
+    if (haveHeader && A->track >= 0)
       fed = mkv_events_since(A->mkv, A->track, &cursor, feed, &events); /* (under the reader's own lock, quick) */
     pthread_mutex_unlock(&A->mu);
     if (!haveHeader || nfw <= 0) {
@@ -523,8 +537,11 @@ static void *run(void *arg) {
       fontsAsked = 1;
       own_font(lib, font, fam, ar);
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 0); /* first lines in the bundled font at once */
+    }
+    if (attach >= 0) {
       fonts.at = attach;
-      fonts.on = attach >= 0 && !pthread_create(&fonts.th, NULL, font_thread, &fonts);
+      fonts.on = !pthread_create(&fonts.th, NULL, font_thread, &fonts);
+      attach = -1; /* (once) */
     }
     if (fontsIn ? fonts_end(&fonts, lib) : fontsGive ? fonts_take(&fonts, lib) : 0) {
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
@@ -713,6 +730,8 @@ static void *run(void *arg) {
     }
   }
 out:
+  free(A->script);
+  A->script = NULL;
   fonts_end(&fonts, NULL);
   if (tr)
     ass_free_track(tr);
@@ -785,12 +804,15 @@ upload(int i) { /* a piece into the atlas: whole, or as tiles of up to TILE px (
       free(tmp);
     }
 }
-void asssubs_open(MkvSession *mkv, int n, const char *url, const char *lang) {
+static void open_inst(char *script, MkvSession *mkv, int n, const char *url, const char *lang) {
   asssubs_close();
   failSaid = 0;
   Inst *A = calloc(1, sizeof *A);
-  if (!A)
+  if (!A) {
+    free(script);
     return;
+  }
+  A->script = script;
   A->mkv = mkv;
   A->track = n;
   snprintf(A->url, sizeof A->url, "%s", url ? url : "");
@@ -802,12 +824,24 @@ void asssubs_open(MkvSession *mkv, int n, const char *url, const char *lang) {
   if (pthread_create(&A->th, NULL, run, A)) {
     pthread_mutex_destroy(&A->mu);
     pthread_cond_destroy(&A->cv);
+    free(script);
     free(A);
     return;
   }
   pthread_detach(A->th);
   cur = A;
-  fprintf(stderr, "[ass] styled: track %d (%s)\n", n, lang && *lang ? lang : "?");
+  if (n >= 0)
+    fprintf(stderr, "[ass] styled: track %d (%s)\n", n, lang && *lang ? lang : "?");
+  else
+    fprintf(stderr, "[ass] styled: a file from outside the film (%s)\n", lang && *lang ? lang : "?");
+}
+void asssubs_open(MkvSession *mkv, int n, const char *url, const char *lang) {
+  open_inst(NULL, mkv, n, url, lang);
+}
+void asssubs_open_script(const char *script, MkvSession *mkv, const char *url, const char *lang) {
+  char *own = strdup(script);
+  if (own)
+    open_inst(own, mkv, -1, url, lang);
 }
 void asssubs_close(void) {
   shown_clear();
@@ -832,6 +866,14 @@ void asssubs_close(void) {
 }
 int asssubs_on(void) {
   return cur != NULL;
+}
+int asssubs_unread(void) {
+  if (!cur)
+    return 0;
+  pthread_mutex_lock(&cur->mu);
+  int u = cur->unread;
+  pthread_mutex_unlock(&cur->mu);
+  return u;
 }
 int asssubs_too_slow(void) {
   if (!cur || failSaid)

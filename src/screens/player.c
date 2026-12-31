@@ -33,6 +33,7 @@
 #include "core/store.h"
 #include "core/subs.h"
 #include "core/subpick.h"
+#include "core/assscript.h"
 #include "core/subretry.h"
 #include "core/upnext.h"
 #include "core/utf8fit.h"
@@ -1880,6 +1881,7 @@ static void refresh_tray(int kind) {
 static void sync_stop(int keepTimes);
 static int sync_carry(Cue *cues, int n);
 static void sync_auto_follow(unsigned was);
+static double sync_unmap(double t);
 static void sync_restart(int was);
 static int sync_running(void);
 static unsigned cueTimesGen; /* bumped when the lines' times change in place (Auto-sync): their index is made again */
@@ -1988,6 +1990,15 @@ static void subs_off(void) {
   tm_note_sub(&(TmPick){ .kind = TM_SUB_OFF });
   refresh_tray(4);
 }
+/* the downloaded subtitle's own file, when it is a SubStation one that can be drawn styled: that of the choice tok */
+static struct {
+  char *text;
+  unsigned tok, n;
+} script;
+static void script_drop(void) {
+  free(script.text);
+  script.text = NULL;
+}
 static void auto_sub(void);
 static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
   if (!P.open || (unsigned)(uintptr_t)ud != SL.tok || strncmp(P.curSub, "ext:", 4)) {
@@ -2006,6 +2017,14 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     P.cues = cues;
     P.ncues = n;
     SL.wait = 0;
+    script_drop();
+    script.text = subs_take_script();
+    script.tok = SL.tok;
+    script.n++;
+    if (script.text && !ass_script_fits(cues, n)) {
+      fprintf(stderr, "[subs] external: letters the app's font does not have, drawn plain\n");
+      script_drop();
+    }
     sync_restart(was);
     fprintf(stderr, "[subs] external: %d lines read in %.1f s\n", n, now_() - SL.at);
     refresh_tray(4);
@@ -2076,6 +2095,8 @@ static void sub_read_again(int enc) {
   unsigned was = SL.tok;
   sub_begin();
   sync_auto_follow(was);
+  if (script.tok == was)
+    script.tok = SL.tok; /* (the lines there stay until the new ones are in) */
   SL.pendingEnc = enc;
   subs_load_as(P.curSub + 4, enc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   refresh_tray(4);
@@ -2313,19 +2334,22 @@ static void sub_check(void) {
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
   }
 }
-/* an embedded ASS / SSA track read from the file is drawn styled (libass) while the setting says so; plain otherwise,
-   and from the moment renders get too slow here */
+/* an embedded ASS / SSA track read from the file, or a downloaded file of that kind, is drawn styled (libass) while the
+   setting says so; plain otherwise, and from the moment renders get too slow here */
 static void ass_sync(void) {
-  int n = -1, k = -1;
-  if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv && mkv && !P.assPlain &&
-      strcmp(store_get("subsAssStyle", "styled"), "plain")) {
+  int n = -1, k = -1, styled = !P.assPlain && strcmp(store_get("subsAssStyle", "styled"), "plain");
+  int ext = !strncmp(P.curSub, "ext:", 4) && script.text && script.tok == SL.tok && P.ncues;
+  if (script.text && !ext)
+    script_drop();
+  if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv && mkv && styled) {
     n = atoi(P.curSub + 4);
     for (int i = 0; i < P.nEmb; i++)
       if (P.emb[i].idx == n)
         k = i;
   }
-  int want = k >= 0 && embKind[k] == 2;
+  int want = (k >= 0 && embKind[k] == 2) || (ext && styled);
   static int openN = -1;
+  static unsigned openScript;
   static const void *openMkv;
   if (!want) {
     if (asssubs_on()) {
@@ -2334,24 +2358,37 @@ static void ass_sync(void) {
     }
     return;
   }
-  if (!asssubs_on() || openN != n || openMkv != mkv) {
-    asssubs_open(mkv, n, P.url, P.emb[k].lang);
+  if (!asssubs_on() || openN != n || openMkv != mkv || (ext && openScript != script.n)) {
+    if (ext)
+      asssubs_open_script(script.text, mkv, P.url, P.pick.lang);
+    else
+      asssubs_open(mkv, n, P.url, P.emb[k].lang);
     openN = n;
+    openScript = script.n;
     openMkv = mkv;
+  }
+  if (ext && asssubs_unread()) { /* this file alone: its lines were read all the same */
+    fprintf(stderr, "[subs] external: libass cannot read it, drawn plain\n");
+    script_drop();
+    asssubs_close();
+    openN = -1;
+    return;
   }
   if (asssubs_too_slow()) {
     P.assPlain = 1;
     asssubs_close();
     openN = -1;
-    mkv_style(mkv, n, 0);
+    if (!ext)
+      mkv_style(mkv, n, 0);
     toast(T("Styled subtitles are too heavy here: shown plain"), 4000, NULL);
     return;
   }
   PicRect pic = whole_rect();
   int w = video_width(), h = video_height();
   VidState vs = video_state();
-  asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), pic.x, pic.y, pic.w,
-               pic.h, w, h, SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
+  double t = video_time() - P.subDelay;
+  asssubs_tick(ext ? sync_unmap(t) : t, vs == VID_PLAYING && !video_settling(), video_fps(), pic.x, pic.y, pic.w, pic.h,
+               w, h, SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
 }
 static void sync_auto_arm(void);
 static int auto_url_ok(const SubEntry *e) {
@@ -2884,6 +2921,7 @@ static struct {
   char st[160];
   double *base;
   int nbase;
+  double f, d; /* what the lines' times were made with (time * f + d), while base is there */
   int quiet, autoWant;
   unsigned autoTok;
   double autoAt; /* quiet: the check of a subtitle the app chose by itself, unseen unless it fixes something */
@@ -2901,6 +2939,10 @@ static void sync_stop(int keepTimes) {
     SY.base = NULL;
     SY.nbase = 0;
   }
+}
+/* a moment of the film -> the moment in the subtitle file itself, which an Auto-sync leaves as it is */
+static double sync_unmap(double t) {
+  return SY.base && SY.nbase == P.ncues && SY.f > 0 ? (t - SY.d) / SY.f : t;
 }
 /* the same lines read again (another code page): the times an Auto-sync set are copied onto them, line for line, so
    the sync and its Reset stay. 1 when they were (the caller keeps the sync's original times) */
@@ -3148,6 +3190,8 @@ static void sync_tick(void) {
       P.cues[i].s = SY.base[2 * i] * r.f + r.d;
       P.cues[i].e = SY.base[2 * i + 1] * r.f + r.d;
     }
+    SY.f = r.f;
+    SY.d = r.d;
     cueTimesGen++;
     P.subDelay = 0;
     char n[24];
@@ -9360,6 +9404,7 @@ int player_window_title(char *out, int cap) {
 static void finish_close(void) {
   shuffle_clear();
   sync_stop(0);
+  script_drop();
   gfx_target_free(&handSnap);
   gfx_layer_free(&subLayer);
   mo_set(&handA, 0);
