@@ -5,6 +5,7 @@
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
 #include "core/loadwatch.h"
+#include "core/tracknames.h"
 #include "core/creditprompt.h"
 #include "core/livewin.h"
 #include "core/postcredits.h"
@@ -1686,24 +1687,30 @@ static struct {
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
-   name and tag none of their tracks: a bare "#" said nothing) */
+   name and tag none of their tracks: a bare "#" said nothing). Tracks that would read the same show their language too,
+   and their number when that is the same (core/tracknames.h) */
 static void emb_label(int i, char *out, size_t cap) {
   const VidTrack *t = &P.emb[i];
+  int add = tn_add(P.emb, P.nEmb, i), named = tn_named(t);
   const char *ln = lang_name(t->lang);
-  char num[8];
+  char num[8], lang[64];
   snprintf(num, sizeof num, "%d", i + 1);
-  if (t->name[0] && strcmp(t->name, "#"))
-    snprintf(out, cap, "%s", t->name);
+  if (!*ln)
+    ln = tn_untold(t->lang) ? "" : t->lang;
+  /* (the number next to the language: the column is narrow, and the end of a long one is not seen) */
+  snprintf(lang, sizeof lang, "%s%s%s", ln, *ln && (add & TN_NUMBER) ? " " : "", add & TN_NUMBER ? num : "");
+  if (named && *ln && (add & TN_LANG))
+    snprintf(out, cap, "%s · %s", lang, t->name);
+  else if (named)
+    snprintf(out, cap, "%s%s%s", t->name, add & TN_NUMBER ? " " : "", add & TN_NUMBER ? num : "");
   else if (*ln)
-    snprintf(out, cap, "%s", ln);
-  else if (t->lang[0] && strcmp(t->lang, "und"))
-    snprintf(out, cap, "%s", t->lang);
+    snprintf(out, cap, "%s", lang);
   else
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
-  if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
+  if (!named && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
     snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
-  } /* (the format's own short name: the column is narrow) */
+  } /* (the format's own short name) */
 }
 static void sub_begin(void) {
   SL.tok++;
