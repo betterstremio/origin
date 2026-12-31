@@ -30,6 +30,17 @@ typedef const char *(*SpWhy)(void);
 /* A queued seek waits for its picture at most this long (s) past its moment, and leaves it on screen this long (ms) */
 #define SP_WAIT_S 2.5
 #define SP_SHOW_MS 700
+/* The picture of a place left behind is finished and shown, unless the seek rests this long (ms) on another */
+#define SP_REST_MS 500
+/* Until a place has its own picture the nearest one made is shown, from no further than this (s) */
+#define SP_NEAR_S 180
+/* A slow TV needs a second or two for a picture, and held arrows cross the film in a few: this many (62 KB each) are
+   made ahead while the film plays, spread over all of it, at least so far apart (s) and with this pause (ms) between
+   them. The last ones made for a seek are kept too. */
+#define SP_AHEAD 30
+#define SP_AHEAD_STEP 60
+#define SP_AHEAD_MS 4000
+#define SP_RECENT 8
 enum { SP_LIM_NONE, SP_LIM_TIME, SP_LIM_READS, SP_LIM_BYTES, SP_LIM_MEMORY };
 /* The limit the read about to be made (the calls-th of this attempt, after `bytes` bytes) would break, in the order
    the reader checks them; SP_LIM_NONE when it may go ahead */
@@ -55,16 +66,42 @@ static inline int sp_memory_ok(int freeMb, int needMb) {
   return freeMb < 0 || freeMb >= needMb;
 }
 
-/* Called on the drawing thread. Only an intentional seek asks for a picture. */
+/* The place (s) of the k-th picture made ahead in a film of `length` seconds, -1 past its end */
+static inline int sp_ahead_place(int k, double length) {
+  double step = length > SP_AHEAD * SP_AHEAD_STEP ? length / SP_AHEAD : SP_AHEAD_STEP, at = (k + .5) * step;
+  return k >= 0 && k < SP_AHEAD && at < length ? (int)at : -1;
+}
+/* The next one to make: the nearest to `at` whose bit is not in `made`, -1 when none is left */
+static inline int sp_ahead_next(unsigned made, double at, double length) {
+  int best = -1;
+  double far = 0;
+  for (int k = 0; k < SP_AHEAD; k++) {
+    double d = sp_ahead_place(k, length) - at;
+    d = d < 0 ? -d : d;
+    if (!(made >> k & 1) && sp_ahead_place(k, length) >= 0 && (best < 0 || d < far)) {
+      best = k;
+      far = d;
+    }
+  }
+  return best;
+}
+
+/* Called on the drawing thread. Only an intentional seek asks for a picture of its place. */
 #if SB_SEEK_PREVIEW
 int seek_preview_available(void);
+/* The picture for that place or, until it is made, the nearest there is; seek_preview_at says which second the one last
+   given was asked for (-1: none). */
 unsigned seek_preview(const char *url, double seconds);
+int seek_preview_at(void);
 void seek_preview_clear(void);
 /* Whether the seek queued to `seconds`, `late` seconds past its moment, is to wait: its picture is being made or is
    next, or has only just come. */
 int seek_preview_wait(double seconds, double late);
 /* Reads the film's index ahead of the first seek, once, so that its picture comes in time. */
 void seek_preview_warm(const char *url);
+/* Makes the next picture ahead of a seek, if it is time for one; to be called now and then while the film plays with
+   enough of it buffered. `at` is the place it is at. */
+void seek_preview_ahead(const char *url, double at, double length);
 /* The film is closed, or another one comes: its connection and index go. */
 void seek_preview_end(void);
 /* A new play: the log lines below may be written again. */
@@ -80,6 +117,9 @@ static inline unsigned seek_preview(const char *url, double seconds) {
   (void)seconds;
   return 0;
 }
+static inline int seek_preview_at(void) {
+  return -1;
+}
 static inline void seek_preview_clear(void) {}
 static inline int seek_preview_wait(double seconds, double late) {
   (void)seconds;
@@ -88,6 +128,11 @@ static inline int seek_preview_wait(double seconds, double late) {
 }
 static inline void seek_preview_warm(const char *url) {
   (void)url;
+}
+static inline void seek_preview_ahead(const char *url, double at, double length) {
+  (void)url;
+  (void)at;
+  (void)length;
 }
 static inline void seek_preview_end(void) {}
 static inline void seek_preview_begin(void) {}

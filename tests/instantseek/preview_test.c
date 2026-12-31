@@ -41,6 +41,13 @@ void seek_preview_note(const char *key, const char *fmt, ...) {
   notes++;
 }
 static double waited;
+static double ahead;
+static int aheads;
+void seek_preview_ahead(const char *url, double place, double length) {
+  assert(url == P.url && length == 100);
+  ahead = place;
+  aheads++;
+}
 int seek_preview_wait(double seconds, double late) {
   assert(seconds == P.seekT);
   waited = late;
@@ -71,7 +78,10 @@ static int form_touch(void) {
 static double dur(void) {
   return 100;
 }
-static double at;
+static double at, buffered;
+__attribute__((unused)) static double video_buffered_end(void) {
+  return buffered;
+}
 static double video_time(void) {
   return at;
 }
@@ -109,6 +119,13 @@ static void budget_checks(void) {
   assert(sp_memory_ok(-1, 160) && sp_memory_ok(110, 110) && sp_memory_ok(4096, 110));
   assert(!sp_memory_ok(109, 110) && !sp_memory_ok(0, 1));
   puts("seek previews: budget and memory limits OK");
+  /* the pictures made ahead: a minute apart in a short film, over all of a long one, the nearest to the place first */
+  assert(sp_ahead_place(0, 600) == 30 && sp_ahead_place(9, 600) == 570 && sp_ahead_place(10, 600) == -1);
+  assert(sp_ahead_place(0, 9000) == 150 && sp_ahead_place(SP_AHEAD - 1, 9000) == 8850);
+  assert(sp_ahead_place(-1, 9000) == -1 && sp_ahead_place(SP_AHEAD, 9000) == -1 && sp_ahead_place(0, 0) == -1);
+  assert(sp_ahead_next(0, 100, 600) == 1 && sp_ahead_next(2, 100, 600) == 2 && sp_ahead_next(6, 100, 600) == 0);
+  assert(sp_ahead_next(~0u, 100, 600) == -1 && sp_ahead_next(0x3ff, 100, 600) == -1 && sp_ahead_next(0, 9, 20) == -1);
+  puts("seek previews: the places of the pictures made ahead OK");
 }
 
 int main(void) {
@@ -129,6 +146,7 @@ int main(void) {
   preview_warm();
   clock_s = 60;
   preview_warm();
+  preview_ahead();
   assert(P.pvWarm);
   puts("seek previews: unsupported target skips settings and decoder OK");
 #else
@@ -257,5 +275,37 @@ int main(void) {
   }
   P.isHls = 0;
   puts("seek previews: the index is read once, while the film plays OK");
+
+  /* pictures made ahead: once a second at the most, with enough buffered, and only while the film just plays */
+  P.seekT = -1;
+  at = 40;
+  buffered = 54;
+  clock_s = 1000;
+  touch = 0;
+  preview_ahead();
+  buffered = 56;
+  clock_s += .5;
+  preview_ahead();
+  assert(!aheads);
+  clock_s += .6;
+  preview_ahead();
+  assert(aheads == 1 && ahead == 40);
+  at = 95; /* the end is buffered: there is no more to have */
+  buffered = 99.5;
+  clock_s += 1;
+  preview_ahead();
+  assert(aheads == 2);
+  for (int why = 0; why < 6; why++) {
+    P.pvWarm = why != 0;
+    touch = why == 1;
+    P.seekT = why == 2 ? 50 : -1;
+    buffering = why == 3 ? VID_BUFFERING : VID_PLAYING;
+    P.isP2p = why == 4;
+    setting = why == 5 ? "false" : "true";
+    clock_s += 2;
+    preview_ahead();
+  }
+  assert(aheads == 2);
+  puts("seek previews: pictures are made ahead only while the film plays with enough buffered OK");
 #endif
 }

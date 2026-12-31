@@ -8,6 +8,7 @@ for fmt in mkv mp4; do
     -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,noise=alls=20:allf=t' -c:v "$codec" -crf 12 -g 25 -pix_fmt yuv420p -preset ultrafast \
     "$d/test.$fmt"
 done
+ffmpeg -v error -f lavfi -i color=blue:s=320x180:d=120:r=5 -c:v libx264 -g 25 -pix_fmt yuv420p -preset ultrafast "$d/ahead.mkv"
 # as many frames as two hours have, in five minutes: an index of several MB at the end of the file
 ffmpeg -v error -f lavfi -i color=red:s=64x36:r=1000:d=300 -map 0 -map 0 -c:v libx264 -preset ultrafast -bf 2 -g 2000 \
   "$d/long.mp4"
