@@ -7,6 +7,7 @@
 #include "core/keys.h"
 #include "core/store.h"
 #include "core/miniwin.h"
+#include "core/iptv.h"
 #include "core/i18n.h"
 #include "ui/shared.h"
 #include "ui/osk.h"
@@ -2839,9 +2840,10 @@ void app_menu_search(void) {
 }
 #endif
 static void key_dispatch(int k, int repeat) {
-  if (k == K_OK && repeat) {
-    return;
-  } /* repeats of a held OK: the hold timer decides */
+  if (k == K_OK && repeat && !osk_repeats())
+    return; /* repeats of a held OK: the hold timer decides (on the drawn Backspace it goes on erasing) */
+  if ((k == K_RED || k == K_GREEN) && osk_up())
+    return; /* (another page would open and lose what was typed) */
   if (k == K_OK || k == K_BACK)
     sound_play(SND_FOCUS); /* a press: the same tap as a move */
   if (k == K_OK)
@@ -2918,7 +2920,7 @@ int app_edit(int cmd) {
     return 1;
   if ((cmd & ~TE_SEL) != TE_PASTE)
     return 0;
-  char c[256];
+  char c[IPTV_URL_MAX + 1]; /* (the longest a field takes: a playlist's address) */
   if (sc->text && tedit_clipboard(c, sizeof c)) { /* a line that only takes typed text (the language search) */
     app_text(c);
     return 1;
@@ -2940,12 +2942,13 @@ void app_text(const char *utf8) {
     return;
   }
 #endif
-  if (app_overlay && app_overlay->text)
-    app_overlay->text(utf8);
-  else if (screens[SCR] && screens[SCR]->text)
+  if (app_overlay) { /* (a menu or a card over the page takes no letters, and the page under it gets none) */
+    if (app_overlay->text)
+      app_overlay->text(utf8);
+  } else if (screens[SCR] && screens[SCR]->text)
     screens[SCR]->text(utf8);
   /* a keyboard typing on one of the tabs: Search opens with it (a letter or digit; Space stays play/pause) */
-  else if (!app_overlay && app_is_board(SCR) && !player_open() && app_splash_done && (unsigned char)utf8[0] > ' ') {
+  else if (app_is_board(SCR) && !player_open() && app_splash_done && (unsigned char)utf8[0] > ' ') {
     extern void search_start_typing(const char *utf8);
     app_key(K_GREEN, 1, 0);
     app_key(K_GREEN, 0, 0);

@@ -31,6 +31,7 @@
 #include "ui/text.h"
 #include "ui/widgets.h"
 #include "ui/osk.h"
+#include "ui/field.h"
 #include <strings.h>
 #include <math.h>
 #include <stdio.h>
@@ -38,10 +39,12 @@
 #include "platform/plat.h"
 
 #define MAXP 8
+#define NAME_MAX_LEN 20 /* a profile's name, in bytes */
 static struct {
   int open, was, mode, idx, pinMode, addMode, pad, busy;
   int direct, setPin, rename; /* opened straight on the add form, or on the pad that chooses the PIN (Settings) */
   char addName[24];
+  Field field; /* a computer: the caret and the selection in addName */
   Osk osk;
   double at, outAt;
   char pin[12], pinFirst[12], err[96]; /* pinFirst: the PIN being chosen, typed once and waiting to be typed again */
@@ -151,6 +154,7 @@ static void on_added(int ok, const char *err, void *ud) {
 static void add_open(void) {
   P.addMode = 1;
   P.addName[0] = 0;
+  field_begin(&P.field);
   P.err[0] = 0;
   if (osk_system()) {
     osk_system_open(P.addName, KB_NAME);
@@ -263,7 +267,9 @@ static int key(int k) {
   if (P.addMode) {
     if (P.busy)
       return 1;
-    if (k == K_BACK && (!P.addName[0] || osk_system() || !P.osk.open)) { /* (no keys drawn: Escape cancels) */
+    /* (no keys drawn: Escape cancels; the drawn ones say when a held Back has only emptied the name) */
+    if (k == K_BACK &&
+        (osk_system() || !P.osk.open || (!P.addName[0] && osk_key(&P.osk, k, P.addName, NAME_MAX_LEN + 1) == 2))) {
       P.addMode = 0;
       P.err[0] = 0;
       osk_close(&P.osk);
@@ -292,7 +298,7 @@ static int key(int k) {
     } /* a keyboard's Enter: done (a click types the key under it) */
 #endif
     P.err[0] = 0;
-    if (osk_key(&P.osk, k, P.addName, 21) == 2)
+    if (osk_key(&P.osk, k, P.addName, NAME_MAX_LEN + 1) == 2)
       add_submit();
     return 1;
   }
@@ -372,6 +378,12 @@ static void h_save(int a, int b) {
     nkb_close(); /* (the form may be gone after this; a tap on the field brings the keyboard back) */
     add_submit();
   }
+}
+static void h_name(int yes, int b) { /* a computer's buttons under the name */
+  if (yes)
+    h_save(0, b);
+  else
+    h_back(0, b);
 }
 static void h_act(int i, int b) {
   (void)b;
@@ -466,12 +478,19 @@ static void draw(void) {
     text_draw(P.rename ? T("Rename profile") : T("Add profile"), SB_W / 2, ph ? bar - text_line_height(22) / 2.0f : 130,
               ph ? 22 : 60, 700, WHITE_A(255), -0.5f, ph ? SB_W - 128 : 0, ALIGN_CENTER);
     gfx_rrect(fx, fy, kw, fh, ph ? 12 : 20, WHITE_A(26));
-    text_draw(shown, SB_W / 2, fy + fh / 2 - text_line_height(ph ? 18 : 38) / 2, ph ? 18 : 38, 600, WHITE_A(240), 0,
-              kw - 40, ALIGN_CENTER);
+    if (field_here(&P.osk))
+      field_draw(&P.field, P.addName, P.addName, fx + 20, fy, kw - 40, fh, 38, 600, WHITE_A(240), ALIGN_CENTER);
+    else
+      text_draw(shown, SB_W / 2, fy + fh / 2 - text_line_height(ph ? 18 : 38) / 2, ph ? 18 : 38, 600, WHITE_A(240), 0,
+                kw - 40, ALIGN_CENTER);
     if (P.busy || P.err[0])
       text_draw(P.busy ? T("Adding\xe2\x80\xa6") : P.err, SB_W / 2, fy + fh + 14, ph ? 14 : 26, 500,
                 P.busy ? WHITE_A(190) : RGB(0xff, 0x9a, 0x9a), 0, SB_W - 32, ALIGN_CENTER);
-    if (!ph)
+    if (field_here(&P.osk)) {
+      field_box(fx, fy, kw, fh);
+      if (P.open && !P.busy)
+        field_buttons(T(P.rename ? "Save" : "Add"), T("Cancel"), SB_W / 2, fy + fh + 66, h_name);
+    } else if (!ph)
       osk_draw(&P.osk, fx, fy + fh + 66, kw);
     else if (P.open) {
       hit_act(fx, fy, kw, fh, h_field, 0, 0);
@@ -561,27 +580,17 @@ static void text_in(const char *u) {
   } /* Backspace with nothing to delete: Back */
   if (!P.addMode || P.busy)
     return;
-  size_t n = strlen(P.addName);
-  if (!strcmp(u, "\b")) {
-    if (n) {
-      n--;
-      while (n && (P.addName[n] & 0xc0) == 0x80)
-        n--;
-      P.addName[n] = 0;
-    }
-    P.err[0] = 0;
-    return;
-  }
-  if ((unsigned char)u[0] < ' ')
-    return;
-  size_t m = strlen(u);
-  if (n + m >= 21)
-    return;
-  memcpy(P.addName + n, u, m + 1);
-  P.osk.shift = 0;
+  field_type(&P.field, P.addName, NAME_MAX_LEN, u);
+  if (u[0] != '\b')
+    P.osk.shift = 0;
   P.err[0] = 0;
 }
-static Screen overlay = { NULL, NULL, key, tick, draw, NULL, NULL, text_in };
+static int edit(int cmd) {
+  if (!P.open || !P.addMode || P.busy)
+    return 0;
+  return field_edit(&P.field, P.addName, NAME_MAX_LEN, cmd, 0, &P.osk);
+}
+static Screen overlay = { NULL, NULL, key, tick, draw, NULL, NULL, text_in, NULL, NULL, NULL, edit };
 void profiles_at_start(void) {
   if (kids_active())
     return;
