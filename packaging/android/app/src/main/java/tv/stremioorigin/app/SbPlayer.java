@@ -71,7 +71,7 @@ public final class SbPlayer {
     static ViewGroup box;
 
     // the snapshot (guarded by SbPlayer.class)
-    static final double[] snap = new double[15];
+    static final double[] snap = new double[16];
     static int flags;                 // 1 tracks changed, 2 error changed, 4 HDR changed
     static String err = "", hdr = "", audioList = "", textList = "";
     // on the main thread
@@ -656,7 +656,7 @@ public final class SbPlayer {
     static boolean ticking;   // on the main thread
     static final Runnable tick = new Runnable() { @Override public void run() { ticking = false; refresh(); } };
     static void refresh() {
-        double st = 0, t = 0, dur = 0, buf = 0; boolean media = false; double audioBad = 0, audioCur = -1; boolean live = firstFrame, asIs = false;
+        double st = 0, t = 0, dur = 0, buf = 0; boolean media = false, onHold = false; double audioBad = 0, audioCur = -1; boolean live = firstFrame, asIs = false;
         if (player != null) {
             int s = player.getPlaybackState(); media = s != Player.STATE_IDLE;
             if (hasError) st = 6;
@@ -664,7 +664,7 @@ public final class SbPlayer {
             else if (s == Player.STATE_BUFFERING) st = everReady ? 4 : 1;
             // (another app has the sound for a moment, a call or an assistant: the film stands still and goes on by itself. Said as
             // playing, it looked like a stream that has stopped coming)
-            else if (s == Player.STATE_READY) st = player.getPlayWhenReady() && !held() ? 2 : 3;
+            else if (s == Player.STATE_READY) { onHold = player.getPlayWhenReady() && held(); st = player.getPlayWhenReady() && !onHold ? 2 : 3; }
             else if (s == Player.STATE_ENDED) st = 5;
             t = Math.max(0, player.getCurrentPosition() / 1000.0);
             long d = player.getDuration(); dur = d == C.TIME_UNSET || d <= 0 ? 0 : d / 1000.0;
@@ -682,7 +682,7 @@ public final class SbPlayer {
         }
         synchronized (SbPlayer.class) {
             snap[0] = st; snap[1] = t; snap[2] = dur; snap[3] = buf; snap[4] = vw; snap[5] = vh; snap[6] = fps;
-            snap[7] = live ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0; snap[14] = asIs ? 1 : 0;
+            snap[7] = live ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0; snap[14] = asIs ? 1 : 0; snap[15] = onHold ? 1 : 0;
         }
         if (media && !ticking) { ticking = true; ui.postDelayed(tick, 50); }
     }

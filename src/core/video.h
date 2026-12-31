@@ -50,6 +50,15 @@ static inline double video_live_from(void) {
 }
 #endif
 VidState video_state(void);
+/* 1 while the system holds a film that is to play: another app has the sound for a moment (a call, an assistant). It
+   reads as paused, and it goes on by itself unless video_pause is called */
+#ifdef __ANDROID__
+int video_held(void);
+#else
+static inline int video_held(void) {
+  return 0;
+}
+#endif
 /* VID_ENDED, but not at the film's end: the stream's server went away and the player had nothing more. *at: the place
    to go on from, the one a jump asked for when that is what could not be fetched. (Other platforms report an error) */
 #if SB_CUT_OFF

@@ -344,6 +344,7 @@ typedef struct {
   char memberKey[PARTY_ID];
   /* the player */
   int open, loading, playing, seeking, ended, rendered, background;
+  int held; /* the system stands its picture still, for a call */
   char key[PARTY_KEY];
   double pos, dur;
   float speed;
@@ -822,7 +823,7 @@ static int e_local(void *ud, PartyLocal *l) {
   l->loading = pe->loading;
   l->rendered = pe->rendered;
   l->ended = pe->ended;
-  l->background = pe->background;
+  l->background = pe->background || pe->held; /* (as player_party_local and env_local) */
   l->seeking = pe->seeking;
   l->speed = pe->speed;
   return 1;
@@ -942,7 +943,7 @@ static void peer_step(Peer *pe, int dt) {
     pe->loading = 0;
     pe->rendered = 1;
   }
-  if (pe->rendered && pe->playing && !pe->loading && !pe->seeking && !pe->ended)
+  if (pe->rendered && pe->playing && !pe->loading && !pe->seeking && !pe->ended && !pe->held)
     pe->pos += dt * (double)pe->speed * pe->clockSkew;
   if (pe->pos >= pe->dur)
     pe->ended = 1;
@@ -1528,6 +1529,18 @@ static void sim_tests(void) {
   peers[1].background = 0;
   verdict("back from the background: the host is not thrown back or paused", thrown_back(0, 8000) < 600 && peers[0].playing);
   verdict("... the one who came back plays on with the party", peers[1].playing && gap(0, 1) < 800);
+  for (int i = 0; i < 2; i++) { /* the host, then a guest */
+    two_playing(&film);
+    peers[i].held = 1;
+    peers[i].nSeeks = peers[!i].nPauses = 0;
+    double from = peers[!i].pos;
+    advance(120000);
+    verdict("a call of two minutes holds one: it does not jump after the others meanwhile", !peers[i].nSeeks);
+    verdict("... and their film is not stopped", !peers[!i].nPauses && peers[!i].pos - from > 119000);
+    peers[i].held = 0;
+    advance(8000);
+    verdict("... it is with them again after the call", peers[0].playing && peers[1].playing && gap(0, 1) < 800);
+  }
   two_playing(&film);
   peers[0].loading = peers[1].loading = 1; /* no one can play: no reason to go on without them */
   advance(40000);
@@ -1548,6 +1561,13 @@ static void sim_tests(void) {
   advance(5000);
   verdict("a host alone buffers for 40 s: nothing is skipped",
           peers[0].playing && peers[0].pos - held > 4000 && peers[0].pos - held < 5500 && !peers[0].nSeeks);
+  held = peers[0].pos;
+  peers[0].held = 1;
+  advance(120000);
+  peers[0].held = 0;
+  advance(5000);
+  verdict("... held by a call for two minutes: nothing is skipped either",
+          peers[0].playing && peers[0].pos - held > 4000 && peers[0].pos - held < 5500);
   held = peers[0].pos;
   peers[0].background = 1;
   peers[0].playing = 0;
