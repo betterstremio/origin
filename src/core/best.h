@@ -165,18 +165,20 @@ const Stream *best_pick_o(const Stream *const *list, int n, double durMin, const
                           const BestLangs *langs, const BestOrder *ord);
 /* the "First in the addon's list" pick: no scoring, and one candidate kept however long the lists are. Every addon's
    answer is offered with its place (gi) in the viewer's addon order; the candidate is the first playable stream (a url
-   set: a cam or a big file is still taken) of the lowest addon seen. ok (may be NULL) drops streams that cannot work */
+   set: a cam or a big file is still taken) of the lowest addon seen. ok (may be NULL) drops streams that cannot work;
+   avoid (may be NULL): the words to avoid, as BestOrder has them: a stream with one is gone past */
 #define BEST_FIRST_ADDONS 128
 typedef struct {
-  Stream pick;
-  int have, at;
+  Stream pick, avoided; /* avoided: the first one with a word to avoid */
+  int have, at, haveAvoided, avoidedAt;
   unsigned char ans[BEST_FIRST_ADDONS]; /* the addons that have answered (with streams or without) */
 } BestFirst;
 void best_first_reset(BestFirst *f);
 void best_first_answered(BestFirst *f, int idx);
-void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok)(const Stream *));
-/* the candidate once every addon before its own has answered (or waitedOut: they took too long); else NULL. *at (when
-   given) is the addon it came from */
+void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok)(const Stream *), const char *avoid);
+/* the candidate once every addon before its own has answered (or waitedOut: all have, or they took too long); else
+   NULL. One with a word to avoid only when waitedOut and nothing else came. *at (when given) is the addon it came
+   from */
 const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at);
 /* how a stream's text fits the languages: 0 names pri, 1 names fb, 2 names none (or English, or "multi"), 3 names only
    others. 2 when langs is NULL or has no pri. For ordering each addon's streams */

@@ -1639,11 +1639,28 @@ void best_first_answered(BestFirst *f, int idx) {
   if (idx >= 0 && idx < BEST_FIRST_ADDONS)
     f->ans[idx] = 1;
 }
-void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok)(const Stream *)) {
+static int stream_avoided(const Stream *s, const char *list) {
+  char t[2048], l[2048];
+  if (!list || !list[0])
+    return 0;
+  best_stream_info(s, t, sizeof t);
+  lower(t, l, sizeof l);
+  blank(l, "._-[]()");
+  return has_avoided(l, list);
+}
+void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok)(const Stream *), const char *avoid) {
   best_first_answered(f, gi);
   for (int i = 0; i < n; i++) {
     if (!items[i].url[0] || (ok && !ok(&items[i])))
       continue;
+    if (stream_avoided(&items[i], avoid)) { /* (the first of them is kept for when nothing else comes) */
+      if (!f->haveAvoided || gi < f->avoidedAt) {
+        f->avoided = items[i];
+        f->haveAvoided = 1;
+        f->avoidedAt = gi;
+      }
+      continue;
+    }
     if (!f->have || gi < f->at) { /* (strictly lower: on a tie the earlier one stays) */
       f->pick = items[i];
       f->have = 1;
@@ -1653,8 +1670,13 @@ void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok
   }
 }
 const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at) {
-  if (!f->have)
-    return NULL;
+  if (!f->have) {
+    if (!waitedOut || !f->haveAvoided)
+      return NULL; /* (any addon may still have one without those words) */
+    if (at)
+      *at = f->avoidedAt;
+    return &f->avoided;
+  }
   for (int g = 0; !waitedOut && g < f->at && g < BEST_FIRST_ADDONS; g++)
     if (!f->ans[g])
       return NULL;
@@ -2995,7 +3017,7 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
         }
       }
     if (F.first) {
-      best_first_offer(&F.fs, g->items, g->n, place_of(gi), first_usable_and_fresh);
+      best_first_offer(&F.fs, g->items, g->n, place_of(gi), first_usable_and_fresh, F.ord.avoid);
       if (g->n > 0 && g->n <= INT_MAX - F.n)
         F.n += g->n;
     } else if (g->n > 0 && g->n <= INT_MAX - F.n) {
