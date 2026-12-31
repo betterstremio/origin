@@ -213,6 +213,10 @@ static int film_load(void) {
   net_range_strict(S.net, 1);
   return 1;
 }
+static void film_at(void) { /* where the link led to: the next reads go there at once */
+  if (strlen(net_range_url(S.net)) < sizeof S.at - 1)
+    snprintf(S.at, sizeof S.at, "%s", net_range_url(S.net));
+}
 /* the film of this request, open: the one kept from the last picture, or read now */
 static int film_open(Request *r) {
   if (S.file && !strcmp(S.url, r->url))
@@ -234,8 +238,8 @@ static int film_open(Request *r) {
   S.file = ((SpOpen)dlsym(S.lib, "sp_open_v2"))(read_part, NULL);
   r->ok = S.file != NULL;
   report(r, S.why());
-  if (S.file && strlen(net_range_url(S.net)) < sizeof S.at - 1)
-    snprintf(S.at, sizeof S.at, "%s", net_range_url(S.net));
+  if (S.file)
+    film_at();
   int same = current(r);
   pthread_mutex_lock(&lock);
   indexing = 0;
@@ -257,6 +261,8 @@ static void film_picture(Request *r) {
   }
   S.r = r;
   r->ok = S.frame(S.file, r->second, r->rgb);
+  if (r->ok && !S.at[0])
+    film_at();
   report(r, S.why());
 }
 static void *worker(void *opaque) {
@@ -266,8 +272,10 @@ static void *worker(void *opaque) {
     int open = film_open(r);
     if (open && r->second >= 0 && current(r))
       film_picture(r);
-    if (!open || r->fail)
+    if (!open || (r->fail && r->limit != SP_LIM_TIME))
       film_close(); /* (a link that no longer answers is asked of the addon again) */
+    else if (r->fail)
+      S.at[0] = 0; /* (too slow: a long film's index is kept, and only the address is asked for again) */
   }
   free(r->url);
   r->url = NULL;

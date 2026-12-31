@@ -7,7 +7,7 @@
 #include <unistd.h>
 #include "core/seekpreview.c"
 
-static atomic_int ticks, reads, blocked, refuse, conns, open_conns, memory = 512;
+static atomic_int ticks, reads, blocked, refuse, late, conns, open_conns, memory = 512;
 static const char *wanted; /* the address the next reads are for */
 static int textures, freed;
 static const char *movie;
@@ -62,6 +62,10 @@ int net_range_get(NetRange *r, const char *url, long long start, long len, unsig
     usleep(1000);
   if (refuse)
     return NR_HTTP;
+  if (late) { /* the read is cut at its time limit */
+    ticks += timeout;
+    return NR_TIMEOUT;
+  }
   FILE *f = fopen(movie, "rb");
   assert(f && !fseek(f, 0, SEEK_END));
   *total = ftell(f);
@@ -219,6 +223,25 @@ int main(int argc, char **argv) {
   assert(seek_preview(url, 3) == 4 && seek_preview_wait(3, 0));
   ticks += SP_SHOW_MS;
   assert(!seek_preview_wait(3, 0));
+  seek_preview_clear();
+  /* a picture that takes too long: the film stays open with its index, only the address is asked for again */
+  late = 1;
+  ticks += 1000;
+  assert(!seek_preview(url, 5));
+  ticks += 1000;
+  assert(!seek_preview(url, 5));
+  wait_done();
+  assert(!seek_preview(url, 5) && S.file && conns == 4 && !S.at[0]);
+  seek_preview_clear();
+  late = 0;
+  wanted = url;
+  ticks += 1000;
+  assert(!seek_preview(url, 4));
+  ticks += 1000;
+  assert(!seek_preview(url, 4));
+  wait_done();
+  assert(seek_preview(url, 4) == 5 && conns == 4 && !strcmp(S.at, "https://cdn.invalid/token"));
+  wanted = NULL;
   seek_preview_clear();
   seek_preview_end();
   /* an index that comes slowly: a seek does not wait for all of it, and it still serves the next one */
