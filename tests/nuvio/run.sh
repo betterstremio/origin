@@ -8,7 +8,7 @@ gcc $F "$HERE/home_test.c" "$ROOT/src/core/nuvio_home.c" "$ROOT/third_party/cjso
 gcc $F $(sdl2-config --cflags) "$HERE/store_test.c" "$ROOT/src/core/store.c" "$ROOT/src/core/storescope.c" "$ROOT/third_party/cjson/cJSON.c" $(sdl2-config --libs) -lm -lpthread -o "$O/store" || exit 1
 python3 "$ROOT/tools/sbkeys.py" /dev/null "$O/sbkeys.h" || exit 1 # (no keys: the test has a server of its own)
 STRIP=-Wl,--gc-sections; [ "$(uname -s)" = Darwin ] && STRIP=-Wl,-dead_strip
-gcc $F -ffunction-sections -fdata-sections -I"$O" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/session_test.c" "$ROOT/src/core/nuvio.c" "$ROOT/src/core/nuvio_merge.c" "$ROOT/src/core/nuvio_home.c" "$ROOT/src/core/store.c" "$ROOT/src/core/storescope.c" "$ROOT/third_party/cjson/cJSON.c" "$STRIP" $(sdl2-config --libs) -lm -lpthread -o "$O/session" || exit 1
+gcc $F -Dtime=test_time -ffunction-sections -fdata-sections -I"$O" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/session_test.c" "$ROOT/src/core/nuvio.c" "$ROOT/src/core/nuvio_merge.c" "$ROOT/src/core/nuvio_home.c" "$ROOT/src/core/store.c" "$ROOT/src/core/storescope.c" "$ROOT/third_party/cjson/cJSON.c" "$STRIP" $(sdl2-config --libs) -lm -lpthread -o "$O/session" || exit 1
 gcc $F -Dtime=t_time -ffunction-sections -fdata-sections -I"$O" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/sync_test.c" "$ROOT"/src/core/{nuvio,nuvio_merge,nuvio_home,store,storescope,stremio,videos,addons,upnext,reltime}.c "$ROOT/third_party/cjson/cJSON.c" "$STRIP" $(sdl2-config --libs) -lz -lm -lpthread -o "$O/sync" || exit 1
 # leak checking exists on Linux only (macOS AddressSanitizer aborts when asked for it)
 LEAKS=0; [ "$(uname -s)" = Linux ] && LEAKS=1
