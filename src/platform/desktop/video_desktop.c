@@ -2,7 +2,8 @@
    screens can be worked on. For testing: a URL with "fail" in it errors 1.2 s after loading; SB_VID_SIZE=1920x1080
    sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START where the first load
    starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
-   can be watched. */
+   can be watched. SB_VID_STALL=10: the source stops after 10 s of film; 10-40: until second 40; 10-12-6: and again
+   after every 6 s of film. */
 #include "core/video.h"
 #include "core/logurl.h"
 #include <SDL2/SDL.h>
@@ -229,6 +230,20 @@ void video_pump(void) {
     live = 1;
     t0 = now - s0;
     pos = s0;
+  }
+  const char *stall = getenv("SB_VID_STALL"); /* "10", "10-40", "10-12-6" */
+  if (stall && (st == VID_PLAYING || st == VID_BUFFERING)) {
+    static double since, next;
+    double from = 0, end = 1e9, every = 0;
+    sscanf(stall, "%lf-%lf-%lf", &from, &end, &every);
+    int out = st == VID_BUFFERING ? now - since < end - from : now - t0 >= (since ? next : from) && (!since || every);
+    if (out && st == VID_PLAYING)
+      since = now;
+    if (!out && st == VID_BUFFERING) {
+      t0 = now - pos;
+      next = pos + every;
+    }
+    st = out ? VID_BUFFERING : VID_PLAYING;
   }
   if (st == VID_PLAYING) {
     pos = now - t0;

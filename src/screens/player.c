@@ -468,7 +468,10 @@ static struct {
   Mo p2pA;
 
   /* prompts (shown: the one drawn, kept while it fades out) */ PPrompt prompt, shown;
-  int dismissed[5];
+  int dismissed[6];
+  double waitSince; /* the picture has stood still since then, waiting for the source; 0: it runs */
+  double waited, waitTick; /* the seconds it stood still of late: they wear off as it plays (stall_offer_due) */
+  double muteTill; /* the TV can't play the film's sound: another source is offered until then */
   struct {
     int has;
     double s, e;
@@ -2984,6 +2987,8 @@ static void sync_tick(void) {
 
 /* ---- audio ---- */
 #define FILE_AUDIO_ID 1000
+static int next_source_ok(void);
+#define MUTE_OFFER_S 20 /* the "Next source" button beside a film without sound */
 typedef struct {
   MkvAudio file[AUDIO_MAX];
   VidTrack native[AUDIO_MAX];
@@ -3002,6 +3007,7 @@ static void set_audio(int i, int fileOrd) {
   P.autoAudDone = 1;
   P.dts.pickAlt = P.dts.lateList = P.dts.noAlt = 0; /* (a track picked: no other chosen after a fallback) */
   P.dts.warned = 0;
+  P.muteTill = 0;
   video_select_audio(i);
   if (P.dts.nativeOrd) {
     P.dts.nativeOrd = 0;
@@ -3902,7 +3908,10 @@ static void dts_tick(void) {
   if (P.dts.noAlt == 1 && !P.dts.lateList && unsup && video_live() && video_state() == VID_PLAYING) {
     P.dts.noAlt = 2;
     fprintf(stderr, "[dts] no sound this TV plays: the picture plays on\n");
-    toast(T("This TV can’t play this film’s sound. The picture plays on"), 6000, NULL);
+    /* another source may have sound it plays: check_prompt offers it, and the words stay beside the button */
+    P.muteTill = now_() + MUTE_OFFER_S;
+    toast(T("This TV can’t play this film’s sound. The picture plays on"),
+          next_source_ok() ? MUTE_OFFER_S * 1000 : 6000, NULL);
   }
   int hidden = ord >= 0 && j < 0 && (a.nNative || video_live() || unsup);
   int rejected = !P.dts.nativeOrd && unsup && (hidden || (j >= 0 && audio_native_current() == a.native[j].idx));
@@ -4812,6 +4821,7 @@ static void shuffle_follow(const char *vid) {
 static void choose_prepared(const char *vid, int fromStart);
 static void go_next(void);
 static void next_auto(void);
+static void next_source(void);
 static void dismiss_prompt(void) {
   if (P.prompt.k)
     P.dismissed[P.prompt.k] = 1;
@@ -4841,10 +4851,63 @@ static void prompt_go(int i) {
     }
   } else if (!strcmp(id, "credits"))
     dismiss_prompt();
-  else
+  else if (!strcmp(id, "nsrc")) {
+    dismiss_prompt(); /* (once per play: the button is among the controls) */
+    next_source();
+  } else
     go_next();
 }
+/* the source sends nothing any more, or too little: another one is offered, never changed to by itself (the line may be
+   what is down). A swarm often needs longer to go on. A source a little too slow stops the film again and again, never
+   for long: its stops are added up, less one second for every STALL_WEAR_S played in between, and the offer stays for a
+   moment after the film goes on, as such a stop is too short to press anything in */
+#define STALL_OFFER_S 20
+#define STALL_WEAR_S 12
+#define STALL_STAY_S 8
+static int stall_need(void) {
+  return STALL_OFFER_S * (P.isP2p ? 2 : 1);
+}
+static void stall_count(int wait) {
+  double n = now_(), d = n - P.waitTick;
+  P.waitTick = n;
+  if (d > 0 && d < 1) /* (longer: the app was away) */
+    P.waited = fmax(0, P.waited + (wait ? d : paused() ? 0 : -d / STALL_WEAR_S));
+  if (!wait) /* (one long stop is over: the offer stays for its moment, not for minutes) */
+    P.waited = fmin(P.waited, stall_need());
+}
+static int stall_offer_due(void) {
+  int need = stall_need();
+  if (P.dismissed[5] || !next_source_ok())
+    return 0;
+  return now_() < P.muteTill || (P.waitSince && now_() - P.waitSince >= need) ||
+         (P.waited >= need - (P.prompt.k == 5) * (double)STALL_STAY_S / STALL_WEAR_S);
+}
 static void check_prompt(void) {
+  int stuck = stall_offer_due();
+  if (P.prompt.k == 5) {
+    if (stuck)
+      return;
+    P.prompt.k = 0; /* it goes on */
+    if (P.mode == 3) { /* (the focus was on it: to the controls when they are up, and they go by themselves) */
+      P.mode = P.osd ? 1 : 0;
+      if (P.osd)
+        arm_hide();
+    }
+    paint_prompt();
+  } else if (stuck && P.mode != 3) {
+    if (now_() < P.muteTill)
+      fprintf(stderr, "[player] no sound this TV plays: another source is offered\n");
+    else
+      fprintf(stderr, "[player] nothing for %.0f s, %.0f s of late: another source is offered\n",
+              P.waitSince ? now_() - P.waitSince : 0, P.waited);
+    memset(&P.prompt, 0, sizeof P.prompt);
+    P.prompt.k = 5;
+    P.prompt.b[0].id = "nsrc";
+    snprintf(P.prompt.b[0].lb, 48, "%s", T("Next source"));
+    P.prompt.nbtn = 1;
+    paint_prompt();
+    return;
+  }
   double d = dur();
   if (d <= 0 || P.seekT >= 0 || !r81_place_sure())
     return; /* (#81: the credits card and its autoplay wait for the stream's own clock) */
@@ -9278,6 +9341,11 @@ static void css(void) {
      none) and goes as soon as the time moves again */
   VidState vs = video_state();
   int wait = P.live && !paused() && (vs == VID_BUFFERING || vs == VID_LOADING || video_settling() || stalled(vs));
+  stall_count(wait && !video_settling() && P.seekT < 0);
+  if (!wait)
+    P.waitSince = 0;
+  else if (!P.waitSince)
+    P.waitSince = now_();
   if (wait)
     mo_to(&P.bufA, 1, .2f, C_EASE, .3f);
   else
