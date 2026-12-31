@@ -3075,7 +3075,7 @@ static int audio_rank(const char *const *want, int nw, const char *lang, const c
   tm_load();
   const TmCand candidate = { lang, name, NULL, 0 };
   int own = P.tm.aOn ? tm_match_score(&P.tm.a, &candidate) : 0;
-  if (own)
+  if (own && (own > 1 || !track_is_comment(name))) /* (a commentary only by its own label) */
     return 10 + 2 * (own - 1) + def;
   if (track_is_comment(name))
     return -1; /* (below every other track, flagged as the default or not) */
