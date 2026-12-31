@@ -1006,8 +1006,8 @@ void kids_draw(void) {
     return;
   }
   if (!tmdb_has_key() && K.tab != KH_LIVE) {
-    text_draw(T("A parent needs to set a TMDB key to check ratings."), 80, 210, 32, 500, WHITE_A(190), 0,
-              SB_W - 160, ALIGN_LEFT);
+    text_draw(T("A parent needs to add a TMDB key in Settings \xe2\x80\xba Keys to check ratings."), 80, 210, 32, 500,
+              WHITE_A(190), 0, SB_W - 160, ALIGN_LEFT);
     return;
   }
   if (!K.shown)

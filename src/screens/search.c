@@ -25,8 +25,7 @@
 #include "core/form.h"
 #include "core/gamepad.h"
 
-#define SKEYS SEARCH_KEYS
-#define NK SEARCH_NK
+#define NK keys_of()
 #define SMAX 24
 #define NCAT 32 /* (on_cat's token keeps the catalog's number in 5 bits) */
 #define SGC 4
@@ -154,12 +153,12 @@ int search_key_row_len(int r) {
   return r < SEARCH_KROWS ? KROW0[r + 1] - KROW0[r] : 3;
 }
 int search_key_index(int r, int c) {
-  return r < SEARCH_KROWS ? KROW0[r] + c : NK + c;
+  return r < SEARCH_KROWS ? KROW0[r] + c : SEARCH_NK + c;
 }
 void search_key_rc(int ki, int *r, int *c) {
-  if (ki >= NK) {
+  if (ki >= SEARCH_NK) {
     *r = SEARCH_KROWS;
-    *c = ki - NK;
+    *c = ki - SEARCH_NK;
     return;
   }
   int k = 0;
@@ -181,19 +180,89 @@ void search_key_pos(int ki, float *x, float *y, float *w) {
   } /* Space, Backspace, Clear: a third each */
   *y = r * SEARCH_KROWH;
 }
+/* A language with an alphabet of its own (Russian, Arabic): its letters come first, and a fourth key in the last row
+   changes to the Latin ones with the digits and back. The keys are then numbered on through those rows. */
+static int latinKeys; /* kept for the session */
+static int has_alphabet(void) {
+  return osk_alphabet(0, 0) != NULL;
+}
+static int own_keys(void) {
+  return !latinKeys && has_alphabet();
+}
 static int rows_of(void) {
   return SEARCH_KROWS;
 }
+static int row_len(int r) {
+  if (r >= SEARCH_KROWS)
+    return has_alphabet() ? 4 : 3;
+  if (!own_keys())
+    return search_key_row_len(r);
+  int n = 0;
+  for (const char *p = osk_alphabet(r, 0); *p; p++)
+    n += (*p & 0xc0) != 0x80;
+  return n;
+}
+static int keys_of(void) { /* the characters' keys: the last row's follow them */
+  int n = 0;
+  for (int r = 0; r < SEARCH_KROWS; r++)
+    n += row_len(r);
+  return n;
+}
 static int key_at(int r, int c) {
-  return search_key_index(r, c);
+  int n = c < row_len(r) ? c : row_len(r) - 1; /* (the language, and so the keys, may have changed) */
+  for (int i = 0; i < r; i++)
+    n += row_len(i);
+  return n;
+}
+static void key_rc(int ki, int *r, int *c) {
+  *r = 0;
+  while (*r < SEARCH_KROWS && ki >= row_len(*r))
+    ki -= row_len((*r)++);
+  *c = ki;
+}
+static void key_pos(int ki, float *x, float *y, float *w) {
+  int r, c;
+  if (!has_alphabet()) {
+    search_key_pos(ki, x, y, w);
+    return;
+  }
+  key_rc(ki, &r, &c);
+  *w = SEARCH_KW;
+  if (r < SEARCH_KROWS)
+    *x = (own_keys() ? c : KOFF[r] + c) * SEARCH_KPITCH;
+  else {
+    *w = (9 * SEARCH_KPITCH + SEARCH_KW - 3 * 8) / 4;
+    *x = c * (*w + 8);
+  }
+  *y = r * SEARCH_KROWH;
+}
+static void key_text(int ki, int up, char *out, size_t cap) { /* what a character's key types, or shows (up) */
+  int r, c;
+  key_rc(ki, &r, &c);
+  if (!own_keys()) {
+    char k = SEARCH_KEYS[search_key_index(r, c)];
+    snprintf(out, cap, "%c", up && k >= 'a' ? k - 32 : k);
+    return;
+  }
+  const char *p = osk_alphabet(r, up);
+  for (;; c--) {
+    int n = 1;
+    while ((p[n] & 0xc0) == 0x80)
+      n++;
+    if (!c || !p[n]) {
+      snprintf(out, cap, "%.*s", n, p);
+      return;
+    }
+    p += n;
+  }
 }
 /* Up or Down: the key in row r whose middle is nearest mx */
 static int key_near(int r, float mx) {
   int best = 0;
   float bd = 1e9f;
-  for (int c = 0; c < search_key_row_len(r); c++) {
+  for (int c = 0; c < row_len(r); c++) {
     float x, y, w;
-    search_key_pos(search_key_index(r, c), &x, &y, &w);
+    key_pos(key_at(r, c), &x, &y, &w);
     float d = fabsf(x + w / 2 - mx);
     if (d < bd) {
       bd = d;
@@ -421,10 +490,10 @@ static void type_key(int ki) {
   snprintf(q, sizeof q, "%s", S.q);
   size_t n = strlen(q);
   if (ki < NK) {
-    if (n < 40) {
-      q[n] = SKEYS[ki];
-      q[n + 1] = 0;
-    }
+    char k[8];
+    key_text(ki, 0, k, sizeof k);
+    if (n + strlen(k) <= 40)
+      snprintf(q + n, sizeof q - n, "%s", k);
   } else if (ki == NK) {
     if (n && n < 40 && q[n - 1] != ' ') {
       q[n] = ' ';
@@ -441,6 +510,10 @@ static void type_key(int ki) {
   } /* backspace */
   else if (ki == NK + 2)
     q[0] = 0; /* clear */
+  else { /* the other letters: the ring stays on this key, the last of its row on both */
+    latinKeys = own_keys();
+    return;
+  }
   set_q(q);
 }
 /* a keyboard: typed text goes straight into the query, Backspace ("\b") takes off a character; Enter after typing goes
@@ -1095,10 +1168,12 @@ static int key(int k) {
   if (S.zone == 0) {
     /* the keys keep their left-to-right order in every language, so the arrows move the way they look; the side
        toward the results is the right (the left in a right-to-left language, where the keyboard sits on the right) */
-    int rtl = app_rtl(), vk = rtl ? app_mirror_key(k) : k, last = search_key_row_len(S.kr) - 1;
+    int rtl = app_rtl(), vk = rtl ? app_mirror_key(k) : k, last = row_len(S.kr) - 1;
     int out = rtl ? (vk == K_LEFT && S.kc == 0) : (vk == K_RIGHT && S.kc == last);
     float x, y, w;
-    search_key_pos(key_at(S.kr, S.kc), &x, &y, &w);
+    if (S.kc > last)
+      S.kc = last;
+    key_pos(key_at(S.kr, S.kc), &x, &y, &w);
     float mx = x + w / 2;
     if (out) {
       if (S.nsug) {
@@ -1242,7 +1317,7 @@ static int key(int k) {
   return 1;
 }
 static void key_rect(int ki, float *x, float *y, float *w) {
-  search_key_pos(ki, x, y, w);
+  key_pos(ki, x, y, w);
   *x += app_rtl() ? SB_W - LEFT_X - 552 : LEFT_X;
   *y += TOP_Y + 76 + 18; /* (on the right in a right-to-left language, the keys in the same order) */
 }
@@ -1322,7 +1397,7 @@ static void ptr_off(void) {
 static void key_focus(int ki, int b) {
   (void)b;
   int kr, kc;
-  search_key_rc(ki, &kr, &kc);
+  key_rc(ki, &kr, &kc);
   ptr_off();
   if (S.zone != 0 || S.kr != kr || S.kc != kc) {
     S.zone = 0;
@@ -1424,7 +1499,8 @@ static void draw(void) {
   }
   if (keys) {
     /* the keyboard: the accent block slides under the focused key */
-    for (int i = 0; i < NK + 3; i++) {
+    int all = NK + row_len(SEARCH_KROWS);
+    for (int i = 0; i < all; i++) {
       float x, y, w;
       key_rect(i, &x, &y, &w);
       hit_add(x, y, w, 66, key_focus, NULL, i, 0);
@@ -1435,15 +1511,21 @@ static void draw(void) {
       gfx_rrect(S.kfx.v, S.kfy.v, S.kfw.v, 66, 14, ACC);
       gfx_offset_pop();
     }
-    for (int i = 0; i < NK + 3; i++) {
+    for (int i = 0; i < all; i++) {
       float x, y, w;
       key_rect(i, &x, &y, &w);
       int f = act && S.zone == 0 && key_at(S.kr, S.kc) == i;
       float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
       uint32_t fg = f ? ACC_FG : WHITE_A(219);
       if (i < NK) {
-        char s[2] = { (char)(SKEYS[i] >= 'a' ? SKEYS[i] - 32 : SKEYS[i]), 0 };
+        char s[8];
+        key_text(i, 1, s, sizeof s);
         text_draw(s, x + w / 2 + nx, y + (66 - text_line_height(28)) / 2 + ny, 28, 700, fg, 0, 0, ALIGN_CENTER);
+      } else if (i == NK + 3) {
+        char s[32] = "abc";
+        if (!own_keys())
+          osk_page_name(s, sizeof s);
+        text_draw(s, x + w / 2 + nx, y + (66 - text_line_height(24)) / 2 + ny, 24, 700, fg, 0, w - 16, ALIGN_CENTER);
       } else if (i == NK + 2)
         text_draw(T("Clear"), x + w / 2 + nx, y + (66 - text_line_height(24)) / 2 + ny, 24, 700, fg, 0.4f, w - 16,
                   ALIGN_CENTER);

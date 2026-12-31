@@ -47,7 +47,7 @@ void player_rest(int on); /* the app in the back with a paused film: the film's 
 #endif
 void player_back(void); /* in front again: a stream still loading when the app left goes on loading */
 int player_sleep(void); /* desktop: the computer is about to sleep: a film that plays is paused, its place saved */
-void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
+void player_away_save(int leaving); /* save the place of a film that plays on while the app is away */
 #if SB_BG_AUDIO
 int player_away_sound(void); /* 1: the film goes on as sound while the app is away (Play in the background) */
 #endif

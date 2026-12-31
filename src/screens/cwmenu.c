@@ -17,6 +17,7 @@
 #include "screens/revpanel.h"
 #include "screens/sheet.h"
 #include "screens/streams.h"
+#include "core/anime_page.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -916,6 +917,8 @@ void cwmenu_show(const Item *it) {
   M.from[4] = held ? fr : 0;
   float cur = M.closing ? M.out.v : M.open ? M.op.v : 0;
   M.it = *it;
+  anime_page_map_item(&M.it);
+  it = &M.it; /* (the options speak of the title they act on) */
   int live = !form_touch() && sb_is_channel(it) && !it->video && !it->ep, plays = live && live_plays_itself(it),
       page = plays && !live_opens_now();
   M.open = 1;
