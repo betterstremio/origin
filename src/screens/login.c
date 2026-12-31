@@ -511,6 +511,15 @@ static int key(int k) {
       SDL_StopTextInput();
       return 1;
     }
+    if (k == K_OK && app_ptr_pressing())
+      return 1; /* a click in the field being typed in stays there */
+    if (k == K_OK && L.zone == 1 && L.email[0] && L.pass[0]) { /* Enter after the password signs in */
+      L.editing = 0;
+      SDL_StopTextInput();
+      L.zone = 2;
+      do_email();
+      return 1;
+    }
 #endif
     if (k == K_BACK) {
       char *f = L.zone ? L.pass : L.email;

@@ -67,25 +67,31 @@ static int erase_selection(TEdit *t, char *buf) {
   erase(t, buf, a, b);
   return 1;
 }
+/* s without its control characters into out (NULL: only counted), at most room bytes and whole characters; line: its
+   first line only. Returns the bytes */
+static int clean(char *out, int room, const char *s, int line) {
+  int m = 0, whole = 0;
+  for (const char *p = s; p && *p && !(line && (*p == '\n' || *p == '\r')); p++) {
+    if ((unsigned char)*p < ' ' || *p == 0x7f)
+      continue;
+    if (!is_cont((unsigned char)*p))
+      whole = m;
+    if (m >= room)
+      return whole;
+    if (out)
+      out[m] = *p;
+    m++;
+  }
+  return m;
+}
 int tedit_insert(TEdit *t, char *buf, int max, const char *s) {
-  char clean[512];
-  int m = 0;
-  for (const char *p = s; *p && m < (int)sizeof clean - 1; p++)
-    if ((unsigned char)*p >= ' ' && *p != 0x7f)
-      clean[m++] = *p;
-  clean[m] = 0;
   tedit_sync(t, buf);
   erase_selection(t, buf);
-  int n = (int)strlen(buf);
-  if (n + m > max) { /* what fits, cut at a character boundary */
-    m = max - n;
-    while (m > 0 && is_cont((unsigned char)clean[m]))
-      m--;
-  }
+  int n = (int)strlen(buf), m = clean(NULL, max - n, s, 0);
   if (m <= 0)
     return 0;
   memmove(buf + t->caret + m, buf + t->caret, (size_t)(n - t->caret + 1));
-  memcpy(buf + t->caret, clean, (size_t)m);
+  clean(buf + t->caret, m, s, 0);
   t->caret += m;
   t->anchor = t->caret;
   t->len = n + m;
@@ -93,10 +99,7 @@ int tedit_insert(TEdit *t, char *buf, int max, const char *s) {
 }
 int tedit_clipboard(char *out, int cap) {
   char *c = getenv("SB_CLIPBOARD") ? SDL_strdup(getenv("SB_CLIPBOARD")) : SDL_GetClipboardText();
-  int m = 0;
-  for (const char *p = c; p && *p && *p != '\n' && *p != '\r' && m < cap - 1; p++)
-    if ((unsigned char)*p >= ' ' && *p != 0x7f)
-      out[m++] = *p;
+  int m = clean(out, cap - 1, c, 1);
   out[m] = 0;
   SDL_free(c);
   return m > 0;
@@ -150,17 +153,21 @@ int tedit_cmd(TEdit *t, char *buf, int max, int cmd, int secret) {
     if (secret)
       return 1; /* (a password never goes to the clipboard) */
     if (a != b) {
-      char c[512];
-      snprintf(c, sizeof c, "%.*s", b - a < 511 ? b - a : 511, buf + a);
+      char *c = malloc((size_t)(b - a) + 1);
+      if (!c)
+        return 1;
+      snprintf(c, (size_t)(b - a) + 1, "%s", buf + a);
       SDL_SetClipboardText(c);
+      free(c);
       if (cmd == TE_CUT)
         erase(t, buf, a, b);
     }
     return 1;
   case TE_PASTE: {
-    char c[512];
-    if (tedit_clipboard(c, sizeof c))
+    char *c = malloc((size_t)max + 1);
+    if (c && tedit_clipboard(c, max + 1))
       tedit_insert(t, buf, max, c);
+    free(c);
     return 1;
   }
   default:

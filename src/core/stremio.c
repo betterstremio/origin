@@ -134,6 +134,9 @@ typedef struct {
   void *ud;
   int gen;
 } CbBox;
+/* no answer, a server in trouble, or a network's own page in its place: the password was not looked at */
+#define SB_NO_ANSWER \
+  "Can\xe2\x80\x99t reach Stremio from this network. Check the connection or try another network, then try again"
 static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud;
   if (x->gen != acctGen) { /* (the viewer went back to the other account before this answer) */
@@ -155,7 +158,7 @@ static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
     const cJSON *e = js_obj(j, "error");
     /* 2: no such user, 3: another password (the server's own words are always English) */
     int code = (int)js_num(e, "code", 0);
-    const char *why = js_str(e, "message", st ? "Sign-in failed" : "No connection");
+    const char *why = js_str(e, "message", !st || st >= 500 || (st == 200 && !j) ? SB_NO_ANSWER : "Sign-in failed");
     x->cb(0, code == 2 || code == 3 ? "Wrong email or password" : why, x->ud);
   }
   net_json_free(j);
@@ -176,7 +179,7 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   /* no request could be made, not even from the reserve (0): the caller is told here, on its own (the UI's) thread */
   if (!x || !body || !net_post_json(STREMIO_API "/api/login", body, on_login, x)) {
     free(x);
-    cb(0, "No connection", ud);
+    cb(0, SB_NO_ANSWER, ud);
   }
   free(body);
 }

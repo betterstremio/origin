@@ -5,6 +5,7 @@
 #include "core/form.h"
 #include "platform/plat.h"
 #include "ui/osk.h"
+#include "ui/field.h"
 #include "ui/sound.h"
 #include "ui/orbs.h"
 #include "screens/cwmenu.h"
@@ -80,6 +81,7 @@ static struct {
   char chosen[96], head[96]; /* the collection being edited; what the menu is about, when not the title held */
   const char *icons[MENU_ACTIONS];
   Osk keyboard;
+  Field field; /* a computer: the caret and the selection in collectionName */
   Item it;
   char kind[96], sub[400];
   Tween x,
@@ -492,6 +494,7 @@ static void collection_type(const char *name) { /* the keyboard, for a new name 
   M.editing = 1;
   menu.text = collection_text;
   snprintf(M.collectionName, sizeof M.collectionName, "%s", name);
+  field_begin(&M.field);
   app_occluder_drop();
   if (osk_system())
     osk_system_open(M.collectionName, KB_NAME);
@@ -509,16 +512,10 @@ static void collection_typed(void) { /* the keyboard goes, the menu stays */
 static void collection_text(const char *text) {
   if (!M.editing)
     return;
-  size_t len = strlen(M.collectionName);
-  if (!strcmp(text, "\b")) {
-    if (len) {
-      do {
-        len--;
-      } while (len && ((unsigned char)M.collectionName[len] & 0xc0) == 0x80);
-      M.collectionName[len] = 0;
-    }
-  } else if (strlen(text) < sizeof M.collectionName - len)
-    strcpy(M.collectionName + len, text);
+  field_type(&M.field, M.collectionName, sizeof M.collectionName - 1, text);
+}
+static int collection_edit(int cmd) {
+  return M.editing && field_edit(&M.field, M.collectionName, sizeof M.collectionName - 1, cmd, 0, &M.keyboard);
 }
 static void collection_submit(void) {
   char *start = M.collectionName;
@@ -794,6 +791,13 @@ static void collection_done_hit(int a, int b) {
   (void)b;
   collection_submit();
 }
+static void collection_button(int yes, int b) {
+  (void)b;
+  if (yes)
+    collection_submit();
+  else
+    key(K_BACK);
+}
 static void draw(void) {
   if (M.editing) {
     float w = fminf(920, SB_W - 48), x = (SB_W - w) / 2, y = fmaxf(20, (SB_H - osk_height() - 150) / 2);
@@ -801,9 +805,16 @@ static void draw(void) {
     hit_shield(0, 0, SB_W, SB_H);
     text_draw(T(M.cp == CP_ONE ? "Rename" : "New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
     gfx_rrect(x, y + 52, w, 62, 16, WHITE_A(32));
-    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), app_rtl() ? x + w - 20 : x + 20, y + 66, 27,
-              600, WHITE_A(230), 0, w - 40, ALIGN_START);
-    if (form_touch()) {
+    int typed = field_here(&M.keyboard) && M.collectionName[0]; /* (a computer: with its caret, below) */
+    if (!typed)
+      text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), app_rtl() ? x + w - 20 : x + 20,
+                y + 66, 27, 600, WHITE_A(230), 0, w - 40, ALIGN_START);
+    if (field_here(&M.keyboard)) {
+      field_draw(&M.field, M.collectionName, M.collectionName, x + 20, y + 52, w - 40, 62, 27, 600, WHITE_A(230),
+                 ALIGN_LEFT);
+      field_box(x, y + 52, w, 62);
+      field_buttons(T("Save"), T("Cancel"), x + w / 2, y + 142, collection_button);
+    } else if (form_touch()) {
       gfx_rrect(x, y + 130, w, 52, 16, acc_a(0.55f));
       text_draw(T("Done"), x + w / 2, y + 142, 24, 600, WHITE_A(255), 0, w - 24, ALIGN_CENTER);
       hit_act(x, y + 130, w, 52, collection_done_hit, 0, 0);
@@ -884,7 +895,7 @@ static void draw_menu(void) {
   gfx_offset_pop();
   gfx_opacity_pop();
 }
-static Screen menu = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
+static Screen menu = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL, NULL, NULL, collection_edit };
 /* the same chip for an action taken elsewhere (the title page's Library button): added flies to the Library tab,
    removed comes down from it, from the focused element */
 void cwmenu_fx_lib(int added, const Item *it) {
