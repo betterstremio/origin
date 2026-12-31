@@ -81,7 +81,7 @@ int plat_install_poll(char *msg, int cap) {
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
 static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay,
-    mDownloadNetwork, mDownloadStatus;
+    mDownloadNetwork, mDownloadStatus, mDownloadWords;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
 static int act_ready(JNIEnv *e) {
@@ -112,8 +112,9 @@ static int act_ready(JNIEnv *e) {
   mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "([B)V");
   mDownloadNetwork = (*e)->GetStaticMethodID(e, act, "uiDownloadNetwork", "(Z)Z");
   mDownloadStatus = (*e)->GetStaticMethodID(e, act, "uiDownloadStatus", "(IZ)Z");
+  mDownloadWords = (*e)->GetStaticMethodID(e, act, "uiDownloadWords", "([B)V");
   if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd ||
-      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus) {
+      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus || !mDownloadWords) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -132,10 +133,33 @@ int plat_download_network(int wifiOnly) {
   }
   return allowed != 0;
 }
+/* the words of the downloads' notifications, in the app's language: a line each, as SbDownloads.words has them. (Bytes,
+   as in plat_announce) */
+static void download_words(JNIEnv *e) {
+  static unsigned told;
+  if (told == i18n_gen() + 1)
+    return;
+  told = i18n_gen() + 1;
+  char t[600];
+  snprintf(t, sizeof t, "%s\n%s\n%s", T("Video downloads"), T("Downloading for offline viewing"),
+           T("Downloads stopped. Open Origin to go on."));
+  jsize n = (jsize)strlen(t);
+  jbyteArray a = (*e)->NewByteArray(e, n);
+  if (a) {
+    (*e)->SetByteArrayRegion(e, a, 0, n, (const jbyte *)t);
+    (*e)->CallStaticVoidMethod(e, act, mDownloadWords, a);
+  }
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (a)
+    (*e)->DeleteLocalRef(e, a);
+}
 int plat_download_status(int progress, int visible) {
   JNIEnv *e = env();
   if (!act_ready(e))
     return 0;
+  if (progress != -2) /* idle: nothing is shown */
+    download_words(e);
   jboolean running =
       (*e)->CallStaticBooleanMethod(e, act, mDownloadStatus, (jint)progress, visible ? JNI_TRUE : JNI_FALSE);
   if ((*e)->ExceptionCheck(e)) {

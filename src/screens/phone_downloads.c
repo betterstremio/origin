@@ -6,6 +6,7 @@
 #include "core/keys.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,9 +14,11 @@
 static Scroller page;
 static Screen deleteSheet;
 static int deleteKey, deleteSeason;
+static Uint32 enteredAt;
 
 void phone_downloads_enter(void) {
   scroller_set(&page, 0);
+  enteredAt = SDL_GetTicks();
 }
 
 void phone_downloads_tick(float dt) {
@@ -47,6 +50,8 @@ static int compare(const void *left, const void *right) {
 static void wifi_act(int a, int b) {
   (void)a;
   (void)b;
+  if (SDL_GetTicks() - enteredAt < 600)
+    return; /* (it lies where the button that opened the page was: that button's second tap would allow mobile data) */
   downloads_set_wifi_only(!downloads_wifi_only());
 }
 
