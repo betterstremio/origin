@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <strings.h>
 
 int vid_id(const char *id) {
@@ -73,6 +74,18 @@ static int dated(const char *s) { /* YYYY-MM-DD; a year before YouTube is an add
   return s && strlen(s) >= 10 && sscanf(s, "%4d-%2d-%2d", &y, &m, &d) == 3 && y >= 2005 && m >= 1 && m <= 12 &&
          d >= 1 && d <= 31;
 }
+/* "2026-12-03T02:00:00Z" in the viewer's own time; 0 for a day alone or midnight, which is one too */
+static int viewer_day(const char *iso, struct tm *out) {
+  struct tm u;
+  memset(&u, 0, sizeof u);
+  if (sscanf(iso, "%4d-%2d-%2dT%2d:%2d", &u.tm_year, &u.tm_mon, &u.tm_mday, &u.tm_hour, &u.tm_min) != 5 ||
+      !strchr(iso, 'Z') || !(u.tm_hour || u.tm_min))
+    return 0;
+  u.tm_year -= 1900;
+  u.tm_mon--;
+  time_t at = timegm(&u);
+  return localtime_r(&at, out) != NULL;
+}
 static const char *who(const cJSON *m) {
   const cJSON *l, *d = cJSON_GetObjectItemCaseSensitive(m, "director");
   cJSON_ArrayForEach(l, js_arr(m, "links")) {
@@ -129,7 +142,10 @@ void vid_line(const cJSON *m, char *out, size_t cap) {
   char date[12] = "", len[24] = "";
   const char *rel = js_str(m, "released", ""), *info = js_str(m, "releaseInfo", ""), *rt = js_str(m, "runtime", "");
   const cJSON *year = cJSON_GetObjectItemCaseSensitive(m, "releaseInfo");
-  if (dated(rel))
+  struct tm t;
+  if (dated(rel) && viewer_day(rel, &t)) /* (its hour is known: the day where the viewer is) */
+    snprintf(date, sizeof date, "%04d-%02d-%02d", (t.tm_year + 1900) % 10000, t.tm_mon + 1, t.tm_mday);
+  else if (dated(rel))
     snprintf(date, sizeof date, "%.10s", rel);
   else if (cJSON_IsNumber(year) && year->valuedouble >= 2005 && year->valuedouble < 3000)
     snprintf(date, sizeof date, "%d", (int)year->valuedouble);
@@ -161,6 +177,44 @@ void vid_line_parts(const char *line, VidLine *o) {
     while (*p == ' ')
       p++;
   }
+}
+
+/* ---- a video's channel ---- */
+int vid_channel_link(const char *url, char *type, size_t tcap, char *id, size_t icap) {
+  const char *t = strstr(url, ":///discover/"), *v;
+  size_t n = 0;
+  if (t)
+    t = strchr(t + 13, '/'); /* (past the addon's address, which is one part, encoded) */
+  else if ((t = strstr(url, ":///detail/")))
+    t += 10;
+  if (!t || !(v = strchr(++t, '/')) || (size_t)(v - t) >= tcap)
+    return 0;
+  snprintf(type, tcap, "%.*s", (int)(v - t), t);
+  for (v++; *v && *v != '?' && *v != '/' && n + 1 < icap; v++) {
+    unsigned c = (unsigned char)*v;
+    if (c == '%' && isxdigit((unsigned char)v[1]) && isxdigit((unsigned char)v[2])) {
+      char h[3] = { v[1], v[2], 0 };
+      c = (unsigned)strtoul(h, NULL, 16);
+      v += 2;
+    }
+    id[n++] = (char)c;
+  }
+  id[n] = 0;
+  return (!*v || *v == '?') && vid_kind(type, id, NULL) && !strchr(id, '/');
+}
+int vid_channel(const cJSON *m, char *out, size_t cap) {
+  const cJSON *l;
+  char t[24], id[64];
+  cJSON_ArrayForEach(l, js_arr(m, "links")) {
+    const char *c = js_str(l, "category", "");
+    if ((!strncasecmp(c, "director", 8) || !strncasecmp(c, "channel", 7)) &&
+        vid_channel_link(js_str(l, "url", ""), t, sizeof t, id, sizeof id) && strcmp(id, js_str(m, "id", ""))) {
+      snprintf(out, cap, "%s/%s", t, id);
+      return 1;
+    }
+  }
+  out[0] = 0;
+  return 0;
 }
 
 /* ---- pictures and order ---- */

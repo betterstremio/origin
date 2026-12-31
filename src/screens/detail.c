@@ -22,6 +22,8 @@
 #include "core/best.h"
 #include "core/iptv.h"
 #include "core/tmdb.h"
+#include "core/videos.h"
+#include "screens/vidfeed.h"
 #include "core/trailer.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -45,7 +47,7 @@
 #include "core/reltime.h"
 
 #define EP_W 617.0f /* episode card 589 + gap */
-#define MAXBTN 9
+#define MAXBTN 10
 #define MAXSEASON 64
 #define MAXPPL 9
 #define PP_STEP 154.0f /* a face's column 140 + 14 */
@@ -195,6 +197,11 @@ static const char *live_desc(void) {
 }
 void detail_below(void) {
   D.zone = Z_LIVE;
+}
+/* a video site's video: no poster, people, trailer or similar titles, but a channel */
+static int is_video(void) {
+  return D.p.it.video == VID_VIDEO ||
+         (D.meta && vid_kind(D.p.it.type, ID(), js_str(D.meta, "posterShape", NULL)) == VID_VIDEO);
 }
 static const char *mname(void) {
   const char *n = js_str(D.meta, "locName", NULL);
@@ -485,7 +492,20 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, B_SOURCES, NB_KIND };
+enum {
+  B_PLAY,
+  B_TRAILER,
+  B_SIMILAR,
+  B_LIB,
+  B_EYE,
+  B_REVIEWS,
+  B_RESTART,
+  B_SYNOPSIS,
+  B_SHUFFLE,
+  B_SOURCES,
+  B_CHANNEL,
+  NB_KIND
+};
 static const char *desc_text(void);
 static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
@@ -502,6 +522,10 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
     snprintf(out, cap, "%s", T(rs ? "Resume" : "Play"));
     break;
   }
+  case B_CHANNEL:
+    *icon = "ph_videos";
+    snprintf(out, cap, "%s", T("Open channel"));
+    break;
   case B_SOURCES:
     *icon = "p_src";
     snprintf(out, cap, "%s", T("Sources"));
@@ -583,6 +607,7 @@ static unsigned rsLib = ~0u;
 static int rsEp = -1;
 static float rsW;
 static unsigned rsGen = ~0u; /* what the buttons were last worked out for: library, episode, width, language */
+static Item meta_item(void);
 static void make_btns(void) {
   char im[32], rv[80];
   int kinds[MAXBTN], n = 0;
@@ -607,11 +632,17 @@ static void make_btns(void) {
     kinds[n++] = B_RESTART;
   if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
     kinds[n++] = B_SHUFFLE;
-  if (trailer_available(D.meta, ID()))
+  if (!is_video() && trailer_available(D.meta, ID()))
     kinds[n++] = B_TRAILER;
   if (desc_cut())
     kinds[n++] = B_SYNOPSIS; /* the page shows 3 lines of it: this one reads all of it (#31), or a hidden one */
-  kinds[n++] = B_SIMILAR;
+  if (!is_video())
+    kinds[n++] = B_SIMILAR;
+  else {
+    Item it = meta_item(), ch;
+    if (vid_channel_of(&it, &ch))
+      kinds[n++] = B_CHANNEL;
+  }
   kinds[n++] = B_LIB;
   if (imdb_of(im, sizeof im)[0])
     kinds[n++] = B_REVIEWS;
@@ -713,6 +744,10 @@ static void btn_act(int kind) {
       if (play_target(vid, sizeof vid))
         detail_open_streams(vid);
     }
+  } else if (kind == B_CHANNEL) {
+    Item it = meta_item(), ch;
+    if (vid_channel_of(&it, &ch))
+      app_go(SCR_CHAN, &ch, 0);
   } else if (kind == B_SOURCES) {
     detail_open_streams(film_vid());
   } else if (kind == B_LIB && live_page()) {
@@ -804,7 +839,7 @@ static void ppl_build(void) {
   Person kept[MAXPPL];
   memcpy(kept, D.ppl, sizeof kept);
   D.nppl = 0;
-  if (D.hide & H_PEOPLE)
+  if ((D.hide & H_PEOPLE) || is_video())
     return;
   const char *keys[3] = { "director", "writer", "cast" };
   int maxn[3] = { 2, 2, 8 };
@@ -1124,13 +1159,18 @@ static void dc_check(void) {
         ir = irb;
       }
     }
-    if (D.meta)
+    Item vit = D.meta ? meta_item() : D.p.it;
+    if (is_video()) /* how long it is, then its channel and its age */
+      vid_length(&vit, ml, sizeof ml);
+    else if (D.meta)
       snprintf(ml, sizeof ml, "%s %s %s%s", rel, rt, *ir ? "IMDb " : "", ir);
     else
       snprintf(ml, sizeof ml, "%s", D.p.it.metaLine);
     char gen[200] = "";
     const cJSON *gs = js_arr(D.meta, "genres");
-    if (gs) {
+    if (is_video())
+      vid_meta(&vit, 1, gen, sizeof gen);
+    else if (gs) {
       int n = 0;
       const cJSON *g;
       cJSON_ArrayForEach(g, gs) {
@@ -2452,7 +2492,7 @@ static void draw(void) {
                                  and the buttons at the top are clicked) */
   /* the cover: nothing in its place while it loads, then it fades in (one already in memory is simply there) */
   dc_check();
-  if (D.posterA.v > 0.001f && !(D.hide & H_POSTER)) {
+  if (D.posterA.v > 0.001f && !(D.hide & H_POSTER) && !is_video()) {
     const char *src = DC.cover;
     GLuint t = src && *src ? img_get_shaped(src, 330, 495, 16, DC.coverFit) : 0;
     if (ph_hold())

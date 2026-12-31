@@ -1,5 +1,7 @@
 /* tests/videos: which catalogues and entries are a video site's (src/core/videos.c), from the shapes the addons send */
 #include "core/videos.h"
+#include <stdlib.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -20,6 +22,13 @@ static int cats(const char *manifest) { /* how many of its catalogues are video 
     n += vid_catalogue(m, c);
   cJSON_Delete(m);
   return n;
+}
+static const char *channel(const char *meta) {
+  static char out[96];
+  cJSON *m = cJSON_Parse(meta);
+  vid_channel(m, out, sizeof out);
+  cJSON_Delete(m);
+  return out;
 }
 static const char *line(const char *meta) {
   static char out[96];
@@ -96,6 +105,16 @@ int main(void) {
     OK(strlen(l) < 96 && strlen(l) % 2 == 0);
   }
   VidLine p;
+  /* its day is the viewer's: 02:00 UTC is still the day before in Los Angeles, 20:00 the next one in Auckland */
+  setenv("TZ", "America/Los_Angeles", 1);
+  tzset();
+  OK(!strcmp(line("{\"released\":\"2026-12-03T02:00:00.000Z\"}"), "2026-12-02"));
+  OK(!strcmp(line("{\"released\":\"2026-12-03T00:00:00.000Z\"}"), "2026-12-03")); /* (a day alone) */
+  setenv("TZ", "Pacific/Auckland", 1);
+  tzset();
+  OK(!strcmp(line("{\"released\":\"2026-12-02T20:00:00.000Z\"}"), "2026-12-03"));
+  setenv("TZ", "UTC", 1);
+  tzset();
   vid_line_parts("2026-12-03   12 min   Lofi Room", &p);
   OK(!strcmp(p.date, "2026-12-03") && !strcmp(p.length, "12 min") && !strcmp(p.channel, "Lofi Room"));
   vid_line_parts("2025   Orbit", &p);
@@ -104,6 +123,24 @@ int main(void) {
   OK(!p.date[0] && !strcmp(p.length, "12:34") && !p.channel[0]);
   vid_line_parts("", &p);
   OK(!p.date[0] && !p.length[0] && !p.channel[0]);
+
+  /* a video's channel, by the link beside its name */
+  char ty[24], id[64];
+  OK(vid_channel_link("stremio:///discover/https%3A%2F%2Fa.b%2Fmanifest.json/YouTube/yt_id%3AUC_x-1", ty, sizeof ty, id,
+                      sizeof id) &&
+     !strcmp(ty, "YouTube") && !strcmp(id, "yt_id:UC_x-1"));
+  OK(vid_channel_link("stremio:///detail/channel/yt_id:UC2?x=1", ty, sizeof ty, id, sizeof id) &&
+     !strcmp(ty, "channel") && !strcmp(id, "yt_id:UC2"));
+  OK(!vid_channel_link("stremio:///search?search=chess", ty, sizeof ty, id, sizeof id));
+  OK(!vid_channel_link("stremio:///detail/movie/tt0111161", ty, sizeof ty, id, sizeof id));
+  OK(!vid_channel_link("stremio:///discover/a/YouTube/yt_id%3Ahttps%3A%2F%2Fy.t%2Fc", ty, sizeof ty, id, sizeof id));
+  OK(!vid_channel_link("stremio:///discover/a", ty, sizeof ty, id, sizeof id) &&
+     !vid_channel_link("", ty, sizeof ty, id, sizeof id));
+  OK(!strcmp(channel("{\"id\":\"yt_id:v\",\"links\":[{\"name\":\"Chess\",\"category\":\"Genres\",\"url\":"
+                     "\"stremio:///detail/channel/yt_id:no\"},{\"name\":\"Orbit\",\"category\":\"Directors\","
+                     "\"url\":\"stremio:///detail/channel/yt_id:UC3\"}]}"),
+             "channel/yt_id:UC3"));
+  OK(!channel("{\"id\":\"yt_id:v\"}")[0]);
 
   char u[128];
   vid_picture("https://i.ytimg.com/vi/abc/default.jpg", u, sizeof u);

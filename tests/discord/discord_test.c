@@ -77,6 +77,8 @@ static void test_activity(void) {
   CHECK(!strcmp(a.state, "Pausa") && !a.image[0], "film paused %s, odd poster dropped", a.state);
   discord_activity_make(&a, "Anime", -1, 5, "", "", 0, "Paused", 0, 0, 1, 2, NOW);
   CHECK(!strcmp(a.state, "E5"), "no season %s", a.state);
+  discord_activity_make(&a, "Blender", -1, 0, "Big Buck Bunny", "", 0, "Paused", 0, 0, 1, 2, NOW);
+  CHECK(!strcmp(a.details, "Blender") && !strcmp(a.state, "Big Buck Bunny"), "a channel's video: its name %s", a.state);
   discord_activity_make(&a, "News 24", 0, 0, "", "", 0, "Paused", 1, NOW - 60000, 30, 0, NOW);
   CHECK(a.start == NOW - 60000 && !a.end, "channel: since it opened, no end");
 

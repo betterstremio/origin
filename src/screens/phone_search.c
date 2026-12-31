@@ -220,7 +220,8 @@ static void draw_page(void) {
   float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = live ? cw * 9 / 16 : cw * 1.5f,
         rowH = live ? ch + 8 : ch + 34;
   float gy = top + 4 - Q.page.off;
-  for (int i = 0; i < l->n; i++) {
+  const VidList *vl = search_videos();
+  for (int i = 0; i < l->n && !vl; i++) {
     int r = i / cols, c = i % cols;
     float x = PH_M + c * (cw + gap), yy = gy + r * rowH;
     if (yy + rowH < top || yy > bottom)
@@ -236,7 +237,7 @@ static void draw_page(void) {
       text_draw(phone_name(&l->items[i]), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, res_tap, res_hold, i, 0);
   }
-  float end = gy + ((l->n + cols - 1) / cols) * rowH;
+  float end = vl ? phone_videos_found(vl, gy, top, bottom, res_tap, res_hold) : gy + ((l->n + cols - 1) / cols) * rowH;
   if (!l->n && !*q && search_recent())
     end = draw_recent(top - Q.page.off);
   else if (!l->n) {

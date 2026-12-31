@@ -27,6 +27,12 @@ typedef struct {
   char date[12], length[24], channel[96];
 } VidLine;
 void vid_line_parts(const char *line, VidLine *out);
+/* an addon's link inside the app to a channel or a video, "stremio:///discover/<addon>/<type>/<id>" or
+   "stremio:///detail/<type>/<id>": its type and id. 0: another link */
+int vid_channel_link(const char *url, char *type, size_t tcap, char *id, size_t icap);
+/* the channel a video is from, as "type/id" (the two may be of another type), by the link its addon gives beside the
+   channel's name; "" and 0: none */
+int vid_channel(const cJSON *m, char *out, size_t cap);
 /* the picture asked for: YouTube's own small ones (120 and 320 px wide) in the 480 px size, the others as they are */
 void vid_picture(const char *url, char *out, size_t cap);
 /* a channel's videos in the order shown: newest first, those with no date after them, in the addon's order. idx: the

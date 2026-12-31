@@ -58,7 +58,8 @@ void discord_activity_make(DiscordActivity *a, const char *name, int season, int
     int n = season >= 0 ? snprintf(st, sizeof st, "S%d E%d", season, episode) : snprintf(st, sizeof st, "E%d", episode);
     if (epTitle && epTitle[0] && n > 0 && (size_t)n < sizeof st)
       snprintf(st + n, sizeof st - (size_t)n, ": %s", epTitle);
-  }
+  } else if (epTitle)
+    snprintf(st, sizeof st, "%s", epTitle); /* a channel's video: its name */
   if (paused && pausedWord && pausedWord[0]) {
     size_t n = strlen(st);
     snprintf(st + n, sizeof st - n, "%s%s", n ? " \xc2\xb7 " : "", pausedWord);

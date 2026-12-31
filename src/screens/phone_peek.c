@@ -122,6 +122,17 @@ static void info_act(int a, int b) {
   d.it = it;
   app_go(SCR_DETAIL, &d, 0);
 }
+static void channel_act(int a, int b) { /* the page of the channel this video is from */
+  (void)a;
+  (void)b;
+  Item ch;
+  int any = vid_channel_of(&K.it, &ch);
+  shut();
+  app_overlay = NULL;
+  K.open = 0;
+  if (any)
+    app_go(SCR_CHAN, &ch, 0);
+}
 static void list_act(int a, int b) {
   (void)a;
   (void)b;
@@ -168,21 +179,74 @@ static void draw_page(void) {
   float W = SB_W - 32;
   if (W > 520)
     W = 520;
-  float mh = W * 9 / 16, pad = 16;
+  float mh, pad = 16, top = phone_top_inset() + 16;
   const char *story = phone_story(&K.it);
-  int dl = story[0] ? text_wrap_count(story, W - 2 * pad, 4, PH_TX_BODY, 400, 0) : 0;
+  int dl, lines = 4;
   /* the buttons: alike when their labels fit so, else each by its label; with no room for that in one row either (large
      text, longer words) Play gets a row of its own */
-  const char *lab[3] = { T(K.it.cw ? "Resume" : "Play"), T("My List"), T("Details") };
+  const char *lab[3] = { T(K.it.cw ? "Resume" : "Play"), T("My List"),
+                         T(K.it.video == VID_CHANNEL ? "Open channel" : "Details") };
   int b0 = K.it.up || (K.it.video == VID_CHANNEL && !K.it.cw); /* (no Play: what is not out, a channel) */
-  float row = W - 2 * pad, bw[3] = { 0 };
-  int two = !b0 && !button_widths(lab, bw, 3, row, 0), bare = 0;
-  if ((two || b0) && (bare = !button_widths(lab + 1, bw + 1, 2, row, 0)))
-    button_widths(lab + 1, bw + 1, 2, row, 26); /* (still too little: Details goes without its icon) */
-  float H = mh + pad + 30 + (K.it.metaLine[0] ? 22 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + (two ? 52 : 0) + pad;
-  float X = (SB_W - W) / 2, Y = (SB_H - H) / 2;
-  if (Y < phone_top_inset() + 16)
-    Y = phone_top_inset() + 16;
+  float row, bw[3] = { 0 };
+  int two, bare;
+  Item chn;
+  int ch = vid_channel_of(&K.it, &chn);
+  char vm[320] = "";
+  if (K.it.video == VID_CHANNEL && K.it.epName[0]) /* in Continue Watching: which of its videos */
+    snprintf(vm, sizeof vm, "%s", K.it.epName);
+  else if (K.it.video) {
+    char len[48];
+    vid_meta(&K.it, 1, vm, 200);
+    vid_length(&K.it, len, sizeof len);
+    if (len[0])
+      snprintf(vm + strlen(vm), sizeof vm - strlen(vm), "%s%s", vm[0] ? "  ·  " : "", len);
+  }
+  const char *line = K.it.video ? vm : K.it.metaLine;
+  /* a phone on its side is too low for all of it: a narrower card (its picture is lower), then fewer lines, then as
+     wide as puts the buttons in one row, no year line, and a picture as low as it takes, so that the buttons are always
+     on the screen */
+  float H, wide = W, st, sb, sl, sr;
+  form_safe(&st, &sb, &sl, &sr);
+  float room = SB_H - top - fmaxf(16, sb);
+  int low = 0;
+  for (;;) {
+    mh = W * 9 / 16;
+    row = W - 2 * pad;
+    dl = story[0] && lines ? text_wrap_count(story, row, lines, PH_TX_BODY, 400, 0) : 0;
+    two = !b0 && !button_widths(lab, bw, 3, row, 0);
+    bare = 0;
+    if ((two || b0) && (bare = !button_widths(lab + 1, bw + 1, 2, row, 0)))
+      button_widths(lab + 1, bw + 1, 2, row, 26); /* (still too little: Details goes without its icon) */
+    H = mh + pad + 30 + (line[0] ? 22 : 0) + (ch ? 52 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + (two ? 52 : 0) + pad;
+    if (H <= room)
+      break;
+    if (!low) {
+      if (W > 340) {
+        W -= 20;
+        continue;
+      }
+      if (lines) {
+        W = wide;
+        lines--;
+        continue;
+      }
+      low = 1;
+    }
+    if (two && W + 20 <= wide) {
+      W += 20;
+      continue;
+    }
+    float left = room - (H - mh); /* what the rest leaves for the picture */
+    if (left < 40 && line[0]) {
+      line = "";
+      continue;
+    }
+    mh = left < 32 ? 0 : left; /* (lower than its round corners it is left out) */
+    H += mh - W * 9 / 16;
+    break;
+  }
+  float X = (SB_W - W) / 2, Y = fmaxf(top, (SB_H - H) / 2);
+  Y = fmaxf(0, fminf(Y, SB_H - fmaxf(16, sb) - H));
   /* it grows out of the held card: the frame moves from there, the contents fade in once it is nearly there */
   float x = lerp(K.fx, X, k), y = lerp(K.fy, Y, k), w = lerp(K.fw, W, k), h = lerp(K.fh, H, k);
   gfx_shadow(x, y + 12, w, h, 16, 40, BLACK_A((int)(170 * k)));
@@ -196,12 +260,15 @@ static void draw_page(void) {
   char bb[512];
   const char *bu = sb_bg_mid(&K.it, bb, sizeof bb);
   gfx_clip_push(x, y, w, h);
-  gfx_clip_push(X, Y, W, mh);
-  phone_art(bu, X, Y, W, mh + 16, 16);
-  gfx_clip_pop(); /* (cut square at the video's lower edge: none of it shows under the preview) */
-  gfx_rrect_v(X, Y + mh - 50, W, 50, 0, PH_SURF & 0x00ffffffu, PH_SURF);
-  gfx_rrect(X, Y + mh - 1, W, 2, 0, PH_SURF); /* (no line of the picture under the fade, wherever its edge falls) */
-  if (k > 0.999f && !K.closing) {
+  if (mh > 0) {
+    float fade = fminf(50, mh);
+    gfx_clip_push(X, Y, W, mh);
+    phone_art(bu, X, Y, W, mh + 16, 16);
+    gfx_clip_pop(); /* (cut square at the video's lower edge: none of it shows under the preview) */
+    gfx_rrect_v(X, Y + mh - fade, W, fade, 0, PH_SURF & 0x00ffffffu, PH_SURF);
+    gfx_rrect(X, Y + mh - 1, W, 2, 0, PH_SURF); /* (no line of the picture under the fade, wherever its edge falls) */
+  }
+  if (k > 0.999f && !K.closing && mh >= 60) { /* (a strip of picture is no place for a film) */
     btr_card_rect(X, Y, W, mh);
     float va = btr_card_alpha();
     if (va > 0.001f)
@@ -222,17 +289,13 @@ static void draw_page(void) {
   } else
     text_draw(phone_name(&K.it), X + pad, ty, 22, 800, PH_TXT, -0.3f, W - 2 * pad, ALIGN_LEFT);
   ty += 34;
-  char vm[200];
-  if (K.it.video)
-    vid_meta(&K.it, 1, vm, sizeof vm);
-  if (K.it.metaLine[0]) {
-    text_draw(K.it.video ? vm : phone_meta(K.it.metaLine), X + pad, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W - 2 * pad,
-              ALIGN_LEFT);
+  if (line[0]) {
+    text_draw(phone_meta(line), X + pad, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W - 2 * pad, ALIGN_LEFT);
     ty += 22;
   }
   if (dl) {
-    text_draw_wrapped(story, X + pad, ty, W - 2 * pad, 4, PH_TX_BODY, 400, RGBA(0xf2, 0xf1, 0xf6, 205), 0, ALIGN_LEFT,
-                      20);
+    text_draw_wrapped(story, X + pad, ty, W - 2 * pad, lines, PH_TX_BODY, 400, RGBA(0xf2, 0xf1, 0xf6, 205), 0,
+                      ALIGN_LEFT, 20);
     ty += dl * 20 + 8;
   }
   ty += 6;
@@ -245,7 +308,13 @@ static void draw_page(void) {
       bx += bw[0] + 8;
   }
   phone_button(lab[1], lib_has(K.it.id) ? "check" : "plus", bx, ty, bw[1], 44, 0, list_act, 0, 0);
-  phone_button(lab[2], bare ? NULL : "ph_info", bx + bw[1] + 8, ty, bw[2], 44, b0, info_act, 0, 0);
+  phone_button(lab[2],
+               bare                        ? NULL
+               : K.it.video == VID_CHANNEL ? "ph_videos"
+                                           : "ph_info",
+               bx + bw[1] + 8, ty, bw[2], 44, b0, info_act, 0, 0);
+  if (ch)
+    phone_button(T("Open channel"), "ph_videos", X + pad, ty + 52, row, 44, 0, channel_act, 0, 0);
   gfx_clip_pop();
   gfx_opacity_pop();
 }
