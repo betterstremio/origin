@@ -29,6 +29,7 @@ const char *subs_lang_canon(const char *code, char *out, size_t cap);
 const char *subs_track_lang(const char *lang, const char *name); /* its code, or what its name says; "" none */
 const char *subs_lang_fallback(const char *wanted);
 int subs_lang_match(const char *a, const char *b);
+int subs_lang_none(const char *code); /* "", "und", "mis", "zxx" */
 const char *subs_lang_iso2(const char *code); /* the two-letter code (es, uk, pt for pob); NULL when it has none */
 const char *subs_lang_name(const char *code); /* a track's language (eng / en / en-US) in English; NULL when unknown */
 const char *subs_sub_name(

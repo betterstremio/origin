@@ -1,6 +1,7 @@
 /* The card menu (hold OK on any card or episode): a glass card as tall as its options, centred on its side, the
    accent highlight gliding under the focus. */
 #include "core/saved_collections.h"
+#include "core/addons.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "ui/osk.h"
@@ -38,7 +39,7 @@
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f /* an option, and 4 between them */
-#define MENU_ACTIONS 11
+#define MENU_ACTIONS 12
 #define COLLECTION_PAGE 6
 enum {
   A_STREAMS,
@@ -51,6 +52,7 @@ enum {
   A_REVIEWS,
   A_LIB,
   A_REMOVE_CW,
+  A_PUT_BACK,
   A_REFRESH,
   A_COLLECTIONS,
   A_WATCH,
@@ -64,6 +66,7 @@ static Screen menu;
 static struct {
   int open, closing, idx, n;
   int acts[MENU_ACTIONS], collectionPage, editing;
+  int saidSeen, saidIn; /* what the rows were made for: the title was watched, was in the library */
   char labels[MENU_ACTIONS][96], collectionName[96];
   const char *icons[MENU_ACTIONS];
   Osk keyboard;
@@ -79,6 +82,16 @@ static struct {
   float h, titleLines;
   float from[5]; /* the card that was held, as it sat on screen: Reviews grows out of it */
 } M;
+/* the title taken out of Continue Watching last: for a while the menu of any title puts it back, as its own card is
+   gone from the row */
+#define PUT_BACK_S 600
+static struct {
+  char id[sizeof M.it.id], name[sizeof M.it.name];
+  double at;
+} gone;
+static int can_put_back(void) {
+  return gone.id[0] && app_now() - gone.at < PUT_BACK_S && lib_cw_put_back(gone.id, 1);
+}
 static void menu_close(void) {
   if (!M.open)
     return;
@@ -125,10 +138,32 @@ static void toggle_watched(const Item *held, const cJSON *m) {
 }
 /* a series' episode list came: ud is the title the menu was held on, kept with the request, since the menu may be open
    on another card by the time the addons answer (sb_meta calls this once, whatever the answer) */
+typedef struct {
+  Item it;
+  int scr, at; /* the page and the card's place when it was asked for (at: it had one) */
+  float x, y;
+} Held;
+static int card_at(float *x, float *y) {
+  Screen *sc = screens[SCR];
+  return sc && sc->origin && sc->origin(x, y);
+}
+static void fx_start(int kind, const char *icon, const char *text);
+/* said only once it is so: without the episode list nothing can be marked. The menu could not know whether the episode
+   was watched already, and offered to mark it: that is what is done, never the opposite */
 static void on_meta_toggle(cJSON *m, void *ud) {
-  Item *held = ud;
-  toggle_watched(held, m);
-  free(held);
+  Held *h = ud;
+  if (!lib_is_marked_watched(&h->it))
+    toggle_watched(&h->it, m);
+  float x = 0, y = 0;
+  int same = h->scr == SCR && h->at && card_at(&x, &y) && fabsf(x - h->x) < 1 && fabsf(y - h->y) < 1;
+  if (!lib_is_marked_watched(&h->it))
+    toast(T("Could not load title"), 2600, NULL);
+  else if (same) {
+    fx_start(3, "check", T("Marked as watched"));
+    card_mark_pop(h->it.id);
+  } else
+    toast(T("Marked as watched"), 2600, NULL);
+  free(h);
 }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
@@ -147,8 +182,7 @@ static struct {
                                                                                            watched, 4 unwatched */
 static void fx_start(int kind, const char *icon, const char *text) {
   float x = SB_W / 2, y = SB_H / 2;
-  Screen *sc = screens[SCR];
-  if (!(sc && sc->origin && sc->origin(&x, &y))) {
+  if (!card_at(&x, &y)) {
     x = SB_W / 2;
     y = SB_H / 2;
   }
@@ -447,6 +481,11 @@ static void act(int a) {
       collection_apply(saved_collection_name(entry));
     return;
   }
+  if ((a == A_WATCHED || a == A_LIB) && addon_id_lost(it.id)) { /* (the library refuses it: no chip says it did) */
+    menu_close();
+    toast(T("Could not load title"), 2200, NULL);
+    return;
+  }
   switch (a) {
   case A_COLLECTIONS:
     M.collectionPage = 0;
@@ -485,9 +524,22 @@ static void act(int a) {
   case A_REMOVE_CW:
     menu_close();
     if (lib_cw_remove(it.id)) {
+      snprintf(gone.id, sizeof gone.id, "%s", it.id);
+      snprintf(gone.name, sizeof gone.name, "%s", it.name);
+      gone.at = app_now();
       sound_play(SND_TOGGLE);
       app_refresh_boards();
+      toast(T("Removed from Continue Watching. The menu of any title can put it back"), 5000, NULL);
     }
+    break;
+  case A_PUT_BACK:
+    menu_close();
+    if (lib_cw_put_back(gone.id, 0)) {
+      sound_play(SND_TOGGLE);
+      app_refresh_boards();
+      toast(T1("Back in Continue Watching: {name}", "name", gone.name), 3000, NULL);
+    }
+    gone.id[0] = 0;
     break;
   case A_DETAILS: {
     menu_close();
@@ -514,14 +566,21 @@ static void act(int a) {
   case A_WATCHED: {
     int series = !strcmp(it.type, "series");
     cJSON *m = series ? sb_meta_cached(it.type, it.id) : NULL;
-    Item *held = series && !m ? malloc(sizeof *held) : NULL;
+    Held *held = series && !m ? calloc(1, sizeof *held) : NULL;
     if (series && !m && !held) {
       menu_close();
       break; /* cannot wait for the episodes: leave the watched state and feedback alone */
     }
     int was = lib_is_marked_watched(&it);
+    if (was != M.saidSeen) { /* (another device did it meanwhile: it is as the row says) */
+      free(held);
+      menu_close();
+      break;
+    }
     sound_play(SND_TOGGLE);
-    if (was)
+    if (held)
+      ; /* (said when the episodes are in) */
+    else if (was)
       fx_start(4, "eyeOff", T("Marked as unwatched"));
     else {
       fx_start(3, "check", T("Marked as watched"));
@@ -529,7 +588,9 @@ static void act(int a) {
     }
     menu_close();
     if (held) {
-      *held = it;
+      held->it = it;
+      held->scr = SCR;
+      held->at = card_at(&held->x, &held->y);
       sb_meta(it.type, it.id, on_meta_toggle, held);
     } else
       toggle_watched(&it, m);
@@ -563,6 +624,10 @@ static void act(int a) {
     break;
   case A_LIB: {
     int in = lib_has(it.id);
+    if (in != M.saidIn) {
+      menu_close();
+      break;
+    }
     sound_play(SND_TOGGLE);
     fx_start(in ? 2 : 1, in ? "minus" : "plus", T(in ? "Removed from Library" : "Added to Library"));
     sb_poster_of(&it, FX.poster, sizeof FX.poster);
@@ -657,8 +722,8 @@ static void draw(void) {
     hit_shield(0, 0, SB_W, SB_H);
     text_draw(T("New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
     gfx_rrect(x, y + 52, w, 62, 16, WHITE_A(32));
-    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), x + 20, y + 66, 27, 600, WHITE_A(230),
-              0, w - 40, ALIGN_START);
+    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), app_rtl() ? x + w - 20 : x + 20, y + 66, 27,
+              600, WHITE_A(230), 0, w - 40, ALIGN_START);
     if (form_touch()) {
       gfx_rrect(x, y + 130, w, 52, 16, acc_a(0.55f));
       text_draw(T("Done"), x + w / 2, y + 142, 24, 600, WHITE_A(255), 0, w - 24, ALIGN_CENTER);
@@ -744,6 +809,10 @@ static Screen menu = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
 /* the same chip for an action taken elsewhere (the title page's Library button): added flies to the Library tab,
    removed comes down from it, from the focused element */
 void cwmenu_fx_lib(int added, const Item *it) {
+  if (it && addon_id_lost(it->id)) {
+    toast(T("Could not load title"), 2200, NULL);
+    return;
+  }
   app_overlay_keep(&menu);
   fx_start(added ? 1 : 2, added ? "plus" : "minus", T(added ? "Added to Library" : "Removed from Library"));
   if (it)
@@ -775,6 +844,7 @@ void cwmenu_show(const Item *it) {
   M.closing = 0;
   M.idx = 0;
   M.n = 0;
+  menu.light = 1;
   app_overlay = &menu;
   snprintf(M.kind, sizeof M.kind, "%s",
            T(it->video == VID_CHANNEL      ? "Channel"
@@ -817,16 +887,21 @@ void cwmenu_show(const Item *it) {
     add(A_RESTART, "restart", T("Watch from the beginning"));
   if (it->cw)
     add(A_REMOVE_CW, "minus", T("Remove from Continue Watching"));
+  if (can_put_back())
+    add(A_PUT_BACK, "restart", T1("Put back: {name}", "name", gone.name));
   if (!it->ep)
     add(A_DETAILS, "info", T("Details"));
   if (plays && !page)
     add(A_WATCH, "play", T("Watch live"));
-  if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
+  /* a title with a page and sources: also one of a type its addon made up ("anime", "Arabic movie") */
+  int titled =
+      !strcmp(it->type, "movie") || !strcmp(it->type, "series") || (!plays && !it->video && !sb_is_channel(it));
+  if (!it->ep && !it->airs && titled)
     add(A_REFRESH, "refresh", T("Refresh sources"));
   int canMark = !it->airs && it->video != VID_CHANNEL &&
                 ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
   if (canMark) {
-    int w = lib_is_marked_watched(it);
+    int w = M.saidSeen = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));
   }
   if (trailer_available(sb_meta_cached(it->type, it->id), it->id))
@@ -835,13 +910,13 @@ void cwmenu_show(const Item *it) {
     add(A_SIMILAR, "similar", T("Watch something similar"));
   if (!it->ep && sb_is_imdb(it->id))
     add(A_REVIEWS, "reviews", T("Reviews"));
-  int inL = lib_has(it->id);
+  int inL = M.saidIn = lib_has(it->id);
   if (live)
     add(A_FAV, live_favourite(it->id) ? "lt_star" : "g_star",
         T(live_favourite(it->id) ? "Remove from favorites" : "Add to favorites"));
   else
     add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
-  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series") || it->anime))
+  if (!it->ep && (titled || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);

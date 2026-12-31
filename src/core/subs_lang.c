@@ -187,6 +187,12 @@ const char *subs_track_lang(const char *lang, const char *name) {
   }
   return "";
 }
+/* no language at all, or a code that says so: undetermined, uncoded, or nothing spoken */
+int subs_lang_none(const char *c) {
+  if (!c || !*c)
+    return 1;
+  return strcspn(c, "-_") == 3 && (!strncasecmp(c, "und", 3) || !strncasecmp(c, "mis", 3) || !strncasecmp(c, "zxx", 3));
+}
 /* The second selection pass only. Grouping and per-language caps always use the exact key. */
 const char *subs_lang_fallback(const char *wanted) {
   return !strcmp(wanted,"pob") ? "por" : !strcmp(wanted,"por") ? "pob" : NULL;

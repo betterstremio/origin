@@ -122,6 +122,29 @@ int main(void) {
   away = 0;
   find(late, 1);
   is("the network back", got[0], one);
+  /* My List by name: a letter with a mark sorts with its plain one, a capital as a small one */
+  const char *order[] = { "Gel",
+                          "\xc4\x9eit",
+                          "Gol",
+                          "Kos",
+                          "\xc4\xb6us",
+                          "Sal",
+                          "\xc8\x98"
+                          "ef",
+                          "Tal",
+                          "\xc8\x9a"
+                          "epi",
+                          "Zab",
+                          "\xc5\xb9"
+                          "ebro",
+                          "\xc5\xbbona",
+                          "\xc5\xbduk",
+                          "zz" };
+  for (int i = 0; i + 1 < (int)(sizeof order / sizeof *order); i++)
+    if (name_cmp(order[i], order[i + 1]) >= 0 || name_cmp(order[i + 1], order[i]) <= 0) {
+      printf("FAIL %s does not come before %s\n", order[i], order[i + 1]);
+      bad = 1;
+    }
   puts(bad ? "faces: FAILED" : "faces: ok");
   return bad;
 }
