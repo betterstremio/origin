@@ -27,7 +27,7 @@
 typedef struct {
   int kind;
   Scroller page, rows[MAXR];
-  unsigned gen;
+  unsigned gen, name[MAXR]; /* name: each row's, in one number, to know the row again when the rows are made again */
   int r0, r1, entered;
   float lastX, lastY;
   float headerOff, lastScroll;
@@ -229,11 +229,37 @@ static void hero_advance(Ph *p, int dir) {
   hero_set(p, f[index], index, n);
 }
 
-/* the board made its rows again: this page's hero and row positions go, its offsets stay inside the new content */
+static unsigned row_name(int kind, int i) {
+  BoardRow r;
+  unsigned h = 5381;
+  if (i >= board_ph_nrows(kind) || !board_ph_row(kind, i, &r))
+    return 0;
+  for (const char *c = r.title; c && *c; c++)
+    h = h * 33 + (unsigned char)*c;
+  return h | 1;
+}
+/* the board made its rows again: this page's hero goes, a row that is still there stays where the finger left it, the
+   page's offset stays inside the new content */
 static void ph_rebuilt(Ph *p) {
+  unsigned was[MAXR];
+  float off[MAXR];
   p->gen = board_ph_gen(p->kind);
-  for (int i = 0; i < MAXR; i++)
-    scroller_set(&p->rows[i], 0);
+  for (int i = 0; i < MAXR; i++) {
+    was[i] = p->name[i];
+    off[i] = p->rows[i].off;
+  }
+  for (int i = 0; i < MAXR; i++) {
+    float to = 0;
+    p->name[i] = row_name(p->kind, i);
+    for (int k = 0; k < MAXR && p->name[i]; k++)
+      if (was[k] == p->name[i]) {
+        to = off[k] > 0 ? off[k] : 0;
+        was[k] = 0; /* (two rows of one name: in their order) */
+        break;
+      }
+    if (to > 0 || p->rows[i].off != 0)
+      scroller_set(&p->rows[i], to);
+  }
   p->hasHero = 0;
   p->heroPrevHas = 0;
   p->heroIndex = 0;
@@ -268,6 +294,7 @@ static void enter_col(const void *a) {
     snprintf(colTitle, sizeof colTitle, "%s", f ? f->title : "");
     P[PG_COL].entered = 0; /* (another one, from its top; Back from a title finds it as it was left) */
     P[PG_COL].gen = 0;
+    memset(P[PG_COL].name, 0, sizeof P[PG_COL].name);
     P[PG_COL].hasHero = 0;
   }
   colScreen.enter(a);

@@ -33,7 +33,9 @@
 #include "ui/tedit.h"
 #include "core/recs.h"
 #include "core/anilist.h"
+#include "core/history.h"
 #include "core/anime_addon.h"
+#include "core/anime_page.h"
 #include "core/sync.h"
 #include "core/update.h"
 #include "screens/btrailer.h"
@@ -91,6 +93,11 @@ int app_play_auto_pick;
 void app_play_auto(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   app_play_auto_pick = 1;
   app_play(s, type, id, vid, fromStart);
+  app_play_auto_pick = 0;
+}
+void app_play_best(const Stream *s, const char *type, const char *id, const char *vid) {
+  app_play_auto_pick = 2;
+  app_play(s, type, id, vid, 0);
   app_play_auto_pick = 0;
 }
 static char fromStartOnce[160];
@@ -561,7 +568,7 @@ void accent_scope(const char *id, const char *poster, const char *logo) {
 static char toastMsg[256], toastKey[32];
 static double toastUntil;
 static Tween toastA;
-static int toastOn, toastKind;
+static int toastOn, toastKind, toastTop; /* over a film: at the top, the subtitles and the controls are at the bottom */
 static Timer1 toastNew;
 /* the icon a notice carries: working on it (ends in an ellipsis), something went wrong, or done. Read from the
    English text (screens pass it translated: looked up back) */
@@ -600,6 +607,7 @@ void toast(const char *msg, int ms, const char *key) {
   snprintf(toastKey, sizeof toastKey, "%s", key ? key : "");
   toastKind = key && *key ? TK_NONE : toast_kind_of(msg);
   toastUntil = NOW + (ms > 0 ? ms : 2600) / 1000.0;
+  toastTop = player_open() && !player_leaving() && !form_touch();
   if (!toastOn) {
     toastOn = 1;
     tween_to(&toastA, 1, 0.4f, EASE_CSS_EASE);
@@ -609,15 +617,21 @@ void toast_drop(const char *msg) {
   if (toastOn && !strcmp(toastMsg, msg))
     toastUntil = NOW;
 }
-/* notices (one style everywhere): an opaque card, bottom centre; it comes up from below and goes back down (a calm
-   'ease': a notice is read, not chased); a leading mark says what it is (working, done, failed); a key badge in the
-   keycap style of the hints */
+/* notices (one style everywhere): an opaque card, bottom centre (over a film, top centre); it comes in from the edge
+   and goes back (a calm 'ease': a notice is read, not chased); a leading mark says what it is (working, done, failed);
+   a key badge in the keycap style of the hints */
 int app_toast_on(void) {
   return toastOn || toastA.v > 0.001f;
 }
 static void toast_tick(float dt) {
   tween_tick(&toastA, dt);
   timer_tick(&toastNew, dt);
+  if (toastOn && toastTop && (!player_open() || player_leaving())) { /* the film is left: its notice goes with it, */
+    if (toastA.v > 0.5f)
+      toastUntil = NOW;
+    else
+      toastTop = 0; /* but one said just now is for the page */
+  }
   if (toastOn && NOW >= toastUntil) {
     toastOn = 0;
     tween_to(&toastA, 0, 0.3f, EASE_CSS_EASE);
@@ -637,7 +651,8 @@ static void toast_draw(void) {
   int keyG = !strcmp(toastKey, "\001back"); /* the remote's Back key, drawn */
   if (toastKey[0])
     keyW = keyG ? 38 + 14 - 6 : 24 + text_width(toastKey, 21, 600, 0) + 14 - 6;
-  float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2, y = SB_H - 64 - h + 36 * (1 - a);
+  float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2,
+        y = toastTop ? player_notice_y(x) - 36 * (1 - a) : SB_H - 64 - h + 36 * (1 - a);
   if (form_touch() &&
       !player_open()) { /* a phone: a smaller pill above the tab bar, up to three lines on a narrow screen */
     float full = SB_W - 32, tw14 = text_width(toastMsg, 14, 600, 0), lh = text_line_height(14);
@@ -837,16 +852,16 @@ int app_anime_on(void) {
   return strcmp(store_get("animeTab", "false"), "true") == 0;
 }
 int app_disc_tab_on(int t) {
-  return t == 1   ? strcmp(store_get("showsTab", "true"), "false") != 0
-         : t == 2 ? strcmp(store_get("moviesTab", "true"), "false") != 0
+  return t == 1   ? strcmp(store_get("showsTab", "true"), "false") != 0 && sb_films_wanted()
+         : t == 2 ? strcmp(store_get("moviesTab", "true"), "false") != 0 && sb_films_wanted()
          : t == 3 ? app_catalogue_on()
          : t == 4 ? app_anime_on()
          : t == 5 ? !strcmp(store_get("liveTab", "false"), "true") && sb_live_available()
          : t == 6 ? sb_videos_tab() && sb_videos_available()
                   : 0;
 }
-static int comesGoes(void) { /* the tabs an addon coming or going shows or hides: Live TV, Videos */
-  return app_disc_tab_on(5) | app_disc_tab_on(6) << 1;
+static int comesGoes(void) { /* the tabs an addon coming or going shows or hides: Live TV, Videos, Shows and Movies */
+  return app_disc_tab_on(5) | app_disc_tab_on(6) << 1 | sb_films_wanted() << 2;
 }
 static int liveVis; /* which of them were on the bar at its last layout */
 static int chipOn(int i) {
@@ -882,7 +897,7 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
 }
 static int tab_now(void) { /* the bar's item for the page on screen (a channel's page: Live TV's) */
   extern int detail_is_channel(void);
-  return SCR == SCR_DETAIL && liveVis && detail_is_channel() ? NAV_LIVE : tab_of(tab_scr());
+  return SCR == SCR_DETAIL && (liveVis & 1) && detail_is_channel() ? NAV_LIVE : tab_of(tab_scr());
 }
 static Scr chipScr(int i) {
   return i == NAV_SEARCH                                                                              ? SCR_SEARCH
@@ -1184,7 +1199,7 @@ void app_profile_pic(float x, float y, float D, float r) {
   gfx_rrect(x, y, D, D, r, RGB(0x3a, 0x3a, 0x44));
   initial_draw(sb_user_email(), x + D / 2, y + D / 2, D);
 }
-static void caret_draw(float x, float cy, uint32_t c) {
+void app_caret_draw(float x, float cy, uint32_t c) {
   float px[4] = { x, x + 12, x + 6, x + 6 }, py[4] = { cy - 3.5f, cy - 3.5f, cy + 3.5f, cy + 3.5f };
   uint32_t cc[4] = { c, c, c, c };
   gfx_quad_pts(px, py, cc);
@@ -1289,7 +1304,7 @@ void topnav_draw(void) {
       gfx_ring(px - 4, py - 4, PIC_D + 8, PIC_D + 8, 12, 2, WHITE_A(204));
     if (nk < 0.999f && pk < 0.999f) {
       gfx_opacity_push((1 - nk) * (1 - pk));
-      caret_draw(rtl ? px - 20 - 12 : px + PIC_D + 20, BAR_Y, WHITE_A(217));
+      app_caret_draw(rtl ? px - 20 - 12 : px + PIC_D + 20, BAR_Y, WHITE_A(217));
       if (update_avail()) {
         float dx = rtl ? px + 2 : px + PIC_D - 2, dy = py + 2;
         gfx_circle(dx, dy, 7, PAGE);
@@ -1707,6 +1722,12 @@ void app_go(Scr s, const void *params, int noStack) {
     params = &atSimilar;
     s = SCR_DETAIL;
   }
+  static DetailParams mapped;
+  if (s == SCR_DETAIL && params && app_anime_on()) {
+    mapped = *(const DetailParams *)params;
+    anime_page_map_item(&mapped.it);
+    params = &mapped;
+  }
   int gone = (s == SCR_DISC && !app_disc_tab_on(disc_cur())) || (s == SCR_VIDS && !app_disc_tab_on(6));
   if (gone)
     s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
@@ -1934,6 +1955,10 @@ void app_open_external(const char *url, const char *name) {
       toast(T("Could not open the link"), 2000, NULL);
     return;
   } /* a phone: its own browser */
+#if SB_WINDOWED
+  if (!strncmp(url, "https://", 8) && plat_open_url(url))
+    return; /* a computer's too; the code when there is none */
+#endif
   char nm[120];
   snprintf(nm, sizeof nm, "%.*s", (int)strcspn(name ? name : "", "\n"), name ? name : "");
   QrCardOpts o;
@@ -1952,40 +1977,8 @@ void app_link(const char *url) {
   snprintf(linkPending, sizeof linkPending, "%s", url);
   SDL_AtomicUnlock(&linkLock);
 }
-#if !SB_WINDOWED
-/* the title of an origin://detail/<type>/<id> link: 1 its film is open, 0 another's is, -1 the link names no title */
-static int link_is_open(const char *u) {
-  const char *p = strstr(u, "/detail/"), *id = p ? strchr(p + 8, '/') : NULL;
-  char t[64];
-  if (!id || !strcspn(id + 1, "/?#"))
-    return -1;
-  snprintf(t, sizeof t, "%.*s", (int)strcspn(id + 1, "/?#"), id + 1);
-  return player_is(t);
-}
-#endif
-void app_link_tick(void) {
-  if (!app_splash_done || SCR == SCR_LOGIN || app_overlay)
-    return;
-  char u[512];
-#if !SB_WINDOWED
-  if (player_open()) { /* a film left open: it stays when the link names it, and closes for another title */
-    SDL_AtomicLock(&linkLock);
-    snprintf(u, sizeof u, "%s", linkPending);
-    int same = *u ? link_is_open(u) : -1;
-    if (*u && same)
-      linkPending[0] = 0; /* (nothing to open, or a broken link: any app can send one, the film goes on) */
-    SDL_AtomicUnlock(&linkLock);
-    if (!same)
-      player_close();
-    return;
-  }
-#endif
-  SDL_AtomicLock(&linkLock);
-  snprintf(u, sizeof u, "%s", linkPending);
-  linkPending[0] = 0;
-  SDL_AtomicUnlock(&linkLock);
-  if (!u[0] || player_open())
-    return;
+/* a link's title page, "stremio:///detail/<type>/<id>", into t and its id into id; 0: it names no title */
+static int link_title(const char *u, char *t, size_t cap, char *id, size_t idCap) {
   /* origin://detail/... or origin:///detail/...: the rest, %-escapes undone, as the stremio:///detail/ page it names */
   const char *p = SDL_strncasecmp(u, "origin:", 7) ? NULL : u + 7;
 #if SB_WINDOWED
@@ -1997,31 +1990,70 @@ void app_link_tick(void) {
 #endif
   while (p && *p == '/')
     p++;
-  char t[300] = "stremio:///detail/";
-  size_t n = strlen(t), parts = 0;
+  static const char page[] = "stremio:///detail/";
+  snprintf(t, cap, "%s", page);
+  size_t n = sizeof page - 1, parts = 0, idAt = 0;
   int ok = p && !strncmp(p, "detail/", 7);
-  for (p = ok ? p + 7 : p; ok && *p && *p != '?' && *p != '#' && n + 1 < sizeof t; p++) {
+  for (p = ok ? p + 7 : p; ok && *p && *p != '?' && *p != '#' && n + 1 < cap; p++) {
     char c = *p;
     if (c == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2])) {
       char h[3] = { p[1], p[2], 0 };
       c = (char)strtol(h, NULL, 16);
       p += 2;
     }
-    if (c == '/')
+    if (c == '/') {
       ok = t[n - 1] != '/' && ++parts < 3; /* (type/id/video id, none of them empty) */
-    else if (!c || (!isalnum((unsigned char)c) && !strchr(":._-", c)))
+      if (parts == 1)
+        idAt = n + 1;
+    } else if (!c || (!isalnum((unsigned char)c) && !strchr(":._-", c)))
       ok = 0; /* (an id is letters, digits and : . _ -; nothing else is let through to a page) */
     t[n++] = c;
   }
   t[n] = 0;
   ok = ok && parts >= 1 && t[n - 1] != '/' && (!*p || *p == '?' || *p == '#'); /* (a type and an id, nothing cut off) */
-  fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
   if (ok)
-    app_open_external(t, "");
+    snprintf(id, idCap, "%.*s", (int)strcspn(t + idAt, "/"), t + idAt);
+  return ok;
+}
 #if SB_WINDOWED
-  else if (!p || *p)
+static int link_says(const char *u) { /* more than the bare "stremio://", which only opens the app */
+  const char *rest = strstr(u, "://");
+  return !rest || rest[3 + strspn(rest + 3, "/")];
+}
+#endif
+void app_link_tick(void) {
+  if (!app_splash_done || SCR == SCR_LOGIN || (app_overlay && !app_overlay->light) ||
+      welcome_is_open()) /* (the first start's guide lies over every page) */
+    return;
+  char u[512], t[300], id[200];
+  SDL_AtomicLock(&linkLock);
+  snprintf(u, sizeof u, "%s", linkPending);
+  SDL_AtomicUnlock(&linkLock);
+  if (!u[0])
+    return;
+  int ok =
+      link_title(u, t, sizeof t, id, sizeof id) && !kids_active(); /* (a Kids profile opens none: its film goes on) */
+  const char *vid = ok ? strchr(t + 18, '/') + 1 + strlen(id) : ""; /* "/<video id>" when the link names an episode */
+  if (ok && player_open() && !(player_is(id) && (!*vid || player_is_episode(vid + 1)))) {
+    player_close(); /* a film left open closes for another title or episode, which opens once it has */
+    return;
+  }
+  SDL_AtomicLock(&linkLock);
+  if (!strcmp(u, linkPending))
+    linkPending[0] = 0;
+  SDL_AtomicUnlock(&linkLock);
+  fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
+#if SB_WINDOWED
+  if (!ok && !player_open() && link_says(u))
     toast(T("Origin cannot open this"), 3000, NULL); /* (a file or an address dropped on the window) */
 #endif
+  if (!ok || player_open())
+    return; /* (a broken link, any app can send one, or the link of the film that is on: the film goes on) */
+  for (int i = 0; i < 8 && app_overlay && app_overlay->light; i++)
+    app_overlay->key(K_BACK); /* (what is open in it first, then it, then the one under it) */
+  if (app_overlay && app_overlay->light)
+    app_overlay = NULL; /* (a phone's sheet, still on its way out) */
+  app_open_external(t, "");
 }
 void app_open_item(const Item *it) {
   if (SCR == SCR_SEARCH)
@@ -2333,6 +2365,10 @@ void app_pointer_move(float x, float y) {
   PTR.y = y;
   if (ptr_tremor(NOW))
     return;
+#if SB_WINDOWED
+  if (mini_just_left())
+    return;
+#endif
   ptr_show();
 #if SB_WINDOWED
   lastIn = NOW; /* awake (the frame rate, the screensaver), but the card under it keeps opening: only a new element
@@ -2342,14 +2378,29 @@ void app_pointer_move(float x, float y) {
 #endif
   PTR.dirty = 1;
 }
+/* a click or the wheel ends the screensaver, as a key does, and does nothing else: 1 */
+static int saver_wake(void) {
+  if (!saver_on())
+    return 0;
+  saver_stop();
+  idle_touch();
+  return 1;
+}
 void app_pointer_button(int down, float x, float y) {
   if (kids_active())
     return;
   double now = NOW;
   PTR.x = x;
   PTR.y = y;
-  if (saver_on())
-    return; /* the screensaver covers the page: nothing under it is pressed */
+  if (!down && saver_on())
+    return;
+  if (saver_wake()) { /* (and nothing under it is pressed) */
+    PTR.clickAt = now;
+    PTR.eatUp = 1;
+    return;
+  }
+  if (down && !app_splash_done)
+    return;
   if (down) {
     ptr_show();
     idle_touch();
@@ -2485,7 +2536,9 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
 void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift) {
   if (kids_active())
     return;
-  if ((!dx && !dy) || saver_on())
+  if (!dx && !dy)
+    return;
+  if (saver_wake())
     return;
   lastIn = NOW;
   if (player_open()) {
@@ -2509,8 +2562,10 @@ void app_pointer_wheel(float dx, float dy) {
   app_pointer_wheel_at(dx, dy, PTR.x, PTR.y, 0);
 #else
   double now = NOW;
-  if (saver_on())
+  if ((dx || dy) && saver_wake()) {
+    PTR.wheelAt = now;
     return;
+  }
 #if SB_WINDOWED
   /* a desktop: a wheel's notch is 1, a touchpad sends small parts of one: they add up, a step for each whole one
      (at most 3 from one event); a pause or a turn the other way starts again. Over a film it is the volume */
@@ -2645,7 +2700,14 @@ void app_pointer_rest(void) {
   PTR.anchor = 0;
   plat_cursor_visible(0);
 }
+static int keyHeld; /* the key being handled is a repeat of a held one */
 void app_key(int k, int down, int repeat) {
+  keyHeld = down && repeat;
+  /* Back held on is one step back, not the film, the page and then the app; it goes on only where it deletes letters */
+  if (down && repeat && (k == K_BACK || k == K_ERASE) && !osk_up() && !(k == K_ERASE && text_taker()))
+    return;
+  if (down && !app_splash_done && (k == K_OK || k == K_PLAY || k == K_PLAYPAUSE || k == K_MENU))
+    return; /* the opening animation: what it would press cannot be seen yet */
   if (kids_active()) {
     if (down)
       idle_touch();
@@ -2682,8 +2744,10 @@ void app_key(int k, int down, int repeat) {
   if (down && saver_on() && k != K_CURSOR_SHOW && k != K_CURSOR_HIDE) {
     saver_stop();
     idle_touch();
-    if (k == K_OK)
+    if (k == K_OK) {
       PTR.eatOk = 1;
+      PTR.okKeyAt = NOW; /* (nor the click of the same press) */
+    }
     return;
   } /* the key that wakes the screensaver does nothing else */
   if (down && k >= K_LEFT && k <= K_DOWN) {
@@ -2711,7 +2775,6 @@ static void focus_sig(FocusSig *f) {
     f->known = s->origin(&f->x, &f->y) || !app_overlay;
 }
 static void key_dispatch(int k, int repeat);
-static int keyHeld; /* the key being handled is a repeat of a held one */
 int app_key_held(void) {
   return keyHeld;
 }
@@ -2832,9 +2895,45 @@ void app_menu_search(void) {
     app_key(K_GREEN, 0, 0);
   }
 }
+int app_menu_tab(int n, const char **word) {
+  for (int i = NAV_HOME; i <= NAV_LIB; i++)
+    if (chipOn(i) && n-- == 0) {
+      *word = chipLabel(i);
+      return i;
+    }
+  return -1;
+}
+void app_menu_go(int tab) {
+  if (app_search_ok() && tab >= NAV_HOME && tab <= NAV_LIB && chipOn(tab))
+    topnav_switch(tab);
+}
+#define MENU_CONTINUE 5
+static int menu_continue(int n, Item *out) {
+  ItemList cw = { 0 };
+  if (n < 0 || n >= MENU_CONTINUE || !sb_signed_in() || kids_active() || profiles_is_open() || !app_splash_done)
+    return 0;
+  lib_cw_items(&cw);
+  int ok = n < cw.n;
+  if (ok)
+    *out = cw.items[n];
+  itemlist_clear(&cw);
+  return ok;
+}
+int app_menu_continue(int n, char *name, int cap) {
+  static Item it;
+  if (!app_search_ok() || !menu_continue(n, &it))
+    return 0;
+  snprintf(name, (size_t)cap, "%s", it.name);
+  return 1;
+}
+void app_menu_resume(int n) {
+  static Item it;
+  if (app_search_ok() && menu_continue(n, &it))
+    app_open_item(&it);
+}
 #endif
 static void key_dispatch(int k, int repeat) {
-  if (k == K_OK && repeat) {
+  if (k == K_OK && repeat && (app_overlay || SCR != SCR_SEARCH || !search_erasing())) {
     return;
   } /* repeats of a held OK: the hold timer decides */
   if (k == K_OK || k == K_BACK)
@@ -2925,6 +3024,15 @@ int app_edit(int cmd) {
 #if SB_WINDOWED
 int app_text_held;
 #endif
+/* an Android TV's remote may have digits: one of them on a tab is no wish to search (Search itself takes them) */
+static int remote_digit(const char *utf8) {
+#ifdef __ANDROID__
+  return nkb_on() && utf8[0] >= '0' && utf8[0] <= '9';
+#else
+  (void)utf8;
+  return 0;
+#endif
+}
 void app_text(const char *utf8) {
   if (kids_active())
     return;
@@ -2934,13 +3042,17 @@ void app_text(const char *utf8) {
     player_desk_text(utf8);
     return;
   }
+#else
+  if (player_open() && !app_overlay && nkb_on())
+    return; /* a keyboard at a TV, over the film: not for the page under it */
 #endif
   if (app_overlay && app_overlay->text)
     app_overlay->text(utf8);
   else if (screens[SCR] && screens[SCR]->text)
     screens[SCR]->text(utf8);
   /* a keyboard typing on one of the tabs: Search opens with it (a letter or digit; Space stays play/pause) */
-  else if (!app_overlay && app_is_board(SCR) && !player_open() && app_splash_done && (unsigned char)utf8[0] > ' ') {
+  else if (!app_overlay && app_is_board(SCR) && !player_open() && app_splash_done && (unsigned char)utf8[0] > ' ' &&
+           !remote_digit(utf8)) {
     extern void search_start_typing(const char *utf8);
     app_key(K_GREEN, 1, 0);
     app_key(K_GREEN, 0, 0);
@@ -3017,6 +3129,15 @@ int app_away_take_leave(void) {
   return SDL_AtomicCAS(&awayLeave, 1, 0);
 }
 
+#if SB_WINDOWED
+/* The lid closed, or Sleep chosen: the film would go on by itself when the computer wakes, perhaps before anybody has
+   signed in. It is paused until Play, and what is known is on the disk in case the battery runs out meanwhile */
+void app_sleeps(void) {
+  int paused = player_sleep();
+  store_flush();
+  fprintf(stderr, "[life] the computer goes to sleep%s\n", paused ? ": the film is paused" : "");
+}
+#endif
 void app_away_tick(void) {
   if (app_away_take_leave() || (app_away() && !awayHandled)) {
     player_key_cancel(); /* the player does not tick while away */
@@ -3030,11 +3151,17 @@ void app_away_tick(void) {
 #else
     int stream = player_away();
 #endif
+#if SB_APPLE_MEM_WARNING
+    if (!awaySound) /* (a paused 4K film held 700 MB: the system ends the largest apps in the back first) */
+      player_rest(1);
+#endif
     if (!store_flush()) /* the system may end an app in the back without a word: progress and settings are on the disk first */
       fprintf(stderr, "[life] away: the state could not be saved\n");
     btr_release();
     phone_peek_shut_now();
     saver_stop();
+    memset(&okHold, 0, sizeof okHold);
+    PTR.down = PTR.eatUp = PTR.eatOk = 0; /* (a button let go while away is never heard of: OK would stay dead) */
 #if !SB_WEBOS
     img_background();
 #endif
@@ -3054,12 +3181,19 @@ void app_away_tick(void) {
       if (video_pip_closed())
         awaySound = 0; /* its window closed: the film is paused, as when the app is left without it */
 #endif
+#if SB_APPLE_MEM_WARNING
+      if (!awaySound)
+        player_rest(1);
+#endif
     }
     return;
   }
   if (awayHandled) {
     awayHandled = 0;
     sound_quiet(player_open());
+#if SB_APPLE_MEM_WARNING
+    player_rest(0);
+#endif
 #if SB_BG_AUDIO
     if (awaySound) {
       awaySound = 0;
@@ -3105,6 +3239,8 @@ static void tick_regular_input_and_page(float dt) {
     } else if (!okHold.down)
       swelled = 0;
   } /* holding OK: a low swell as the line starts round */
+  if (okHold.down && player_open())
+    memset(&okHold, 0, sizeof okHold); /* a film started meanwhile (from a phone): no menu under it */
   if (okHold.down && !okHold.menu && (NOW - okHold.at) * 1000 >= HOLD_MS) {
     okHold.menu = 1;
     menuGuard = 1;
@@ -3118,6 +3254,13 @@ static void tick_regular_input_and_page(float dt) {
   saver_tick(dt);
   accent_tick(dt);
   tint_tick();
+  static int saveTold; /* a full disk: said once for each time it starts, and not over a film */
+  if (!store_failing())
+    saveTold = 0;
+  else if (!saveTold && !player_open()) {
+    saveTold = 1;
+    toast(T("Changes could not be saved. The storage may be full."), 7000, NULL);
+  }
   toast_tick(dt);
   clock_tick();
   if (SCR == SCR_LOGIN || splash_signed_in())
@@ -3129,6 +3272,12 @@ static void tick_regular_input_and_page(float dt) {
   if (SCR == SCR_VIDS && app_splash_done && !player_open() && !app_overlay && !app_disc_tab_on(6))
     app_go(SCR_VIDS, NULL, 1);
   bg_tick(dt);
+}
+/* a phone's canvas is the film's or the pages' */
+static void phone_canvas(int film) {
+  gfx_film_layout(film && !form_tablet() ? 1600 : 0);
+  gfx_touch_layout(film ? 0 : form_density());
+  text_scale_now();
 }
 void app_tick(float dt) {
   DT = dt;
@@ -3143,6 +3292,7 @@ void app_tick(float dt) {
   partyapp_tick();
   recs_tick();
   anilist_tick();
+  history_tick();
   if (app_splash_done && !player_open() && app_anime_on())
     lib_anime_tick();
   if (app_splash_done && !player_open())
@@ -3164,15 +3314,15 @@ void app_tick(float dt) {
       if (form_touch()) {
         plat_orientation(po);
         plat_immersive(po);
-        gfx_film_layout(po && !form_tablet() ? 1600 : 0);
-        gfx_touch_layout(po ? 0 : form_density());
+        phone_canvas(po);
       }
     }
     static Uint32 textAt;
     if (form_touch() && SDL_GetTicks() - textAt >= 2000) {
       textAt = SDL_GetTicks();
-      if (form_text_scale_changed()) { /* the system's text size changed while the app ran: the pages again at it */
-        fprintf(stderr, "[form] text size: %.2f px per dp\n", form_density());
+      if (form_text_scale_changed()) { /* the system's text or display size changed while the app ran: the pages again
+                                          at it */
+        fprintf(stderr, "[form] text or display size: %.2f px per dp\n", form_density());
         img_set_draw_scale_up(form_density());
         form_safe_refresh();
         if (!po)
@@ -3377,6 +3527,21 @@ void app_draw_under(void) {
   hit_trim(hn);
   occOn = occWas;
 }
+/* the page under a player that fades: on a phone on its own canvas (on the film's it was much too small, and jumped to
+   its size once the film was gone) */
+static void page_draw_under(void) {
+  if (!form_touch()) {
+    page_draw();
+    return;
+  }
+  gfx_flush();
+  phone_canvas(0);
+  scroller_still(1);
+  page_draw();
+  scroller_still(0);
+  gfx_flush();
+  phone_canvas(1);
+}
 void app_draw(void) {
   a11y_tick(); /* (the focus the last frame named) */
   occOn = occNOn;
@@ -3395,6 +3560,8 @@ void app_draw(void) {
   touch_begin_frame();
   sx_frame_begin();
   sx_layer(0);
+  if (form_touch() && !player_open())
+    phone_canvas(0); /* (the film went in this very tick, after the canvas was chosen) */
   if (kids_active()) {
     if (player_open())
       player_draw();
@@ -3410,7 +3577,7 @@ void app_draw(void) {
   } /* (over a paused film: the screensaver alone) */
   if (player_open()) {
     if (player_page_under())
-      page_draw();
+      page_draw_under();
     sx_layer(1);
     player_draw();
     sx_layer(0);
