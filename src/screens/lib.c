@@ -27,7 +27,8 @@
 #include <stddef.h>
 
 #define CHANNELS 6
-#define NF 7
+#define VIDEOS 7 /* a video site's videos and channels: there while one is saved */
+#define NF 8
 #define NB (NF + 1) /* the categories, then the sort */
 #define REM_MAX 200 /* the most titles the grid looks through to find the one just taken out (its fade) */
 #define LW 300.0f /* the posters */
@@ -43,7 +44,8 @@ static int lib_cols(void) {
 #define RAIL_X 48.0f
 #define RAIL_Y 212.0f
 #define PILL_H 60.0f /* as the top bar's */
-static const char *F_LB[NF] = { "All", "Movies", "Shows", "In progress", "Watched", "Not watched", "TV Channels" };
+static const char *F_LB[NF] = { "All",     "Movies",      "Shows",       "In progress",
+                                "Watched", "Not watched", "TV Channels", "Videos" };
 static const char *S_KEY[4] = { "added", "watched", "az", "year" };
 static const char *S_LB[4] = { "Recently added", "Recently watched", "A\xe2\x80\x93Z", "Newest" };
 
@@ -82,6 +84,9 @@ static struct {
   int *items;
   int n;
   int counts[NF];
+  int moved; /* another filter was chosen since the page was opened */
+  int byApp; /* the filter is open_filled()'s, not the viewer's */
+  int faces; /* under Videos: channels are among them (their pictures are square) */
   int zone; /* 0 the rail, 1 the grid */
   int tab, ri, idx;
   /* the rail: each button glides to its place, its label fades in as it opens; three pills (current, sort, focus) */
@@ -114,10 +119,13 @@ int lib_ph_channels(void) {
   return L.tab == CHANNELS;
 }
 static float card_h(void) {
-  return lib_ph_channels() ? LW : 450.0f;
+  return L.tab == VIDEOS ? (L.faces ? LW : LW * 9 / 16) : lib_ph_channels() ? LW : 450.0f;
 }
 static float row_h(void) {
-  return lib_ph_channels() ? LW + 80 : 486.0f;
+  return L.tab == VIDEOS ? card_h() + 134 : lib_ph_channels() ? LW + 80 : 486.0f; /* (a video's name: three lines) */
+}
+static float pic_r(const Item *it) { /* (a video site's channel is round, as in the Videos tab) */
+  return it->video == VID_CHANNEL ? LW / 2 : CARD_R;
 }
 /* a card's picture: a poster, a channel's square, a video's own 16:9 (these two with their name under it) */
 static float pic_h(const Item *it) {
@@ -224,10 +232,13 @@ static int pass(const LibIt *o, int f) {
   int tv = card_is_channel(&o->it) && !o->it.video; /* (a video site's channel goes with the videos) */
   if (f == CHANNELS || tv)
     return f == CHANNELS && tv;
+  if (f == VIDEOS && !o->it.video)
+    return 0;
   if (o->hist && f != 3 && f != 4)
     return 0; /* played, never saved: My List itself is what was saved */
   switch (f) {
   case 0:
+  case VIDEOS:
     return 1;
   case 1:
     return !o->it.video && strcmp(o->it.type, "series"); /* (and an addon's own types: "other", "anime") */
@@ -238,7 +249,7 @@ static int pass(const LibIt *o, int f) {
   case 4:
     return o->done;
   default:
-    return !o->done && !o->going;
+    return !o->done && !o->going && o->it.video != VID_CHANNEL; /* (a channel is not something one finishes) */
   }
 }
 static int sort_key(void) {
@@ -274,10 +285,17 @@ static void render(void) {
         L.counts[t]++;
     snprintf(L.cnt[t], sizeof L.cnt[t], "%d", L.counts[t]);
   }
+  if (!L.counts[VIDEOS]) {
+    L.tab = L.tab == VIDEOS ? 0 : L.tab;
+    L.ri = L.ri == VIDEOS ? L.tab : L.ri;
+  }
+  L.faces = 0;
   int *tmp = malloc((L.nall ? L.nall : 1) * sizeof *tmp), m = 0;
   for (int j = 0; j < L.nall; j++)
-    if (pass(&L.all[j], L.tab))
+    if (pass(&L.all[j], L.tab)) {
       tmp[m++] = j;
+      L.faces |= L.all[j].it.video == VID_CHANNEL;
+    }
   qsort(tmp, m, sizeof *tmp, cmp);
   L.n = m; /* (every one: the watch history can run past a few hundred; only the rows in view are drawn) */
   L.items = tmp;
@@ -317,6 +335,8 @@ static void rail_labels(void) {
       L.lw[i] = 24 + 30 + 10 + text_width(L.lbl[i], 26, 500, 0) + 28;
     }
   } /* (the sort: its icon, then the order in words) */
+  if (!L.counts[VIDEOS])
+    L.lw[VIDEOS] = 0;
   float room = SB_W - 2 * RAIL_X - L.lw[NF] - NF * 16, total = 0;
   for (int i = 0; i < NF; i++)
     total += L.lw[i];
@@ -401,9 +421,31 @@ static void paint(void) {
   if (!app_scroll_hold())
     tween_to(&L.gridY, -row * row_h(), 0.32f, EASE_OUT);
 } /* (a desktop's hover: the grid stays put) */
+/* only channels, or a video site's videos, were saved: the page opens on them, not on an empty "All" beside it. Not
+   once the viewer has moved between the filters */
+static void open_filled(int entered) {
+  if (L.moved)
+    return;
+  int f = L.tab;
+  if (L.byApp && ((entered && L.counts[0]) || !L.counts[f]))
+    f = 0; /* there is something under "All" by now, or nothing left where it went */
+  if (!f && !L.counts[0])
+    f = L.counts[CHANNELS] ? CHANNELS : L.counts[VIDEOS] ? VIDEOS : 0;
+  if (f == L.tab)
+    return;
+  L.byApp = f != 0;
+  L.tab = L.ri = f;
+  L.idx = 0;
+  render();
+}
+static void filter_moved(void) {
+  L.moved = 1;
+  L.byApp = 0;
+}
 static void enter(const void *p) {
   (void)p;
   int keep = L.built && L.ver == lib_ver();
+  L.moved = 0;
   if (!L.built)
     L.zone = 1; /* the first visit opens on the grid */
   L.built = 1;
@@ -411,6 +453,7 @@ static void enter(const void *p) {
     L.ver = lib_ver();
     reload(L.zone == 1 && L.idx > 0); /* (at the first title: a new one before it is what one comes to see) */
   }
+  open_filled(1);
   L.pc.dur = L.ps.dur = L.pf.dur = GLIDE_DUR;
   bg_set(NULL, 0, NULL); /* no backdrop behind My List */
   L.cur.on = L.cur.on && L.shownId[0];
@@ -439,6 +482,7 @@ int lib_warm(void) {
     L.ver = lib_ver();
     load();
     render();
+    open_filled(0);
     return 0;
   }
   int ok = 1;
@@ -452,8 +496,9 @@ int lib_warm(void) {
     if (!src[0])
       continue;
     int fit = card_fit(&at(i)->it, 0), h = (int)pic_h(&at(i)->it);
-    img_get_shaped(src, (int)LW, h, CARD_R, fit);
-    if (!img_shaped_loaded(src, (int)LW, h, CARD_R, fit) && !img_shaped_failed(src, (int)LW, h, CARD_R, fit))
+    img_get_shaped(src, (int)LW, h, pic_r(&at(i)->it), fit);
+    if (!img_shaped_loaded(src, (int)LW, h, pic_r(&at(i)->it), fit) &&
+        !img_shaped_failed(src, (int)LW, h, pic_r(&at(i)->it), fit))
       ok = 0;
   }
   const LibIt *o = at(0);
@@ -482,17 +527,19 @@ static int key(int k) {
     int r0 = L.ri;
     if (k == K_RIGHT) {
       if (L.ri < NB - 1)
-        L.ri++;
+        L.ri += L.ri + 1 == VIDEOS && !L.counts[VIDEOS] ? 2 : 1;
       else
         nudge_start(&L.nudge, k);
     } else if (k == K_LEFT) {
       if (L.ri > 0)
-        L.ri--;
+        L.ri -= L.ri - 1 == VIDEOS && !L.counts[VIDEOS] ? 2 : 1;
       else
         nudge_start(&L.nudge, k);
     }
     if (L.ri != r0)
       sound_play(SND_FILTER); /* the filters' own tap */
+    if (L.ri < NF && L.ri != L.tab)
+      filter_moved();
     if ((k == K_RIGHT || k == K_LEFT) && L.ri < NF && L.ri != L.tab) {
       L.tab = L.ri;
       L.idx = 0;
@@ -648,6 +695,8 @@ static void tick(float dt) {
       for (int i = 0; i < nw; i++)
         was[i] = *at(i); /* the grid as it was, to find one taken out */
     reload(L.zone == 1);
+    if (!L.n)
+      open_filled(0);
     if (was && L.n == nw - 1)
       for (int i = 0; i < nw; i++) {
         int in = 0;
@@ -715,11 +764,11 @@ static void card_focus(int i, int b) {
 static void draw_card(const LibIt *o, float x, float y, int load) {
   const char *src = o->poster;
   int fit = card_fit(&o->it, 0);
-  float H = pic_h(&o->it);
-  GLuint t = src[0] && (load || img_shaped_loaded(src, (int)LW, (int)H, CARD_R, fit))
-                 ? img_get_shaped(src, (int)LW, (int)H, CARD_R, fit)
+  float H = pic_h(&o->it), R = pic_r(&o->it);
+  GLuint t = src[0] && (load || img_shaped_loaded(src, (int)LW, (int)H, R, fit))
+                 ? img_get_shaped(src, (int)LW, (int)H, R, fit)
                  : 0;
-  int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)H, CARD_R, fit));
+  int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)H, R, fit));
   if (card_is_channel(&o->it) && !o->it.video) {
     ph_surface(x, y, LW, LW, CARD_R);
     if (t)
@@ -727,17 +776,19 @@ static void draw_card(const LibIt *o, float x, float y, int load) {
     text_draw(o->it.name, x + LW / 2, y + LW + 10, 25, 500, WHITE_A(240), 0, LW, ALIGN_CENTER);
     return;
   }
+  int face = o->it.video == VID_CHANNEL, below = face || (o->it.video && !failed); /* (round: no room in it) */
   if (!failed && fit == FIT_CONTAIN && t)
-    ph_surface(x, y, LW, H, CARD_R);
+    ph_surface(x, y, LW, H, R);
   if (!failed)
-    ph_picture(t, x, y, LW, H, CARD_R,
+    ph_picture(t, x, y, LW, H, R,
                WHITE_A(255)); /* the waiting look until the poster has faded in over it (corners are in the picture) */
   else {
-    ph_surface(x, y, LW, H, CARD_R);
-    text_draw_wrapped(o->it.name, app_rtl() ? x + LW - 16 : x + 16, y + 16, LW - 32, 6, 28, 400, WHITE_A(230), 0,
-                      ALIGN_START, 28 * 1.3f);
+    ph_surface(x, y, LW, H, R);
+    if (!below)
+      text_draw_wrapped(o->it.name, app_rtl() ? x + LW - 16 : x + 16, y + 16, LW - 32, 6, 28, 400, WHITE_A(230), 0,
+                        ALIGN_START, 28 * 1.3f);
   } /* the title only when the art failed */
-  if (o->it.video && !failed)
+  if (below)
     text_draw_wrapped(o->it.name, x + LW / 2, y + H + 10, LW, H > LW * 0.9f ? 2 : 3, 25, 500, WHITE_A(240), 0,
                       ALIGN_CENTER, 33);
   if (o->done) {
@@ -746,7 +797,7 @@ static void draw_card(const LibIt *o, float x, float y, int load) {
     gfx_circle(bx + 23, y + 12 + 23, 23, acc_a(0.96f));
     icon_draw("check", bx + 9, y + 12 + 9, 28, WHITE_A(255));
   }
-  if (o->cw) {
+  if (o->cw && !face) { /* (a channel's: one of its videos was left half way, not it) */
     gfx_rrect(x + 12, y + H - 12 - 5, LW - 24, 5, 2.5f, WHITE_A(64));
     float pw = (LW - 24) * clampf(o->pct, 0, 1);
     if (pw > 1)
@@ -812,6 +863,8 @@ static void draw(void) {
     gfx_opacity_pop();
   }
   for (int i = 0; i < NB; i++) {
+    if (i == VIDEOS && !L.counts[VIDEOS])
+      continue;
     int f = L.zone == 0 && i == L.ri, open = is_open(i);
     float w = L.bw[i].v > 1 ? L.bw[i].v : btn_w(i), x = RX(L.bx[i].v, w), bxn = f ? nx : 0, byn = f ? ny : 0;
     hit_add(x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
@@ -901,11 +954,11 @@ static void draw(void) {
         float hold = isF ? app_hold_progress() : 0;
         unsigned long long lk = lift_key(&L, i);
         gfx_offset_push(isF ? gx : 0, (isF ? gyn : 0) + iy);
-        lift_begin(lk, isF, hold, x, y0, LW, pic_h(&at(i)->it), CARD_R);
+        lift_begin(lk, isF, hold, x, y0, LW, pic_h(&at(i)->it), pic_r(&at(i)->it));
         draw_card(o, x, y0, isF || near);
         if (hold > 0)
-          hold_trace_draw(x, y0, LW, pic_h(&at(i)->it), CARD_R, ease_apply(EASE_IN_OUT, hold));
-        lift_end(lk, x, y0, LW, pic_h(&at(i)->it), CARD_R);
+          hold_trace_draw(x, y0, LW, pic_h(&at(i)->it), pic_r(&at(i)->it), ease_apply(EASE_IN_OUT, hold));
+        lift_end(lk, x, y0, LW, pic_h(&at(i)->it), pic_r(&at(i)->it));
         gfx_offset_pop();
         if (ia < 1)
           gfx_opacity_pop();
@@ -933,7 +986,13 @@ void lib_ph_refresh(void) {
     L.ver = lib_ver();
     load();
     render();
+    open_filled(0);
   }
+}
+void lib_ph_enter(void) {
+  L.moved = 0;
+  lib_ph_refresh();
+  open_filled(1);
 }
 int lib_ph_count(void) {
   return L.n;
@@ -942,10 +1001,14 @@ const Item *lib_ph_item(int i) {
   const LibIt *o = at(i);
   return o ? &o->it : NULL;
 }
+int lib_ph_videos(void) {
+  return L.tab == VIDEOS;
+}
 int lib_ph_filter(void) {
   return L.tab;
 }
 void lib_ph_set_filter(int f) {
+  filter_moved();
   if (f >= 0 && f < NF && f != L.tab) {
     L.tab = f;
     render();
@@ -953,7 +1016,7 @@ void lib_ph_set_filter(int f) {
 }
 int lib_ph_filters(const char **labels, int *counts, int max) {
   int n = 0;
-  for (int i = 0; i < NF && n < max; i++) {
+  for (int i = 0; i < NF - !L.counts[VIDEOS] && n < max; i++) {
     labels[n] = T(F_LB[i]);
     counts[n] = L.counts[i];
     n++;
