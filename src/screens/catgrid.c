@@ -305,6 +305,10 @@ static void tick(float dt) {
   nudge_tick(&G.nudge, dt);
   int row = G.idx / COLS;
   float y = row > 1 ? (row - 1) * ROWH : 0;
+  float under =
+      16 + row * ROWH + CARD_H + 22 - (SB_H - grid_top()); /* (the chips leave less than two rows; the card grows) */
+  if (y < under)
+    y = under;
   if (!app_scroll_hold())
     tween_to(&G.gridY, -y, 0.3f, EASE_OUT); /* (a desktop's hover: the grid stays put) */
   /* the ring jumps to the card and lands with a small pop (never glides across the others) */
