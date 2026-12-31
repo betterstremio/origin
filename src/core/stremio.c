@@ -162,7 +162,10 @@ static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
     x->cb(1, NULL, x->ud);
   } else {
     const cJSON *e = js_obj(j, "error");
-    x->cb(0, js_str(e, "message", st ? "Sign-in failed" : "No connection"), x->ud);
+    /* 2: no such user, 3: another password (the server's own words are always English) */
+    int code = (int)js_num(e, "code", 0);
+    const char *why = js_str(e, "message", st ? "Sign-in failed" : "No connection");
+    x->cb(0, code == 2 || code == 3 ? "Wrong email or password" : why, x->ud);
   }
   net_json_free(j);
   free(x);
@@ -186,19 +189,26 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   }
   free(body);
 }
+static int userOut = -1; /* the account's details are being asked for (the acctGen it was asked in) */
 static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud;
   cJSON *j = st == 200 && x->gen == acctGen ? net_json(b) : NULL; /* (not once another account is in) */
   const cJSON *r = js_obj(j, "result");
-  if (r)
-    store_set_node("user", cJSON_Duplicate(r, 1));
+  cJSON *u = r ? cJSON_Duplicate(r, 1) : NULL;
+  if (u) {
+    sp_keep_scope(u);
+    store_set_node("user", u);
+  }
   store_flush();
   net_json_free(j);
-  x->cb(1, NULL, x->ud);
+  if (x->gen == userOut)
+    userOut = -1;
+  if (x->cb)
+    x->cb(1, NULL, x->ud);
   free(x);
 }
-void sb_finish_login(const char *ak, SbCb cb, void *ud) {
-  store_set("authKey", ak);
+/* whose account it is: the name, the address and the id its data is kept under */
+static void ask_user(const char *ak, SbCb cb, void *ud) {
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", ak);
   char *body = cJSON_PrintUnformatted(o);
@@ -209,11 +219,25 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
     x->ud = ud;
     x->gen = acctGen;
   }
+  userOut = acctGen;
   if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_user, x)) { /* (as in sb_login) */
+    userOut = -1;
     free(x);
-    cb(1, NULL, ud); /* (the key is stored; the user's details come with the next start) */
+    if (cb)
+      cb(1, NULL, ud); /* (the key is stored; the user's details are asked for again: user_again) */
   }
   free(body);
+}
+void sb_finish_login(const char *ak, SbCb cb, void *ud) {
+  store_set("authKey", ak);
+  ask_user(ak, cb, ud);
+}
+/* whose account this is never came (the app was closed during the sign-in, or that one request failed): no name, and
+   no downloads, which are kept by it. Asked for again; no answer, or a refusal, changes nothing */
+static void user_again(void) {
+  const char *ak = sb_auth_key();
+  if (ak && !acct_is_nuvio() && !*sb_user_id() && userOut != acctGen)
+    ask_user(ak, NULL, NULL);
 }
 int sb_logout(void) {
   if (device_kids_active())
@@ -316,6 +340,7 @@ void sb_sync_addons(void (*cb)(int, void *), void *ud) {
     nv_sync_addons(cb, ud);
     return;
   }
+  user_again();
   const char *ak = sb_auth_key();
   if (!ak) {
     if (cb)
@@ -343,7 +368,26 @@ void sb_sync_addons(void (*cb)(int, void *), void *ud) {
 }
 /* ---- catalogs ------------------------------------------------------------------------------ */
 static const char *type_label(const char *t) {
-  return !strcmp(t, "movie") ? T("Movies") : !strcmp(t, "series") ? T("Series") : t;
+  return !strcmp(t, "movie")     ? T("Movies")
+         : !strcmp(t, "series")  ? T("Series")
+         : !strcmp(t, "anime")   ? T("Anime")
+         : !strcmp(t, "tv")      ? T("TV Channels")
+         : !strcmp(t, "channel") ? T("Channels")
+                                 : t;
+}
+/* a catalogue's row title, "Popular · Movies", in the viewer's language: the whole of it where the dictionary has that,
+   else its name where that is a word it knows ("Popular"; an addon's own name stays) and its type */
+static void cat_title(const char *nm, const char *type, char *out, size_t cap) {
+  if (!strcmp(type, "movie") || !strcmp(type, "series")) {
+    char en[128];
+    snprintf(en, sizeof en, "%s · %s", nm, *type == 'm' ? "Movies" : "Series");
+    const char *t = T(en);
+    if (strcmp(t, en)) {
+      copy_str(out, cap, t);
+      return;
+    }
+  }
+  snprintf(out, cap, "%s%s%s", *nm ? T(nm) : "", *nm ? " · " : "", type_label(type));
 }
 static void def_url(CatalogDef *d) {
   char t[220];
@@ -396,7 +440,7 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
   if (r->title)
     copy_str(title, sizeof title, r->title);
   else
-    snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
+    cat_title(nm, ctype, title, sizeof title);
   ref_key(r, key, sizeof key);
   ref_path(r, path, sizeof path);
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
@@ -426,7 +470,9 @@ static void home_say(HomeSay *h, int at) {
   h->rules = js_bool(h->own, "own", 0) ? NULL : h->names;
   h->only[0] = 0;
   const char *want = homerows_addon(h->own);
-  if (!h->rules && *want)
+  if (!h->rules && !strcmp(want, HOME_NO_ADDON))
+    copy_str(h->only, sizeof h->only, want);
+  else if (!h->rules && *want)
     cJSON_ArrayForEach(ad, sb_addons()) {
       char id[LIVE_ID_MAX];
       sb_live_addon_id(ad, id, sizeof id);
@@ -575,6 +621,16 @@ static void rows_one(CatRef *ref, void *ud) {
   home_takes(&w->say, ref); /* (for its title) */
   row_of(ref, o);
   o->hidden = home_hides(&w->say, o->id);
+}
+int sb_home_row_hidden(int at, const char *id) {
+  HomeSay h;
+  home_say(&h, at);
+  return !h.rules && homerows_has(h.own, "hide", id) >= 0;
+}
+int sb_home_row_place(int at, const char *id) {
+  HomeSay h;
+  home_say(&h, at);
+  return h.rules ? -1 : homerows_has(h.own, "order", id);
 }
 int sb_home_from(void) {
   HomeSay h;
@@ -730,6 +786,51 @@ int sb_pinned_defs(CatalogDef *out, int max) {
     }
   }
   return n;
+}
+/* whether something names films or series */
+static int has_film_type(const cJSON *types) {
+  const cJSON *t;
+  cJSON_ArrayForEach(t, types)
+    if (cJSON_IsString(t) && (!strcmp(t->valuestring, "movie") || !strcmp(t->valuestring, "series")))
+      return 1;
+  return 0;
+}
+/* what an addon has to show or to play: 1 films or series, -1 other things only, 0 nothing (subtitles only) */
+static int addon_films(const cJSON *ad) {
+  const cJSON *mf = js_obj(ad, "manifest"), *all = js_arr(mf, "types"), *x;
+  int other = 0;
+  cJSON_ArrayForEach(x, js_arr(mf, "catalogs")) {
+    const char *t = js_str(x, "type", "");
+    if (!strcmp(t, "movie") || !strcmp(t, "series"))
+      return 1;
+    other = 1;
+  }
+  cJSON_ArrayForEach(x, js_arr(mf, "resources")) {
+    const char *r = cJSON_IsString(x) ? x->valuestring : js_str(x, "name", "");
+    if (strcmp(r, "meta") && strcmp(r, "stream"))
+      continue;
+    const cJSON *own = cJSON_IsObject(x) ? js_arr(x, "types") : NULL;
+    if (has_film_type(own ? own : all))
+      return 1;
+    other = 1;
+  }
+  return other ? -1 : 0;
+}
+static int store_changed(unsigned *seen);
+int sb_films_wanted(void) {
+  static unsigned seen;
+  static int wanted = 1;
+  if (store_changed(&seen)) {
+    int films = 0, other = 0;
+    const cJSON *ad;
+    cJSON_ArrayForEach(ad, sb_addons()) {
+      int k = sb_addon_on(ad) ? addon_films(ad) : 0;
+      films |= k > 0;
+      other |= k < 0;
+    }
+    wanted = films || !other;
+  }
+  return wanted;
 }
 static int home_defs(CatalogDef *out, int max, int limit) {
   int eligible, n = board_defs(out, max < limit ? max : limit, 0, ROWS_HOME, &eligible);
@@ -1293,7 +1394,7 @@ int sb_source_def(const char *addonId, const char *baseUrl, const char *type, co
     addon_extra_add(ex, sizeof ex, "genre", genre);
   if (cat) {
     const char *nm = js_str(cat, "name", "");
-    snprintf(t2, sizeof t2, "%s · %s", *nm ? nm : title, type_label(js_str(cat, "type", type)));
+    cat_title(*nm ? nm : title, js_str(cat, "type", type), t2, sizeof t2);
     title = t2;
   }
   cat_def(d, ad, cat ? js_str(cat, "type", type) : type, cat ? js_str(cat, "id", catalog) : catalog, ex,
@@ -1364,7 +1465,7 @@ int sb_name_defs(const char *title, CatalogDef *out, int max) {
       name_norm(nm, nn, sizeof nn);
       if (!strcmp(nn, t) || has_word(ci, t) || has_word(nm, t) || (*t2 && (has_word(ci, t2) || has_word(nm, t2)))) {
         char ti[96];
-        snprintf(ti, sizeof ti, "%s%s%s", nm, *nm ? " · " : "", type_label(ct));
+        cat_title(nm, ct, ti, sizeof ti);
         cat_def(&out[n++], ad, ct, ci, ex, addon_cat_extra(cat, "skip", NULL, NULL, NULL), ti);
       }
     }
@@ -1416,6 +1517,10 @@ void sb_item_id(Item *it, const char *type, const char *id) {
   else
     copy_str(it->id, sizeof it->id, id);
 }
+/* a title whose picture its addon calls wide or square (posterShape) */
+int sb_shape_crop(const Item *it, const char *shape) {
+  return !it->video && !sb_is_channel(it) && shape && (!strcmp(shape, "landscape") || !strcmp(shape, "square"));
+}
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
   copy_str(it->type, sizeof it->type, js_str(m, "type", type ? type : ""));
@@ -1428,6 +1533,7 @@ void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   copy_str(it->description, sizeof it->description, js_str(m, "description", ""));
   const char *ml = js_str(m, "metaLine", NULL);
   it->video = vid_kind(it->type, it->id, js_str(m, "posterShape", NULL));
+  it->crop = sb_shape_crop(it, js_str(m, "posterShape", NULL));
   if (it->video && !ml) {
     char pic[sizeof it->poster];
     vid_line(m, it->metaLine, sizeof it->metaLine);
@@ -1496,6 +1602,49 @@ static void cat_answer(const CatReq *r, ItemList *l, int cached) {
     exclude_anime(l);
   r->cb(l, cached, r->ud);
 }
+static int says_one(const char *s, const char *const *w, int n) { /* w lower-case; whole words */
+  for (int i = 0; i < n; i++) {
+    size_t L = strlen(w[i]);
+    for (const char *p = s; *p; p++)
+      if (!strncasecmp(p, w[i], L) && !isalpha((unsigned char)p[L]) && (p == s || !isalpha((unsigned char)p[-1])))
+        return 1;
+  }
+  return 0;
+}
+int sb_item_notice(const Item *it, int alone) {
+  static const char *const ID[] = { "error", "unavailable", "notice", "placeholder", "failed" },
+                           *NM[] = { "unavailable", "error", "failed", "api key", "not configured", "try again" };
+  static const char *const TP[] = { "tt", "tmdb:", "tvdb:", "kitsu:", "mal:", "anilist:", "anidb:", "imdb" };
+  if (it->video)
+    return 0;
+  if (says_one(it->id, ID, 5))
+    return 1;
+  for (int i = 0; i < 8; i++)
+    if (!strncmp(it->id, TP[i], strlen(TP[i])) && (i || (it->id[2] >= '0' && it->id[2] <= '9')))
+      return 0;
+  return alone && says_one(it->name, NM, 6);
+}
+static int only_notices(const ItemList *l) {
+  for (int i = 0; i < l->n; i++)
+    if (!sb_item_notice(&l->items[i], l->n == 1))
+      return 0;
+  return l->n > 0;
+}
+/* A copy on disk is the answer while it is young enough: 12 h, or as long as the addon says it holds (a watchlist, what
+   airs today), but never less than CAT_MIN, or Home would ask on every visit. No request until then */
+#define CAT_HOLD 43200
+#define CAT_MIN 900
+static int cat_fresh(const char *key, const char *url) {
+  char hk[ADDON_URL_MAX + 270], cp[1200];
+  if (cache_file(key, CAT_MIN, cp, sizeof cp))
+    return 1;
+  snprintf(hk, sizeof hk, "cah:%s", url);
+  size_t n;
+  unsigned char *h = cache_read(hk, 0, &n);
+  long age = h ? atol((const char *)h) : 0; /* (0: it did not say) */
+  free(h);
+  return cache_file(key, age <= 0 ? CAT_HOLD : age < CAT_MIN ? CAT_MIN : age, cp, sizeof cp);
+}
 static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   CatReq *r = ud;
   Uint32 tq0 = SDL_GetTicks();
@@ -1514,8 +1663,19 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       free(r);
       return;
     }
+    if (only_notices(l)) { /* "Rate limit reached, try again": shown, never kept. The titles of a kept copy stay */
+      fprintf(stderr, "[addon] a catalog of nothing but a notice, not kept: %s\n", l->items[0].name);
+      if (r->cachedJson)
+        itemlist_free(l);
+      else
+        cat_answer(r, l, 0);
+      net_json_free(j);
+      free(r->cachedJson);
+      free(r);
+      return;
+    }
     Uint32 tq1 = SDL_GetTicks();
-    /* the slim list is what is cached; a copy under 12 h old stays on screen (catalog_url asks for none then) */
+    /* the slim list is what is cached; a copy still fresh stays on screen (catalog_url asks for none then) */
     cJSON *slim = cJSON_CreateArray();
     int lost = 0; /* an id pushed out by the ones after it: the list is shown, not kept */
     for (int i = 0; i < l->n; i++) {
@@ -1534,25 +1694,29 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cJSON_AddStringToObject(o, "metaLine", it->metaLine);
       if (it->anime)
         cJSON_AddBoolToObject(o, "anime", 1);
-      if (it->video)
-        cJSON_AddStringToObject(o, "posterShape", video_shape(it->video));
+      if (it->video || it->crop)
+        cJSON_AddStringToObject(o, "posterShape", it->crop ? "landscape" : video_shape(it->video));
       cJSON_AddItemToArray(slim, o);
     }
     char *txt = cJSON_PrintUnformatted(slim);
     cJSON_Delete(slim);
     int same = r->cachedJson && !strcmp(r->cachedJson, txt);
-    char cp[1200];
-    int fresh = r->cachedJson && cache_file(r->key, 43200, cp, sizeof cp);
+    int fresh = r->cachedJson && cat_fresh(r->key, r->url);
     if (!fresh && !lost)
       cache_write(r->key, (unsigned char *)txt, strlen(txt));
     {
       AddonCache h;
       addon_cache_hints(j, &h);
+      if (h.maxAge < 0) { /* many addons say it in the header alone; that one may only shorten the 12 hours */
+        h.maxAge = net_answer_age();
+        if (h.maxAge > CAT_HOLD)
+          h.maxAge = -1;
+      }
       char hk[ADDON_URL_MAX + 270], v[24];
       snprintf(hk, sizeof hk, "cah:%s", r->url);
-      int k = snprintf(v, sizeof v, "%ld", h.maxAge > 0 ? h.maxAge : 0);
+      int k = snprintf(v, sizeof v, "%ld", h.maxAge < 0 ? 0 : h.maxAge < CAT_MIN ? CAT_MIN : h.maxAge);
       cache_write(hk, (unsigned char *)v, (size_t)k);
-    } /* how long the addon says it holds */
+    } /* how long the addon says it holds; 0: it does not say */
     Uint32 tq2 = SDL_GetTicks();
     if (!same && !fresh)
       cat_answer(r, l, 0);
@@ -1608,7 +1772,10 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
     cJSON *c = cJSON_Parse((const char *)t);
     if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) {
       ItemList *kept = list_from_metas(c, type, n);
-      if (kept) {
+      if (kept && only_notices(kept)) { /* (kept by an older version) */
+        itemlist_free(kept);
+        free(t);
+      } else if (kept) {
         r->cachedJson = (char *)t;
         cat_answer(r, kept, 1);
       } else /* no memory for the kept copy: the request goes out as if there were none */
@@ -1617,24 +1784,11 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
       free(t);
     cJSON_Delete(c);
   }
-  /* a copy under 12 h old is the answer (on_catalog would neither show nor keep a newer one); past that, the addon's
-     own cacheMaxAge: a copy younger than that is. No request */
-  if (r->cachedJson) {
-    char hk[ADDON_URL_MAX + 270], cp[1200];
-    int fresh = cache_file(r->key, 43200, cp, sizeof cp);
-    long age = 0;
-    if (!fresh) {
-      snprintf(hk, sizeof hk, "cah:%s", url);
-      size_t hl;
-      unsigned char *h = cache_read(hk, 0, &hl);
-      age = h ? atol((const char *)h) : 0;
-      free(h);
-    }
-    if (fresh || (age > 0 && cache_file(r->key, age, cp, sizeof cp))) {
-      free(r->cachedJson);
-      free(r);
-      return;
-    }
+  /* a fresh copy is the answer: no request (on_catalog would neither show nor keep a newer one) */
+  if (r->cachedJson && cat_fresh(r->key, url)) {
+    free(r->cachedJson);
+    free(r);
+    return;
   }
   net_get(url, on_catalog, r);
 }
@@ -1682,7 +1836,8 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   int more = cJSON_IsBool(hm) ? cJSON_IsTrue(hm) : -1;
   if (st == 200 && !j)
     fprintf(stderr, "[addon] a catalog page that is not JSON\n");
-  ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
+  /* (a login page of the network, a page cut short: no answer, and asked again; never the end of the list) */
+  ItemList *l = j || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
   if (l && r->noAnime)
     exclude_anime(l);
   r->cb(l, more, r->ud);
@@ -1935,7 +2090,8 @@ int sb_type_channel(const char *type) {
 int sb_live_play(const char *type, const char *id, const char *vid) {
   if (vid_id(id) || vid_id(vid))
     return 0; /* a video of its own, whatever type its addon gives it */
-  return type && (!strcmp(type, "tv") || (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
+  return type && (!strcmp(type, "tv") || !strcmp(type, "radio") ||
+                  (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
 }
 int sb_is_channel(const Item *it) {
   return it && (it->video ? it->video == VID_CHANNEL : sb_type_channel(it->type));
@@ -2099,6 +2255,31 @@ void sb_fmt_runtime(int mn, char *out, size_t cap) {
     copy_str(out, cap, T1("{m}min", "m", m));
 }
 
+void sb_fmt_date(const char *r, char *out, size_t cap) {
+  out[0] = 0;
+  if (strlen(r) < 10 || !strncmp(r, "1970-01-01", 10)) /* (the zero date: an addon that does not know it) */
+    return;
+  int y, m, d;
+  if (sscanf(r, "%d-%d-%d", &y, &m, &d) != 3 || m < 1 || m > 12)
+    return;
+  static const char *M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+  char ds[8], ys[8];
+  snprintf(ds, sizeof ds, "%d", d);
+  snprintf(ys, sizeof ys, "%d", y);
+  char mon[32];
+  snprintf(mon, sizeof mon, "%s", T(M[m - 1]));
+  const char *t = T2("{mon} {d}, {y}", "mon", mon, "d", ds);
+  char tmp[64];
+  snprintf(tmp, sizeof tmp, "%s", t);
+  /* T2 fills two: the year by hand */
+  char *yp = strstr(tmp, "{y}");
+  if (yp) {
+    *yp = 0;
+    snprintf(out, cap, "%s%s%s", tmp, ys, yp + 3);
+  } else
+    snprintf(out, cap, "%s", tmp);
+}
+
 /* ---- metadata cache ------------------------------------------------------------------------ */
 typedef struct {
   char key[96];
@@ -2239,6 +2420,7 @@ typedef struct {
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
+  int answered; /* one of them did, with details or without */
 } MetaReq;
 static void meta_try(MetaReq *r);
 /* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
@@ -2246,8 +2428,11 @@ static void meta_try(MetaReq *r);
 static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
+#define META_RENEW 2 /* prefetch: also when the copy in memory is young */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
+static int metaSilent; /* (while a callback runs) no addon answered at all: the network, not the title */
 static void meta_done(MetaReq *r, cJSON *m) {
+  metaSilent = !m && r->nb > 0 && !r->answered;
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
   free(r);
@@ -2264,6 +2449,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   MetaReq *r = ud;
   if (meta_moved(r))
     return;
+  r->answered |= st > 0 && st < 500 && st != 429;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
@@ -2358,7 +2544,7 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
     return;
   }
   cJSON *m = sb_meta_cached(type, id);
-  if (m && (!prefetch || meta_age(type, id) < META_REFRESH_S)) {
+  if (m && (!prefetch || (prefetch != META_RENEW && meta_age(type, id) < META_REFRESH_S))) {
     cb(m, ud);
     return;
   }
@@ -2409,6 +2595,9 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void
 static void warm_done(cJSON *m, void *ud) {
   (void)m;
   (void)ud;
+}
+void sb_meta_renew(const char *type, const char *id) {
+  meta_ask(type, id, warm_done, NULL, META_RENEW);
 }
 void sb_meta_warm(const char *type, const char *id) {
   meta_ask(type, id, warm_done, NULL, 1); /* (the disk copy when there is one, else the addons) */
@@ -2577,10 +2766,11 @@ static void meta_year(const Item *it, char *out, size_t cap) {
 }
 /* a video's or a channel's own shape, kept so that the entry is known for what it is; the player's items name none */
 static const char *lib_shape(const Item *it) {
+  const char *said = js_str(sb_meta_cached(it->type, it->id), "posterShape", NULL);
   int kind = it->video;
   if (!kind)
-    kind = vid_kind(it->type, it->id, js_str(sb_meta_cached(it->type, it->id), "posterShape", NULL));
-  return video_shape(kind);
+    kind = vid_kind(it->type, it->id, said);
+  return !kind && (it->crop || sb_shape_crop(it, said)) ? "landscape" : video_shape(kind);
 }
 cJSON *lib_new_item(const Item *it) {
   if (addon_id_lost(it->id))
@@ -2663,6 +2853,7 @@ static void item_from_lib(Item *out, const cJSON *l) {
   copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
   copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
   out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
+  out->crop = sb_shape_crop(out, js_str(l, "posterShape", NULL));
   const char *vid = lib_vid(l);
   copy_str(out->videoId, sizeof out->videoId, *vid ? vid : out->id);
   double d = js_num(s, "duration", 0), t = js_num(s, "timeOffset", 0);
@@ -2817,6 +3008,7 @@ int sb_video_unreleased(const cJSON *v) {
 #define UP_ASK_GAP 600
 #define UP_REFRESH_GAP 1800
 #define UP_SHOW_MS 300
+#define UP_SILENT_GAP 30 /* no addon answered (no network yet): then 60, 120 ... UP_ASK_GAP */
 static struct {
   char id[64], cur[80], next[80];
   unsigned lv, mrev;
@@ -2826,6 +3018,7 @@ static struct {
 static struct {
   char id[64];
   time_t at;
+  int silent; /* asks in a row that nobody answered */
 } upAsked[UP_ASKED]; /* the titles asked for lately, answered or not: one ask per UP_ASK_GAP each (UP_REFRESH_GAP when
                        only refreshing an old list, so a failing refresh is not retried on every build) */
 static unsigned upPending; /* asks in flight */
@@ -2852,9 +3045,21 @@ static void up_read(const char *id) { /* the title's next episode is found (and 
   if (l)
     next_episode(l, &pick);
 }
+static time_t cwDue; /* when a countdown of the rows built last changes, its episode airs, or a list nobody answered is
+                        asked for again; 0: none */
 static void on_up_meta(cJSON *m, void *ud) {
+  int at = (int)(intptr_t)ud;
   if (upPending)
     upPending--;
+  if (m)
+    upAsked[at].silent = 0;
+  else if (metaSilent && !upSync) {
+    int wait = upAsked[at].silent < 5 ? UP_SILENT_GAP << upAsked[at].silent++ : UP_ASK_GAP;
+    time_t now = time(NULL);
+    upAsked[at].at = now - UP_ASK_GAP + wait;
+    if (!cwDue || now + wait < cwDue)
+      cwDue = now + wait; /* (the rows are built again then, which asks) */
+  }
   int got = m && js_arr(m, "videos");
   if (got)
     upGot = 1;
@@ -2863,7 +3068,7 @@ static void on_up_meta(cJSON *m, void *ud) {
     return;
   }
   if (got)
-    up_read(upAsked[(intptr_t)ud].id);
+    up_read(upAsked[at].id);
   while (upPending < 2 && upWaitAt < upWaitN)
     up_read(upWait[upWaitAt++]);
   up_settle();
@@ -2889,6 +3094,8 @@ static void up_ask(const char *id, time_t gap) {
       copy_str(upWait[upWaitN++], sizeof upWait[0], id);
     return;
   }
+  if (strcmp(upAsked[at].id, id))
+    upAsked[at].silent = 0;
   copy_str(upAsked[at].id, sizeof upAsked[at].id, id);
   upAsked[at].at = now;
   upBudget--;
@@ -2949,7 +3156,6 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
   return pick->next[0] != 0;
 }
-static time_t cwDue; /* when a countdown of the rows built last changes, or its episode airs; 0: none shown */
 void lib_cw_tick(void) {
   if (!cwDue || time(NULL) < cwDue)
     return;
@@ -3086,6 +3292,19 @@ int lib_cw_remove(const char *id) {
   }
   store_set_node("cwDismissed", dismissed);
   lib_invalidate();
+  return 1;
+}
+int lib_cw_put_back(const char *id, int only_ask) {
+  const cJSON *l = lib_get(id);
+  cJSON *dismissed = l ? store_node("cwDismissed") : NULL;
+  id = js_str(l, "_id", id);
+  if (!dismissed || !cJSON_GetObjectItemCaseSensitive(dismissed, id))
+    return 0;
+  if (!only_ask) {
+    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, id);
+    store_set_node("cwDismissed", dismissed);
+    lib_invalidate();
+  }
   return 1;
 }
 int lib_watch_again_items(ItemList *out, int noAnime, int max) {

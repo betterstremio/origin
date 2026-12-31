@@ -2,6 +2,7 @@
 #include "core/store.h"
 #include "core/storescope.h"
 #include "core/json.h"
+#include "core/storescope.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -368,6 +369,85 @@ static void failed_scope_write(const char *base) {
         "the next switch away writes a new file beside it");
   CHECK(cJSON_GetObjectItem(store_node("lib"), "tt1") != NULL, "and A is back");
 }
+/* The disk is full for a profile's file but not for state.json: the app ends, and the next start has the profile */
+static void held_over_a_start(const char *base) {
+  static const char *const L[] = { "lib" };
+  char d[1200], a[1300], next[1200], na[1300], p[1300];
+  if (geteuid() == 0)
+    return;
+  fresh_dir(base, "h-one", d, sizeof d);
+  fresh_dir(base, "h-two", next, sizeof next);
+  snprintf(a, sizeof a, "%s/acct", d);
+  snprintf(na, sizeof na, "%s/acct", next);
+  mkdir(a, 0755);
+  store_init(d);
+  store_set_node("lib", cJSON_Parse("{\"tt1\":{\"_id\":\"tt1\",\"name\":\"A's film\"}}"));
+  chmod(a, 0555);
+  store_scope_swap("p1", "p2", L, 1);
+  CHECK(store_flush() && contains(d, "state.json", "A's film"), "state.json has what could not be written");
+  CHECK(!store_node("profilesKept") && !store_node("lib"), "and the running state has none of it");
+  snprintf(p, sizeof p, "%s/state.json", d);
+  size_t n;
+  char *was = store_read_file(p, &n);
+  put(next, "state.json", was); /* (another folder: what this run still has in memory is not of it) */
+  store_init(next);
+  CHECK(!store_node("profilesKept") && !store_node("lib"), "the next start does not mix it with the one in use");
+  CHECK(store_flush() && contains(na, "p1.json", "A's film"), "its file is written then, its folder too");
+  CHECK(!contains(next, "state.json", "A's film"), "and state.json is written without it");
+  store_scope_swap("p2", "p1", L, 1);
+  CHECK(cJSON_GetObjectItem(store_node("lib"), "tt1") != NULL, "the profile is whole");
+  /* still full at that start: kept on */
+  fresh_dir(base, "h-three", next, sizeof next);
+  snprintf(na, sizeof na, "%s/acct", next);
+  mkdir(na, 0555);
+  put(next, "state.json", was);
+  store_init(next);
+  CHECK(store_flush() && contains(next, "state.json", "A's film"), "still full: it stays in state.json");
+  /* the profile is removed, or its key is: not in state.json either */
+  store_set_node("lib", cJSON_Parse("{\"tt1\":{\"_id\":\"tt1\",\"name\":\"A's film\"}}"));
+  store_disconnect_scoped_key("lib");
+  CHECK(!contains(next, "state.json", "A's film"), "a key removed for good is not kept");
+  store_init(next);
+  put(next, "state.json", was);
+  store_init(next);
+  store_scope_forget("p1");
+  store_flush();
+  CHECK(!contains(next, "state.json", "A's film"), "a removed profile is not kept");
+  chmod(na, 0755);
+  put(next, "state.json", "{\"profilesKept\":{\"../out.json\":{\"a\":1},\"x.txt\":{\"a\":1},\"y.json\":3}}");
+  store_init(next);
+  store_flush();
+  CHECK(!exists(next, "out.json") && !exists(na, "x.txt") && !exists(na, "y.json"),
+        "only a profile's own file is written");
+  CHECK(!store_failing(), "nothing fails now");
+  free(was);
+  chmod(a, 0755);
+}
+/* No save can be written: said after the second time in a row, and no more once one is */
+static void full_disk(const char *base) {
+  char d[1200];
+  if (geteuid() == 0)
+    return;
+  fresh_dir(base, "full", d, sizeof d);
+  store_init(d);
+  chmod(d, 0555);
+  store_set("a", "1");
+  int quiet = 1;
+  Uint32 t0 = SDL_GetTicks();
+  while (!store_failing() && SDL_GetTicks() - t0 < 12000) {
+    store_pump();
+    SDL_Delay(20);
+    quiet &= SDL_GetTicks() - t0 > 1500 || !store_failing();
+  }
+  CHECK(quiet && store_failing(), "saves that fail one after the other are known");
+  chmod(d, 0755);
+  t0 = SDL_GetTicks();
+  while (store_failing() && SDL_GetTicks() - t0 < 12000) {
+    store_pump();
+    SDL_Delay(20);
+  }
+  CHECK(!store_failing() && contains(d, "state.json", "\"a\":\"1\""), "and one that is written ends it");
+}
 static cJSON *acct_file(const char *d, const char *name) {
   char p[1300];
   snprintf(p, sizeof p, "%s/acct/%s", d, name);
@@ -557,6 +637,38 @@ static void seen_per_profile(const char *base) {
   store_scope_swap("nv-x-p1", "nv-x-p3", KG, 2);
   CHECK(!store_get("adOn_films", NULL) && !store_get("adOn_sports", NULL) && !store_get("heroSource", NULL),
         "a profile with every addon on stays so");
+  /* a choice that became each profile's own after the others: a file without it leaves the one in use */
+  put(d, "acct/nv-x-p4.json", "{\"lib\":{},\"seen\":{\"showsTab\":\"true\"}}");
+  store_set("recsPaused", "true");
+  store_scope_swap("nv-x-p3", "nv-x-p4", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "the history stays paused");
+  store_remove("recsPaused");
+  store_scope_swap("nv-x-p4", "nv-x-p3", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "paused where it was");
+  store_scope_swap("nv-x-p3", "nv-x-p4", KG, 2);
+  CHECK(strcmp(store_get("recsPaused", "false"), "true"), "and not in the profile that switched it off");
+  /* paused in one profile since the switch is each one's own: an older file keeps what the device had before */
+  store_set("recsPaused", "false");
+  store_scope_note("recsPaused");
+  store_set("recsPaused", "true");
+  store_scope_note("recsPaused"); /* (only the first time counts) */
+  put(d, "acct/nv-x-p6.json", "{\"lib\":{},\"seen\":{\"showsTab\":\"true\"}}");
+  store_scope_swap("nv-x-p4", "nv-x-p6", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "false"), "another profile's pause does not reach an older file");
+  store_scope_swap("nv-x-p6", "nv-x-p4", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "and stays where it was set");
+  store_set("recsPaused", "false");
+  store_remove("recsPausedWas");
+  /* paused in one profile, then another one opened here for the first time */
+  store_scope_swap("nv-x-p4", "nv-x-p3", KG, 2);
+  store_set("adOn_films", "off");
+  store_scope_swap("nv-x-p3", "nv-x-p5", KG, 2);
+  CHECK(!store_get("recsPaused", NULL) && !strcmp(store_get("adOn_films", ""), "off"),
+        "a new profile's history is not paused; the addons' switches are the ones in use");
+  store_scope_swap("nv-x-p5", "nv-x-p3", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "still paused where it was");
+  store_scope_swap("nv-x-p3", "stremio", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "and it stays paused from one account to another");
 }
 static const char *const K[] = { "lib", "addons", "nvLastSync" };
 /* what an earlier version left in the file: freed memory for a year (tests/nuvio/merge sends the library whole, and
@@ -636,6 +748,8 @@ int main(int argc, char **argv) {
   restored_and_forgotten(argv[1]);
   failed_print(argv[1]);
   failed_scope_write(argv[1]);
+  held_over_a_start(argv[1]);
+  full_disk(argv[1]);
   disconnected_everywhere(argv[1]);
   replaced_later(argv[1]);
   seen_per_profile(argv[1]);

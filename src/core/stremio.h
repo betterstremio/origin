@@ -20,6 +20,7 @@ typedef struct {
                       cannot be played: videoId stays the finished episode's */
   int ep, anime;
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
+  int crop; /* its poster is a wide or a square picture: cut to an upright card, never squeezed into it */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;
 typedef struct {
@@ -91,6 +92,11 @@ void sb_home_order_set(int at, const HomeRow *l,
                        int n); /* n 0: the addons' order again. One it does not name goes last */
 const char *sb_home_addon(int at); /* the one addon it takes its catalogues from, or "" for all */
 void sb_home_addon_set(int at, const char *addonId);
+#define HOME_NO_ADDON "none" /* sb_home_addon: no catalogue at all, only the collections */
+/* what the viewer chose for any row of that page by its id, a collection's (core/colrows.h) too: hidden, and its place
+   in their order (-1: none). Nothing while the account rules */
+int sb_home_row_hidden(int at, const char *id);
+int sb_home_row_place(int at, const char *id);
 int sb_pinned_defs(CatalogDef *out, int max); /* the catalogs that always head Home, when their addon is installed */
 int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked at once */
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
@@ -102,6 +108,9 @@ int sb_live_defs(CatalogDef *out, int max);
    choice of the addon the Live TV tab shows ("liveAddon": sb_live_addon_id, or empty for every one) */
 int sb_live_addons(const cJSON **out, int max);
 void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
+/* 0: the addons that are on have other things only (sports, channels), so there are no tabs of films and series.
+   1 with no addons at all */
+int sb_films_wanted(void);
 int sb_live_available(void);
 /* Videos: the catalogues of YouTube's channels and videos (vid_catalogue). While their tab is on (Settings > Tabs) Live
    TV leaves them out; switched off, those of the "channel" type are Live TV's again. src: the catalogue in its addon's
@@ -135,6 +144,9 @@ void sb_catalog(const CatalogDef *def, void (*cb)(ItemList *list, int cached, vo
 void sb_catalog_url(const char *url, const char *type, int n, void (*cb)(ItemList *list, int cached, void *ud),
                     void *ud);
 void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb)(ItemList *, int, void *), void *ud);
+/* a card an addon sends in place of its titles (its source failing, a missing key). Its id says so, or, on an id that
+   is no title's, its name, when it is all the addon answered (alone) */
+int sb_item_notice(const Item *it, int alone);
 /* a search's catalog: never cached on disk; bg: on the previews' lane; returns the request's id */
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg,
                            void (*cb)(ItemList *list, int cached, void *ud), void *ud);
@@ -187,6 +199,7 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap);
    live (no progress kept, Channel + and -, sources to choose from) is a "tv" one, or a "channel" played as itself */
 int sb_type_channel(const char *type);
 int sb_live_play(const char *type, const char *id, const char *vid); /* vid: the video playing (empty: id itself) */
+int sb_shape_crop(const Item *it, const char *shape); /* (Item.crop, from a posterShape) */
 int sb_is_channel(const Item *it); /* a channel's card: sb_type_channel, or a video site's channel */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap);
@@ -198,6 +211,8 @@ int sb_is_imdb(const char *id);
 void sb_meta_line(const cJSON *m, char *out, size_t cap);
 int sb_runtime_min(const char *s);
 void sb_fmt_runtime(int mn, char *out, size_t cap);
+/* "2020-01-04..." as the viewer writes a date: "Jan 4, 2020", "4 ene 2020". "" when it is none */
+void sb_fmt_date(const char *r, char *out, size_t cap);
 
 /* ---- library / Continue Watching / watched ---- */
 cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to the store) */
@@ -222,6 +237,8 @@ int lib_watch_again_items(ItemList *out, int noAnime, int max);
 int lib_cw_items(ItemList *out); /* Continue Watching, newest first (all kinds): what can be played now */
 void lib_cw_tick(void); /* a countdown changed, or its episode aired: the rows are built again */
 int lib_cw_remove(const char *id); /* dismiss the row's card, keeping its playback progress */
+int lib_cw_put_back(const char *id,
+                    int only_ask); /* takes that back; 0: it was not dismissed (or is again to be seen) */
 typedef struct {
   char vid[80];
   float pct, leftMin;
@@ -236,6 +253,7 @@ int lib_series_known(const cJSON *l); /* that answer needs no episode list: none
 /* seen: a film watched (lib_movie_watched, as its badge), a series begun (an episode watched or part of one played).
    Saved to My List alone is not seen. For You and Similar leave these titles out */
 int lib_seen(const cJSON *lit);
+void sb_meta_renew(const char *type, const char *id); /* the same from its addon, whatever is in memory */
 void sb_meta_warm(const char *type, const char *id); /* the title's metadata into memory, nothing called back */
 unsigned sb_meta_version(void); /* bumps when a title's metadata comes into (or leaves) memory */
 int sb_meta_newer(unsigned since, const char *type, const char **ids,
@@ -329,7 +347,7 @@ void sb_forget_stream(const char *id, const char *vid); /* (the stream remembere
    preferred: the track's rank in the preferred provider's language results (0 when absent) */
 enum { SUB_STREAM = 0, SUB_ADDON = 1, SUB_FALLBACK = 2 };
 typedef struct {
-  char lang[24], name[64], url[1024];
+  char lang[24], name[64], url[SB_URL_MAX];
   int n;
   char addon[64], label[96];
   int from, order, preferred;
