@@ -107,7 +107,8 @@ static cJSON *kept(void) {
   }
   return o;
 }
-static void keep(const char *key, const char *code) {
+/* days: how many it holds */
+static void keep(const char *key, const char *code, int days) {
   cJSON *o = kept();
   if (!o)
     return;
@@ -116,7 +117,7 @@ static void keep(const char *key, const char *code) {
     cJSON_DeleteItemFromArray(o, 0); /* the oldest goes */
   cJSON *e = cJSON_CreateArray();
   cJSON_AddItemToArray(e, cJSON_CreateString(code));
-  cJSON_AddItemToArray(e, cJSON_CreateNumber((double)today()));
+  cJSON_AddItemToArray(e, cJSON_CreateNumber((double)(today() - KEEP_DAYS + days)));
   cJSON_AddItemToObject(o, key, e);
   store_set_node("origLangs", o); /* (changed in place: marks the store for writing) */
 }
@@ -154,12 +155,13 @@ static void on_answer(int status, const unsigned char *body, size_t len, void *u
   if (i < 0 || i >= 16 || !Q[i].busy)
     return;
   Q[i].busy = 0;
-  if (status < 200 || status >= 300 || !body) {
+  cJSON *j = status >= 200 && status < 300 && body ? cJSON_Parse((const char *)body) : NULL;
+  if (!cJSON_IsObject(j)) { /* (no answer, or a web page in its place) */
+    cJSON_Delete(j);
     Q[i].failAt = app_now(); /* asked again later; the default stands in */
     fprintf(stderr, "[audiolang] %s: TMDB answered %d, the default language stands in\n", Q[i].key, status);
     return;
   }
-  cJSON *j = cJSON_Parse((const char *)body);
   const cJSON *t = NULL;
   if (Q[i].key[1] == ':')
     t = j; /* /movie/<n>, /tv/<n> */
@@ -174,8 +176,9 @@ static void on_answer(int status, const unsigned char *body, size_t len, void *u
   to_code(cJSON_IsString(ol) ? ol->valuestring : "", code);
   fprintf(stderr, "[audiolang] %s: original language %s (%s)\n", Q[i].key, code,
           cJSON_IsString(ol) ? ol->valuestring : "none");
+  int known = t != NULL;
   cJSON_Delete(j);
-  keep(Q[i].key, code);
+  keep(Q[i].key, code, known ? KEEP_DAYS : 1); /* (a new title TMDB does not have yet: asked again soon) */
   Q[i].key[0] = 0;
   ver++;
 }

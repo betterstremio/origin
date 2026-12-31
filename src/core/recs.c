@@ -1331,6 +1331,7 @@ typedef struct {
   int nseenTT, *seenTM, nseenTM;
   GSeed seeds[RECS_MAX_SEEDS];
 } RunCfg;
+static int keyBad; /* TMDB turned the key down (401) in the last run (with atomics) */
 static struct {
   int requests, cached, fails, netfail, tfail; /* tfail: no answer, 429 or 5xx (a 404 is an answer) */
 } st;
@@ -1338,7 +1339,8 @@ typedef struct {
   const char *path, *key;
   long maxAge;
 } Req;
-typedef void (*Got)(int i, int status, const unsigned char *b, size_t n, void *ud);
+/* 0: a 200 that is no answer (a filter's or a front's web page, one cut short): not kept, and counted as a failure */
+typedef int (*Got)(int i, int status, const unsigned char *b, size_t n, void *ud);
 /* Asks for every request (the disk cache first, then TMDB through M), calls got for each answer as it comes, returns
    when all are in. 0: the run was cancelled, or the network is gone (6 failures in a row: the rest would each wait 20
    s). */
@@ -1352,11 +1354,13 @@ static int fetch(unsigned G, const Req *rq, int n, Got got, void *ud, int low) {
       size_t len = 0;
       unsigned char *b = cache_read(rq[i].key, rq[i].maxAge, &len);
       if (b) {
-        st.cached++;
-        got(i, 200, b, len, ud);
+        int read = got(i, 200, b, len, ud);
         free(b);
-        seen[i] = 1;
-        continue;
+        if (read) {
+          st.cached++;
+          seen[i] = 1;
+          continue;
+        } /* (kept by an older version: asked for) */
       }
     }
     want_add(G, i, low, rq[i].path);
@@ -1380,13 +1384,23 @@ static int fetch(unsigned G, const Req *rq, int n, Got got, void *ud, int low) {
       wait--;
       st.requests++;
       if (m->status == 200 && m->body) {
-        st.netfail = 0;
-        if (rq[m->tag].key)
-          cache_write(rq[m->tag].key, m->body, m->len);
-        got(m->tag, 200, m->body, m->len, ud);
+        if (!got(m->tag, 200, m->body, m->len, ud)) { /* (a filter's page: nobody there either) */
+          st.fails++;
+          st.tfail++;
+          if (++st.netfail >= 6)
+            ok = 0;
+        } else {
+          st.netfail = 0;
+          if (rq[m->tag].key)
+            cache_write(rq[m->tag].key, m->body, m->len);
+        }
       } else {
         st.fails++;
         st.tfail += m->status == 0 || m->status == 429 || m->status >= 500;
+        if (m->status == 401) { /* (every other request would get the same) */
+          __atomic_store_n(&keyBad, 1, __ATOMIC_RELEASE);
+          ok = 0;
+        }
         st.netfail = m->status == 0 ? st.netfail + 1 : 0;
         got(m->tag, m->status, NULL, 0, ud);
         if (st.netfail >= 6)
@@ -1425,17 +1439,17 @@ static struct {
 static const char *tr_cb(const char *s) {
   return T(s);
 } /* (a dictionary entry: valid until the next language change) */
-static void got_find(int i, int status, const unsigned char *b, size_t n, void *ud) {
+static int got_find(int i, int status, const unsigned char *b, size_t n, void *ud) {
   (void)ud;
   if (status != 200)
-    return;
+    return 1;
   int s = rs.slot[i];
   const GSeed *g = &rs.c->seeds[s];
   unsigned num;
   int dig;
   cJSON *j = cJSON_ParseWithLength((const char *)b, n);
   if (!j)
-    return;
+    return 0;
   const cJSON *e =
       cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(j, g->tk == 'm' ? "movie_results" : "tv_results"), 0);
   int id = e ? (int)rjn(e, "id") : 0;
@@ -1444,11 +1458,12 @@ static void got_find(int i, int status, const unsigned char *b, size_t n, void *
     id_add(ckey(g->tk, id), num, dig);
   }
   cJSON_Delete(j);
+  return 1;
 }
-static void got_seed(int i, int status, const unsigned char *b, size_t n, void *ud) {
+static int got_seed(int i, int status, const unsigned char *b, size_t n, void *ud) {
   (void)ud;
   if (status != 200)
-    return;
+    return 1;
   int s = rs.slot[i];
   const GSeed *g = &rs.c->seeds[s];
   RecSeedX *x = &rs.X[s];
@@ -1456,7 +1471,7 @@ static void got_seed(int i, int status, const unsigned char *b, size_t n, void *
   int dig;
   cJSON *j = cJSON_ParseWithLength((const char *)b, n);
   if (!j)
-    return;
+    return 0;
   memset(x, 0, sizeof *x);
   if (recs_parse_seed(j, g->tk, x, rs.rb + (size_t)s * RECS_LIST, RECS_LIST, rs.sb + (size_t)s * RECS_LIST,
                       RECS_LIST)) {
@@ -1468,15 +1483,16 @@ static void got_seed(int i, int status, const unsigned char *b, size_t n, void *
       id_add(ckey(g->tk, x->tmdb), num, dig);
   } /* the details carry the seed's own id */
   cJSON_Delete(j);
+  return 1;
 }
-static void got_row(int i, int status, const unsigned char *b, size_t n, void *ud) {
+static int got_row(int i, int status, const unsigned char *b, size_t n, void *ud) {
   (void)ud;
   if (status != 200)
-    return;
+    return 1;
   int d = rs.slot[i];
   cJSON *j = cJSON_ParseWithLength((const char *)b, n);
   if (!j)
-    return;
+    return 0;
   int k = recs_parse(cJSON_GetObjectItemCaseSensitive(j, "results"), rs.defs[d].kind, rs.tmp, RECS_LIST);
   rs.listsOK++;
   if (k > 0 && (rs.rc[d] = malloc(sizeof(RecCand) * (size_t)k))) {
@@ -1484,17 +1500,20 @@ static void got_row(int i, int status, const unsigned char *b, size_t n, void *u
     rs.rn[d] = k;
   }
   cJSON_Delete(j);
+  return 1;
 }
 typedef struct {
   const RecCand *cards;
   unsigned char eligible[RECS_LIST];
 } SeasonCheck;
-static void got_seasons(int i, int status, const unsigned char *body, size_t size, void *ud) {
+static int got_seasons(int i, int status, const unsigned char *body, size_t size, void *ud) {
   if (status != 200)
-    return;
+    return 1;
   SeasonCheck *check = ud;
   cJSON *j = cJSON_ParseWithLength((const char *)body, size);
-  if (j && rjn(j, "number_of_seasons") >= 2) {
+  if (!j)
+    return 0;
+  if (rjn(j, "number_of_seasons") >= 2) {
     check->eligible[i] = 1;
     unsigned num;
     int dig;
@@ -1503,6 +1522,7 @@ static void got_seasons(int i, int status, const unsigned char *body, size_t siz
       id_add(ckey('t', check->cards[i].tmdb), num, dig);
   }
   cJSON_Delete(j);
+  return 1;
 }
 /* Discover omits season counts. Check only the surviving candidates from its one page. */
 static int season_filter(unsigned gen, RecCand *cards, int *count, const RecPrefs *prefs) {
@@ -1559,14 +1579,14 @@ static void ids_apply(unsigned key, unsigned num, int dig, int noid) {
       }
     }
 }
-static void got_ext(int i, int status, const unsigned char *b, size_t n, void *ud) {
+static int got_ext(int i, int status, const unsigned char *b, size_t n, void *ud) {
   (void)ud;
   unsigned key = rs.need[i].key, num;
   int dig;
   if (status == 200) {
     cJSON *j = cJSON_ParseWithLength((const char *)b, n);
     if (!j)
-      return;
+      return 0;
     if (tt_parse(rjs(j, "imdb_id"), &num, &dig)) {
       id_add(key, num, dig);
       ids_apply(key, num, dig, 0);
@@ -1575,6 +1595,7 @@ static void got_ext(int i, int status, const unsigned char *b, size_t n, void *u
     cJSON_Delete(j);
   } else if (status == 404)
     ids_apply(key, 0, 0, 1);
+  return 1;
 }
 static void need_add(char kind, int tmdb) {
   unsigned key = ckey(kind, tmdb);
@@ -2691,6 +2712,10 @@ void recs_status(char *out, size_t cap) {
     snprintf(out, cap, "%s", T("On. Getting your picks from TMDB..."));
     return;
   }
+  if (__atomic_load_n(&keyBad, __ATOMIC_ACQUIRE)) {
+    snprintf(out, cap, "%s", T("TMDB did not accept that key"));
+    return;
+  }
   int picks = 0;
   long at = 0;
   pthread_mutex_lock(&mu);
@@ -2862,6 +2887,7 @@ void recs_tick(void) {
     else if (r > 0) {
       phase = 2;
       force = 0;
+      __atomic_store_n(&keyBad, 0, __ATOMIC_RELEASE);
       __atomic_store_n(&wquiet, 0, __ATOMIC_RELEASE);
     }
   }

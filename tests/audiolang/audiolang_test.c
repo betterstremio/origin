@@ -40,8 +40,9 @@ int store_set_node(const char *key, cJSON *node) {
   cJSON_AddItemToObject(root, key, node);
   return 1;
 }
+static double nowSec = 1000;
 double app_now(void) {
-  return 1000;
+  return nowSec;
 }
 const char *anime_map_imdb(int alid) {
   return alid == 16498 ? "tt2560140" : NULL;
@@ -82,6 +83,29 @@ int main(void) {
   CHECK(asked == 1 && !strcmp(lastPath, "/find/tt0944947?external_source=imdb_id"));
   answer("{\"tv_results\":[{\"original_language\":\"en\"}]}");
   CHECK(!strcmp(audiolang_original("series", "tt0944947"), "eng"));
+
+  /* a web page in place of TMDB's answer (a filter's, a sign-in page's) says nothing: asked again later, not kept */
+  asked = 0;
+  CHECK(!strcmp(audiolang_original("movie", "tt6751668"), "") && asked == 1);
+  answer("<html>Service busy</html>");
+  CHECK(!cJSON_GetObjectItemCaseSensitive(store_node("origLangs"), "tt6751668"));
+  audiolang_original("movie", "tt6751668");
+  CHECK(asked == 1);
+  nowSec += 3600;
+  audiolang_original("movie", "tt6751668");
+  CHECK(asked == 2);
+  answer("{\"movie_results\":[{\"original_language\":\"ko\"}]}");
+  CHECK(!strcmp(audiolang_original("movie", "tt6751668"), "kor"));
+
+  /* a title TMDB does not have yet is asked for again after a day, one whose language is known after a month */
+  audiolang_original("movie", "tt9999991");
+  answer("{\"movie_results\":[],\"tv_results\":[]}");
+  CHECK(!strcmp(audiolang_original("movie", "tt9999991"), "-"));
+  double kd =
+             cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(store_node("origLangs"), "tt6751668"), 1)->valuedouble,
+         nd =
+             cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(store_node("origLangs"), "tt9999991"), 1)->valuedouble;
+  CHECK(kd - nd == 29);
 
   /* a Kitsu or MAL id has no lookup, whatever its type, while its details have not said which IMDb title it is */
   asked = 0;

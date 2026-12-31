@@ -61,6 +61,7 @@ static struct {
   float placeW, placePart; /* the window's width when last drawn, and how much of the episode under the bar is gone */
   int placeEp; /* that episode, -1: the page is not down to them */
   int descOpen, locDone, failed;
+  const TmdbLoc *locOf; /* as on the TV's page: the lookup applied (only compared) */
   char epOpen[128]; /* the episode whose whole story is shown */
   int epTurn; /* the episode whose story is to open or close, counted from 1 */
   Story story, epStory;
@@ -229,9 +230,10 @@ static void loc_apply(void) {
     return;
   int st = tmdb_state(D.p.it.type, ID(), 0);
   const TmdbLoc *L = st == TMDB_READY ? tmdb_loc(D.p.it.type, ID(), 0) : NULL;
-  if (L) {
+  if (L && L != D.locOf) {
     tmdb_apply_meta(D.meta, L);
-    D.locDone = 1;
+    D.locOf = L;
+    D.locDone = !tmdb_part(ID());
     const char *d = js_str(D.meta, "description", NULL);
     if (d)
       snprintf(D.it.description, sizeof D.it.description, "%s", d);
@@ -252,6 +254,7 @@ static void on_meta(cJSON *m, void *ud) {
     cJSON_Delete(D.meta);
   D.meta = cJSON_Duplicate(m, 1);
   D.locDone = 0;
+  D.locOf = NULL;
   Item it = D.p.it;
   sb_fill_item(&it, D.meta, D.p.it.type);
   snprintf(it.id, sizeof it.id, "%s", ID());
@@ -606,6 +609,7 @@ static void enter(const void *pp) {
   D.epTurn = 0;
   D.failed = 0;
   D.locDone = 0;
+  D.locOf = NULL;
   memset(&D.tw, 0, sizeof D.tw);
   D.seasonDownload = D.unwatchedOnly = D.downloadQuality = 0;
   scroller_set(&D.page, 0);

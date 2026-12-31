@@ -251,7 +251,8 @@ enum { E_OK = 0, E_BADKEY, E_NET };
 typedef struct Job {
   struct Job *next;
   char type[8], id[16], lang[8], key[420];
-  int light, anime, err; /* anime: an IMDb id of the AniList map: its logo may come in English (or as text) */
+  int light, anime, err, part; /* part: seasons that got no answer are missing. anime: an IMDb id of the AniList map:
+                                  its logo may come in English (or as text) */
   unsigned gen;
   Loc *v;
   int none;
@@ -288,7 +289,7 @@ static const char *best_image(const cJSON *list, const char *lang) {
 typedef struct {
   pthread_mutex_t m;
   const Job *j;
-  int tid, *ss, nss, next;
+  int tid, *ss, nss, next, missed; /* missed: seasons TMDB did not answer for */
   cJSON *eps;
 } Seasons;
 static void *season_worker(void *arg) {
@@ -305,6 +306,8 @@ static void *season_worker(void *arg) {
     cJSON *s = tmdb_get(p, S->j->key, &st);
     const cJSON *e;
     pthread_mutex_lock(&S->m);
+    if (!cJSON_IsObject(s) && st != 404)
+      S->missed++;
     cJSON_ArrayForEach(e, js_arr(s, "episodes")) {
       const char *nm = js_str(e, "name", ""), *ov = js_str(e, "overview", "");
       if (!*nm && !*ov)
@@ -334,9 +337,10 @@ TmdbTitleRef tmdb_find_result(const cJSON *find, const char *type) {
   return (TmdbTitleRef){ useTv ? "tv" : "movie", (int)id };
 }
 /* one title from TMDB: v in the helper's form, or NULL with the reason in *err (*none: TMDB does not know it) */
-static cJSON *fetch(const Job *j, int *err, int *none) {
+static cJSON *fetch(const Job *j, int *err, int *none, int *part) {
   char p[256];
   int st = 0;
+  *part = 0;
   *err = E_OK;
   *none = 0;
   snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", j->id);
@@ -452,9 +456,10 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
     cJSON_Delete(d);
     return v;
   }
-  int ss[40], nss = 0;
-  cJSON_ArrayForEach(t, js_arr(d, "seasons"))
-    if (js_num(t, "episode_count", 0) && nss < 40)
+  const cJSON *seasons = js_arr(d, "seasons");
+  int *ss = malloc(((size_t)cJSON_GetArraySize(seasons) + 1) * sizeof *ss), nss = 0;
+  cJSON_ArrayForEach(t, seasons)
+    if (ss && js_num(t, "episode_count", 0))
       ss[nss++] = (int)js_num(t, "season_number", 0);
   cJSON_Delete(d);
   if (nss) {
@@ -475,7 +480,9 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
     for (int i = 0; i < nth; i++)
       pthread_join(th[i], NULL);
     pthread_mutex_destroy(&S.m);
+    *part = S.missed > 0;
   }
+  free(ss);
   return v;
 }
 static void prune(void) { /* keep the folder small: the oldest out past 800 titles */
@@ -536,7 +543,7 @@ static void run(Job *j) {
     return;
   }
   cJSON_Delete(c);
-  cJSON *v = fetch(j, &j->err, &j->none);
+  cJSON *v = fetch(j, &j->err, &j->none, &j->part);
   if (j->err)
     return;
   if (j->none) {
@@ -546,6 +553,10 @@ static void run(Job *j) {
       cJSON_AddNumberToObject(v, "lv", version);
   } else
     j->v = loc_from_json(v);
+  if (j->part) { /* shown as it came, and not kept: the rest is asked for again soon (install) */
+    cJSON_Delete(v);
+    return;
+  }
   cJSON *o = cJSON_CreateObject();
   cJSON_AddNumberToObject(o, "at", (double)(long long)now_ms());
   cJSON_AddItemToObject(o, "v", v);
@@ -586,7 +597,7 @@ static void *worker(void *arg) {
 enum { S_NONE = 0, S_PENDING, S_READY, S_ERR };
 typedef struct {
   char id[16];
-  unsigned char used, state, fullAsked, light;
+  unsigned char used, state, fullAsked, light, part; /* part: some seasons are still to be had */
   unsigned lastUse;
   double retryAt;
   Loc *v;
@@ -694,6 +705,9 @@ static void install(Job *j) {
   loc_free(e->v);
   e->v = j->v;
   e->state = S_READY;
+  e->part = (unsigned char)j->part;
+  if (j->part)
+    e->retryAt = app_now() + ERR_SEC;
   if (!j->v->pub.light)
     e->fullAsked = 0; /* a page's lookup still on its way keeps the page waiting */
 }
@@ -920,7 +934,7 @@ static Ent *ask(const char *type, const char *id, int light) {
     enqueue(type, id, light, 0);
   } else if (full && !e->fullAsked &&
              ((e->state == S_PENDING && e->light) ||
-              (e->state == S_READY && e->v && e->v->pub.light && app_now() >= e->retryAt))) {
+              (e->state == S_READY && e->v && (e->v->pub.light || e->part) && app_now() >= e->retryAt))) {
     e->fullAsked = 1;
     enqueue(type, id, 0, 0);
   } /* a row's lookup has no episodes */
@@ -932,11 +946,15 @@ int tmdb_state(const char *type, const char *id, int light) {
     return !light && map_pending(id) ? TMDB_PENDING : TMDB_OFF; /* (a page opened before the map is in asks again) */
   if (e->state == S_PENDING)
     return TMDB_PENDING;
-  if (e->fullAsked && !light && !strcmp(type, "series"))
+  if (e->fullAsked && !light && !strcmp(type, "series") && !(e->v && e->part))
     return TMDB_PENDING; /* the page waits for the episodes */
   if (e->state == S_ERR)
     return TMDB_NONE;
   return e->v ? TMDB_READY : TMDB_NONE;
+}
+int tmdb_part(const char *id) {
+  Ent *e = tmdb_wanted(id) ? find(id, 0) : NULL;
+  return e && e->v && e->part;
 }
 const TmdbLoc *tmdb_loc(const char *type, const char *id, int light) {
   Ent *e = ask(type, id, light);

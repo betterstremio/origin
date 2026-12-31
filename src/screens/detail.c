@@ -126,6 +126,7 @@ static struct {
   unsigned gen;
   TmdbWait tw;
   int locDone;
+  const TmdbLoc *locOf; /* the one applied (only compared): one with a season missing is followed by the whole one */
   unsigned tgen;
   int moreWait;
   double moreUntil;
@@ -1502,11 +1503,13 @@ static void adopt(void) {
   D.meta = D.pend;
   D.pend = NULL;
   D.locDone = 0;
+  D.locOf = NULL;
   audiolang_prefetch(D.p.it.type, ID()); /* (Force original language: known before the streams are) */
   const TmdbLoc *L = tmdb_loc(D.p.it.type, ID(), 0);
   if (L) {
     tmdb_apply_meta(D.meta, L);
-    D.locDone = 1;
+    D.locOf = L;
+    D.locDone = !tmdb_part(ID());
   }
   render();
   ppl_back();
@@ -1573,6 +1576,7 @@ static void enter(const void *pp) {
   memset(&D.tw, 0, sizeof D.tw);
   D.tgen = tmdb_generation();
   D.locDone = 0;
+  D.locOf = NULL;
   for (int i = 0; i < D.nseasons; i++)
     free(D.seasons[i].eps);
   D.nseasons = 0;
@@ -2110,9 +2114,10 @@ static void tick(float dt) {
   if (D.meta && !D.locDone) {
     int st = tmdb_state(D.p.it.type, ID(), 0);
     const TmdbLoc *L = st == TMDB_READY ? tmdb_loc(D.p.it.type, ID(), 0) : NULL;
-    if (L) {
+    if (L && L != D.locOf) {
       tmdb_apply_meta(D.meta, L);
-      D.locDone = 1;
+      D.locOf = L;
+      D.locDone = !tmdb_part(ID());
       D.ver++;
       logo_pick();
       make_btns();
