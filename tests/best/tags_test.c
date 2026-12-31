@@ -163,6 +163,78 @@ int main(void) {
     best_stream_tags(&sd, NULL, "Film", &t);
     num(SEEDS[i].text, t.seeds, SEEDS[i].want);
   }
+  /* the episode a file names, against the one wanted */
+  {
+    static const struct {
+      const char *file, *vid;
+      int other;
+    } E[] = { { "Show.S02E05.1080p.WEB.mkv", "tt1:2:5", 0 },
+              { "Show.S02E06.1080p.WEB.mkv", "tt1:2:5", 1 },
+              { "Show.S01E05.1080p.WEB.mkv", "tt1:2:5", 1 },
+              { "show_s02e05_720p.mkv", "tt1:2:5", 0 },
+              { "show_s02e15_720p.mkv", "tt1:2:5", 1 },
+              { "Show S02 E05.mkv", "tt1:2:5", 0 },
+              { "Show S02.EP07.mkv", "tt1:2:5", 1 },
+              { "Show.S02E04E05.mkv", "tt1:2:5", 0 },
+              { "Show.S02E04-E06.mkv", "tt1:2:5", 0 },
+              { "Show.S02E04-06.mkv", "tt1:2:5", 0 },
+              { "Show.S02E01-S02E10.mkv", "tt1:2:5", 0 },
+              { "Show S01E01 - S03E10 complete", "tt1:2:5", 0 },
+              { "Show.S01E01.E02", "tt1:1:2", 0 },
+              { "Show.S01E01_E02", "tt1:1:2", 0 },
+              { "Show.S01E01+E02", "tt1:1:2", 0 },
+              { "Show.S01E01+02", "tt1:1:2", 0 },
+              { "Show S01E01 & E02", "tt1:1:2", 0 },
+              { "Show S01E01, E02", "tt1:1:2", 0 },
+              { "Show.S01E01.E02", "tt1:1:3", 1 },
+              { "Show.S01E01.2.Fast", "tt1:1:2", 1 },
+              { "Show.S02E04-720p.mkv", "tt1:2:5", 1 },
+              { "Show.S02E04-10bit.mkv", "tt1:2:5", 1 },
+              { "Show.S02.COMPLETE.1080p", "tt1:2:5", 0 },
+              { "Show.S01.S02E05.mkv", "tt1:2:5", 0 },
+              { "[Group] Show - 17 (1080p).mkv", "tt1:2:5", 0 },
+              { "Show 2x07.mkv", "tt1:2:5", 0 },
+              { "Show.S2023E112.mkv", "tt1:2023:112", 0 },
+              { "Show.S00E03.mkv", "tt1:0:1", 0 },
+              { "Show.S02E06.mkv", "tmdb:77:2:5", 1 },
+              { "Show.S01E06.mkv", "kitsu:44042:5", 0 },
+              { "Movie.S02E06.mkv", "tt1", 0 },
+              { "Show.S02E06.mkv", "", 0 },
+              { "Dogs01E06.mkv", "tt1:2:5", 0 },
+              { "Show.S02E", "tt1:2:5", 0 },
+              { "Show.S02E04-", "tt1:2:5", 1 },
+              { "", "tt1:2:5", 0 } };
+    for (size_t i = 0; i < sizeof E / sizeof *E; i++) {
+      Stream s = mk("", "", E[i].file, 0);
+      if (best_other_episode(&s, E[i].vid, NULL, 0) != E[i].other) {
+        printf("FAIL episode of \"%s\" for %s\n", E[i].file, E[i].vid);
+        fails++;
+      }
+    }
+    Stream s = mk("", "Show.S02E06.1080p", "", 0); /* no file name: the title; with one, the title does not count */
+    if (!best_other_episode(&s, "tt1:2:5", NULL, 0))
+      printf("FAIL episode in the title\n"), fails++;
+    s = mk("", "Show S02E01-E10 pack\nS02E06", "Show.S02E05.mkv", 0);
+    if (best_other_episode(&s, "tt1:2:5", NULL, 0))
+      printf("FAIL the file name goes first\n"), fails++;
+    /* a long show whose details start again at 1 in each season (three of 10, 12 and 8), and its files with their own
+       numbers: through the whole show, or split in seasons it does not have */
+    int eps[30], n = 0;
+    for (int i = 0; i < 30; i++, n++)
+      eps[n] = i < 10 ? BEST_EP(1, i + 1) : i < 22 ? BEST_EP(2, i - 9) : BEST_EP(3, i - 21);
+    static const struct {
+      const char *file, *vid;
+      int other;
+    } L[] = { { "Show.S03E25.1080p.mkv", "tt1:3:3", 0 }, { "Show.S01E25.1080p.mkv", "tt1:3:3", 0 },
+              { "Show.S03E03.1080p.mkv", "tt1:3:3", 0 }, { "Show.S03E04.1080p.mkv", "tt1:3:3", 1 },
+              { "Show.S02E03.1080p.mkv", "tt1:3:3", 1 }, { "Show.S02E05.1080p.mkv", "tt1:1:5", 1 },
+              { "Show.S04E03.1080p.mkv", "tt1:3:3", 0 }, { "Show.S01E05.1080p.mkv", "tt1:2:5", 1 } };
+    for (size_t i = 0; i < sizeof L / sizeof *L; i++) {
+      s = mk("", "", L[i].file, 0);
+      if (best_other_episode(&s, L[i].vid, eps, n) != L[i].other)
+        printf("FAIL with the list, episode of \"%s\" for %s\n", L[i].file, L[i].vid), fails++;
+    }
+  }
   /* a size written out, as yt-dlp's addons name their sources; a word with an x in it is none */
   eq("size 1080", best_res_of("YT-DLP Player 1920x1080\n96 - 1920x1080"), "1080p");
   eq("size 720", best_res_of("SB Player 1280x720"), "720p");

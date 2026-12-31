@@ -2187,6 +2187,82 @@ const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const
   curPrio = NULL;
   return s;
 }
+static const char *ep_num(const char *p, int most, int *v) { /* up to `most` digits, and no more of them after */
+  int n = 0;
+  for (*v = 0; is_dig((unsigned char)*p) && n < most; n++)
+    *v = *v * 10 + (*p++ - '0');
+  return n && !is_dig((unsigned char)*p) ? p : NULL;
+}
+static const char *ep_at(const char *p, int *ep) { /* "E05", "ep 05" */
+  if (*p != 'e' && *p != 'E')
+    return NULL;
+  p++;
+  if (*p == 'p' || *p == 'P')
+    p++;
+  if (*p == ' ' || *p == '.')
+    p++;
+  return ep_num(p, 4, ep);
+}
+static const char *season_at(const char *p, int *season) { /* "S02", then where its episode would start */
+  if (*p != 's' && *p != 'S')
+    return NULL;
+  p = ep_num(p + 1, 4, season);
+  if (p && (*p == ' ' || *p == '.' || *p == '_' || *p == '-') && (p[1] == 'e' || p[1] == 'E'))
+    p++;
+  return p;
+}
+/* the place of an episode in the show's list, from 1; 0 when it has none */
+static int ep_place(const int *eps, int n, int season, int ep) {
+  for (int i = 0; i < n; i++)
+    if (eps[i] == BEST_EP(season, ep))
+      return i + 1;
+  return 0;
+}
+int best_other_episode(const Stream *s, const char *vid, const int *eps, int n) {
+  int season, ep, named = 0;
+  const char *a = vid && !strncmp(vid, "tt", 2)                                     ? strchr(vid, ':')
+                  : vid && (!strncmp(vid, "tmdb:", 5) || !strncmp(vid, "tvdb:", 5)) ? strchr(vid + 5, ':')
+                                                                                    : NULL;
+  a = a ? ep_num(a + 1, 4, &season) : NULL;
+  if (!a || *a != ':' || !(a = ep_num(a + 1, 4, &ep)) || *a || season < 1)
+    return 0; /* (a special is numbered differently everywhere) */
+  const char *t = s->filename[0] ? s->filename : s->title;
+  for (const char *p = t; *p; p++) {
+    int sn, from, to;
+    const char *q;
+    if ((p > t && p[-1] != '_' && wch((unsigned char)p[-1])) || !(q = season_at(p, &sn)) || !(q = ep_at(q, &from)))
+      continue;
+    int hit = sn == season && from == ep;
+    for (to = from; !hit;) { /* E01E02, E01-E03, E01-03, S01E01-S01E03; E01.E02, E01 & E02, E01, E02, E01+02 */
+      const char *r = q;
+      int range = 0, plus = 0, e2, s2 = sn;
+      while (*r && strchr(" ._,&+~", *r))
+        plus |= *r++ == '+';
+      if (*r == '-') {
+        range = 1;
+        do
+          r++;
+        while (*r == ' ');
+      }
+      const char *u = range ? season_at(r, &s2) : NULL, *e = ep_at(u ? u : r, &e2);
+      if (!e && (range || plus) && (e = ep_num(r, 3, &e2)) && (wch((unsigned char)*e) || e2 <= to))
+        e = NULL; /* (-720p, -10bit) */
+      if (!e)
+        break;
+      hit = sn == season && s2 == sn && (e2 == ep || (range && ep > to && ep < e2));
+      if (s2 != sn && range) /* over several seasons: a pack */
+        hit = season >= sn && season <= s2;
+      to = e2;
+      q = e;
+    }
+    int own = n > 0 && !ep_place(eps, n, sn, from); /* (not the show's numbers: the release has its own) */
+    if (hit || (own && from == ep_place(eps, n, season, ep)))
+      return 0;
+    named |= !own;
+    p = q - 1;
+  }
+  return named;
+}
 void best_first_reset(BestFirst *f) {
   memset(f, 0, sizeof *f);
 }
@@ -3240,11 +3316,14 @@ static struct {
   int at[ADDONS_MAX], nAt; /* that place of each addon asked, by the index its answer comes with */
   Stream *all;
   BestFirst fs; /* "first" mode: the one candidate kept and the addons that have answered */
+  BestFirst fsOther; /* ... and the one whose file names another episode, for when there is no other */
   int n, cap;
   int graceScanned, ranked, winner, skipRevision;
   TvCaps rankCaps;
   double rankMbps;
   BestRate rank;
+  const int *eps; /* the show's episodes, in order (0: not known) */
+  int neps;
   int (*prefer)(const Stream *s);
   int preferred;
   Stream preferredStream;
@@ -3373,6 +3452,9 @@ static int first_usable_and_fresh(const Stream *s) {
     return 0; /* Stream type "never P2P": a P2P stream is never played automatically (the list still has it) */
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 }
+static int first_right(const Stream *s) {
+  return first_usable_and_fresh(s) && !best_other_episode(s, F.vid, F.eps, F.neps);
+}
 /* An early pick (best_pick_is_ideal: the panel's resolution, the wanted language, a direct stream) can hardly be
    bettered only for the presets: the web app's score and the language preset. A custom order (the addon criterion
    included) always waits for every addon or the timeout */
@@ -3431,6 +3513,8 @@ static void decide(int force) {
   } else if (F.first) {
     int at = 0;
     b = best_first_ready(&F.fs, F.done || force || el >= 12, &at);
+    if (!b && (F.done || force))
+      b = best_first_ready(&F.fsOther, 1, &at);
     if (b) {
       memset(&r, 0, sizeof r);
       if (!best_rate(b, NULL, -1, F.dur, &r)) { /* (left out by the scoring: said by its addon's name) */
@@ -3488,7 +3572,8 @@ static void decide(int force) {
         candidate.place = F.ranked < F.placeCap ? F.place[F.ranked] : 0;
         if (candidate.tier == 0 || candidate.tier == 1)
           F.hasLang = 1;
-        if (better_by(&candidate, &F.rank, &F.ord)) {
+        candidate.other = best_other_episode(s, F.vid, F.eps, F.neps);
+        if (F.rank.s && candidate.other != F.rank.other ? !candidate.other : better_by(&candidate, &F.rank, &F.ord)) {
           F.rank = candidate;
           F.winner = F.ranked;
         }
@@ -3499,7 +3584,7 @@ static void decide(int force) {
     r = F.rank;
     b = r.s;
     if (early) {
-      if (!F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) || !best_order_early(&F.ord))
+      if (r.other || !F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) || !best_order_early(&F.ord))
         return;
       fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
     }
@@ -3538,6 +3623,8 @@ static void decide(int force) {
   }
   left_find(b);
   F.fin = 1;
+  if (best_other_episode(b, F.vid, F.eps, F.neps))
+    fprintf(stderr, "[best] every stream that plays here names another episode in its file\n");
   char info[2048];
   best_stream_info(b, info, sizeof info);
   if (strlen(info) > 160)
@@ -3568,6 +3655,43 @@ static void places_take(void) {
   }
   F.nAt = n;
 }
+static int cmp_int(const void *a, const void *b) {
+  int x = *(const int *)a, y = *(const int *)b;
+  return (x > y) - (x < y);
+}
+/* the show's episodes, when its details are at hand (a page or the player has them): best_other_episode */
+int best_episodes(const char *type, const char *vid, int **eps, int *cap) {
+  char id[80];
+  const char *a = strchr(vid, ':');
+  if (a && strncmp(vid, "tt", 2))
+    a = strchr(a + 1, ':'); /* tmdb:123:2:5 */
+  if (!a)
+    return 0;
+  snprintf(id, sizeof id, "%.*s", (int)(a - vid), vid);
+  const cJSON *l = js_arr(sb_meta_cached(type, id), "videos"), *v;
+  int n = cJSON_GetArraySize(l);
+  if (n > *cap) {
+    int *p = realloc(*eps, (size_t)n * sizeof *p);
+    if (!p)
+      return 0;
+    *eps = p;
+    *cap = n;
+  }
+  n = 0;
+  cJSON_ArrayForEach(v, l) {
+    int se = (int)js_num(v, "season", 0), ep = (int)js_num(v, "episode", js_num(v, "number", 0));
+    if (se > 0 && se < 10000 && ep > 0 && ep < 100000)
+      (*eps)[n++] = BEST_EP(se, ep);
+  }
+  if (n)
+    qsort(*eps, (size_t)n, sizeof **eps, cmp_int);
+  return n;
+}
+static void episodes_take(void) {
+  static int *eps, cap;
+  F.neps = best_episodes(F.type, F.vid, &eps, &cap);
+  F.eps = eps;
+}
 static int place_of(int gi) {
   return gi >= 0 && gi < F.nAt ? F.at[gi] : gi;
 }
@@ -3577,7 +3701,7 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
     if (F.prefer)
       for (int i = 0; i < g->n; i++) {
         const Stream *s = &g->items[i];
-        if (!s->url[0] || !first_usable_and_fresh(s))
+        if (!s->url[0] || !first_right(s))
           continue;
         int match = F.prefer(s);
         if (match > F.preferred) {
@@ -3586,7 +3710,8 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
         }
       }
     if (F.first) {
-      best_first_offer(&F.fs, g->items, g->n, place_of(gi), first_usable_and_fresh, F.ord.avoid);
+      best_first_offer(&F.fs, g->items, g->n, place_of(gi), first_right, F.ord.avoid);
+      best_first_offer(&F.fsOther, g->items, g->n, place_of(gi), first_usable_and_fresh, F.ord.avoid);
       if (g->n > 0 && g->n <= INT_MAX - F.n)
         F.n += g->n;
     } else if (g->n > 0 && g->n <= INT_MAX - F.n) {
@@ -3673,6 +3798,7 @@ unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatu
   F.ud = ud;
   snprintf(F.type, sizeof F.type, "%s", type);
   snprintf(F.vid, sizeof F.vid, "%s", vid);
+  episodes_take();
   unsigned tok = F.tok;
   say();
   best_caps_probe(on_caps, (void *)(uintptr_t)tok);

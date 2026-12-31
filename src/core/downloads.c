@@ -52,7 +52,7 @@ static Uint32 netChecked;
 static unsigned lookup;
 static Stream candidate;
 static int candidateFound, twins;
-static int candidateWorse; /* 1: there is no room for it */
+static int candidateWorse; /* 2: its file names another episode (best_other_episode), 1: there is no room for it */
 static SDL_Thread *worker;
 static Transfer transfer;
 static char directory[448];
@@ -766,6 +766,8 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
   if ((unsigned)(uintptr_t)ud == lookup && e && visible(e) && e->item.state == DL_FINDING) {
     BestLangs langs; /* the user's audio languages, as for a stream that is played */
     audiolang_langs(e->item.type, e->item.id, &langs);
+    static int *eps, room;
+    int neps = e->exact ? 0 : best_episodes(e->item.type, e->item.vid, &eps, &room);
     for (int i = 0; i < group->n; i++) {
       const Stream *s = &group->items[i];
       if (!downloads_eligible(s))
@@ -786,12 +788,13 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
         if (height < 0 || height > e->maxRes)
           continue;
       }
+      int other = best_other_episode(s, e->item.vid, eps, neps); /* (as for Play: only when there is nothing else) */
       double dur = best_dur(NULL, e->item.type);
       BestRate rate = { 0 };
       best_pick_l(&s, 1, dur, NULL, LINE_MBPS, &rate, &langs);
       /* (not dropped: a text can give the size of the whole season) */
       int large = rate.sized && !check_space((long long)(rate.need * dur * 60 / 8 * 1e6) - e->item.bytes);
-      int worse = large;
+      int worse = other * 2 + large;
       if (worse > candidateWorse && candidateFound)
         continue;
       int rival =
