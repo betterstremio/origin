@@ -10,7 +10,6 @@ static cJSON *addons;
 static int disabled, nuvio;
 static CatalogDef rows[64];
 static char prio[4096]; /* Settings > Autoplay > Addon priority, as stored */
-static char offKey[80]; /* an addon switched off by this key ("adOn_...") */
 static const char *hideKey, *topKey; /* Settings > Home rows: the catalogues set Hidden and First */
 static cJSON *homeRows, *catalogueRows, *nvHome; /* this profile's rows on Home and in the Catalogue, and the Nuvio
                                                     account's */
@@ -44,8 +43,6 @@ const char *store_get(const char *key, const char *fallback) {
   if (!strcmp(key, "liveAddon"))
     return "live";
   if (!strcmp(key, "adOn_live") && disabled)
-    return "false";
-  if (offKey[0] && !strcmp(key, offKey))
     return "false";
   if (hideKey && !strcmp(key, hideKey))
     return "hide";
@@ -275,8 +272,8 @@ static void home_addons(void) {
   addons = was;
 }
 
-/* Settings > Autoplay > Addon priority: A is installed twice (a1, a2: an entry each), B names its streams in the object
-   form, one addon has no id (its address holds a key), one gives no streams */
+/* Settings > Autoplay > Addon priority: A is installed twice (a1, a2), B names its streams in the object form, one addon
+   has no id (its address holds a key), one gives no streams */
 static cJSON *stream_addon(const char *url, const char *id, const char *name, const char *res) {
   char b[400];
   snprintf(b, sizeof b, "{\"transportUrl\":\"https://%s/manifest.json\",\"manifest\":{\"id\":\"%s\",\"name\":\"%s\","
@@ -310,90 +307,36 @@ static void addon_priority(void) {
   cJSON_AddItemToArray(addons, stream_addon("b1.test", "live", "B", "{\"name\":\"stream\",\"types\":[\"tv\"]}"));
   cJSON_AddItemToArray(addons, stream_addon("a2.test", "a", "A2", "\"catalog\",\"stream\""));
   cJSON_AddItemToArray(addons, stream_addon("c1.test/key=secret", "", "C", "\"stream\""));
-  prio_is("ABA2C", "a1 b1 a2 c1 "); /* nothing saved: the account's order */
-  assert(sb_addon_prio(l, ADDONS_MAX) == 4);
-  w[0] = l[2], w[1] = l[1], w[2] = l[0]; /* the second A first, the other after B */
-  sb_addon_prio_set(w, 3);
-  prio_is("A2BAC", "a2 b1 a1 c1 ");
-  /* an order from before there were two: the id's hash ("a", then "live") stands for both of them */
-  const cJSON *only = addons->child;
-  cJSON *both = addons;
-  addons = cJSON_CreateArray();
-  cJSON_AddItemToArray(addons, cJSON_Duplicate(only, 1));
-  cJSON_AddItemToArray(addons, stream_addon("b1.test", "live", "B", "\"stream\""));
-  sb_addon_prio(l, ADDONS_MAX);
-  cJSON_Delete(addons);
-  addons = both;
-  w[0] = l[0], w[1] = l[1]; /* (B, A: as the order above left them) */
+  prio_is("ABC", "a1 b1 a2 c1 "); /* nothing saved: the account's order, each addon once */
+  assert(sb_addon_prio(l, ADDONS_MAX) == 3);
+  w[0] = l[1], w[1] = l[0];
   sb_addon_prio_set(w, 2);
-  prio_is("BAA2C", "b1 a1 a2 c1 "); /* both of A move, C (not named) follows */
-  sb_addon_prio(l, ADDONS_MAX);
-  w[0] = l[3], w[1] = l[0], w[2] = l[1], w[3] = l[2];
-  sb_addon_prio_set(w, 4);
-  prio_is("CBAA2", "c1 b1 a1 a2 ");
-  assert(!strstr(prio, "secret") && strlen(prio) <= 4 * 17); /* no address is stored */
+  prio_is("BAC", "b1 a1 a2 c1 "); /* both of A move, C (not named) follows */
+  w[0] = l[2], w[1] = l[1], w[2] = l[0];
+  sb_addon_prio_set(w, 3);
+  prio_is("CBA", "c1 b1 a1 a2 ");
+  assert(!strstr(prio, "secret") && strlen(prio) <= 3 * 17); /* no address is stored */
   disabled = 1; /* B switched off here: gone from both, back in its place after */
-  prio_is("CAA2", "c1 a1 a2 ");
+  prio_is("CA", "c1 a1 a2 ");
   disabled = 0;
-  prio_is("CBAA2", "c1 b1 a1 a2 ");
+  prio_is("CBA", "c1 b1 a1 a2 ");
   cJSON_AddItemToArray(addons, stream_addon("d1.test", "d", "D", "\"stream\"")); /* a new one joins at the end */
-  prio_is("CBAA2D", "c1 b1 a1 a2 d1 ");
+  prio_is("CBAD", "c1 b1 a1 a2 d1 ");
   char again[4096];
   snprintf(again, sizeof again, "%.*s,1234,%s,zz", (int)strcspn(prio, ","), prio, prio);
   store_set("autoAddonOrder", again); /* one named twice, one not installed, rubbish at the end */
-  prio_is("CBAA2D", "c1 b1 a1 a2 d1 ");
+  prio_is("CBAD", "c1 b1 a1 a2 d1 ");
   unsigned long long all[ADDONS_MAX], two[2];
   assert(sb_addon_prio(l, 2) == 2 && sb_addon_prio_keys(all, ADDONS_MAX) == 5 && sb_addon_prio_keys(two, 2) == 2);
   assert(two[0] == all[0] && two[1] == all[1]);
   sb_addon_prio_set(NULL, 0);
-  prio_is("ABA2CD", "a1 b1 a2 c1 d1 ");
-  cJSON_Delete(addons);
-  addons = kept;
-}
-
-/* one addon installed twice: a switch each. The key of the addon alone, from before there were two, counts for both */
-static void two_installations(void) {
-  cJSON *kept = addons;
-  char k1[80], k2[80], name[96];
-  addons = cJSON_CreateArray();
-  cJSON_AddItemToArray(addons, stream_addon("a1.test/key=secret", "a", "A", "\"stream\""));
-  const cJSON *a1 = addons->child;
-  sb_addon_switch(a1, k1, sizeof k1);
-  assert(!strcmp(k1, "adOn_a")); /* alone: as it always was */
-  cJSON_AddItemToArray(addons, stream_addon("a2.test", "a", "A", "\"stream\""));
-  const cJSON *a2 = a1->next;
-  sb_addon_switch(a1, k1, sizeof k1);
-  sb_addon_switch(a2, k2, sizeof k2);
-  assert(strcmp(k1, k2) && !strncmp(k1, "adOn_a#", 7) && strlen(k1) == 15 && !strncmp(k2, "adOn_a#", 7));
-  sb_addon_label(a1, name, sizeof name);
-  assert(!strcmp(name, "A"));
-  sb_addon_label(a2, name, sizeof name);
-  assert(!strcmp(name, "A (2)"));
-  assert(sb_addon_on(a1) && sb_addon_on(a2));
-  snprintf(offKey, sizeof offKey, "%s", k1);
-  assert(!sb_addon_on(a1) && sb_addon_on(a2));
-  snprintf(offKey, sizeof offKey, "adOn_a");
-  assert(!sb_addon_on(a1) && !sb_addon_on(a2));
-  /* a choice stored as a value: its own key is this one only, the addon's is either */
-  char own[80];
-  sb_addon_own_key(a1, own, sizeof own);
-  assert(sb_addon_is(a1, own) && !sb_addon_is(a2, own) && sb_addon_is(a1, "a") && sb_addon_is(a2, "a"));
-  /* the other one goes: the one left keeps its own switch */
-  snprintf(offKey, sizeof offKey, "%s", k1);
-  cJSON_Delete(cJSON_DetachItemFromArray(addons, 1));
-  char left[80];
-  sb_addon_switch(a1, left, sizeof left);
-  assert(!sb_addon_on(a1) && !strcmp(left, k1));
-  offKey[0] = 0;
-  sb_addon_switch(a1, left, sizeof left);
-  assert(sb_addon_on(a1) && !strcmp(left, "adOn_a"));
+  prio_is("ABCD", "a1 b1 a2 c1 d1 ");
   cJSON_Delete(addons);
   addons = kept;
 }
 
 int main(void) {
   addon_priority();
-  two_installations();
   addons = cJSON_Parse("[{\"transportUrl\":\"https://example.test/manifest.json\",\"manifest\":{\"id\":\"live\","
                        "\"catalogs\":[{\"id\":\"countries\",\"type\":\"tv\",\"extra\":[{\"name\":\"genre\",\"options\":[]}]},"
                        "{\"id\":\"films\",\"type\":\"movie\"},{\"id\":\"sport\",\"type\":\"tv\"},"

@@ -46,8 +46,6 @@ BgtState bgt_state(void);
 /* "true" or "false": whether previews are on for someone who never chose. A TV under 1200 MB has them off (a second
    decoder, big textures and the poster cache together run it out of memory); up to 2200 MB they start later */
 const char *bgt_default_on(void);
-int bgt_on(void); /* previews play: neither "Background trailers" nor "Preview on focus" is Off */
-void bgt_chosen(const char *key, const char *v); /* the viewer set one of the two: the other no longer says no to it */
 /* the trailers' volume (0-100) as set, or its default: muted on a computer, 70 elsewhere */
 int bgt_volume(void);
 const char *bgt_default_volume(void);

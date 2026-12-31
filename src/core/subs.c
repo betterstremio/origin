@@ -1041,8 +1041,11 @@ void subs_find(const SubQuery *q, const SubEntry *own, int nown, const char *pre
         continue;
       }
       int selected = 0;
-      if (*preferred && !f->preferredPending)
-        selected = sb_addon_is(ad, preferred);
+      if (*preferred && !f->preferredPending) {
+        char key[SUBS_PROVIDER_KEY_SIZE];
+        sb_addon_key(ad, key, sizeof key);
+        selected = !strcmp(key, preferred);
+      }
       if (f->nsrc >= SUBS_ADDONS_MAX) {
         if (!selected) {
           log_skipped(addon_name(ad),js_str(ad,"transportUrl",""),"over the 16-provider cap");

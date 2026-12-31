@@ -73,15 +73,6 @@ cJSON *sb_addons(void); /* the installed addon list (array), including those off
 cJSON *sb_addons_account(void); /* only the account's addons (what Settings lists and a sync compares) */
 int sb_addon_on(const cJSON *addon); /* not switched off on this TV ("adOn_<key>") */
 void sb_addon_key(const cJSON *addon, char *out, size_t cap); /* its manifest id, or its URL */
-/* The same addon installed twice (one for films and one for anime, two debrid accounts) has one key, and two choices
-   are needed. sb_addon_own_key: the key a choice for this installation is stored under, "<key>#<hash of its address>"
-   when the account has the addon more than once, else the key. sb_addon_is: a stored key means this one; the plain key,
-   from before there were two or from a version that knew no other, means every one of them. sb_addon_label: its name,
-   "Name (2)" for the second of the same name */
-void sb_addon_own_key(const cJSON *addon, char *out, size_t cap);
-int sb_addon_is(const cJSON *addon, const char *key);
-void sb_addon_label(const cJSON *addon, char *out, size_t cap);
-void sb_addon_switch(const cJSON *addon, char *key, size_t cap); /* the setting that switches it: "adOn_..." */
 unsigned long long sb_addon_instance_key(const cJSON *addon); /* this installation's (a hash of its URL); 0 when none */
 
 /* ---- catalogs ---- */
@@ -108,7 +99,6 @@ int sb_home_order(int at, HomeRow *out,
 void sb_home_order_set(int at, const HomeRow *l,
                        int n); /* n 0: the addons' order again. One it does not name goes last */
 const char *sb_home_addon(int at); /* the one addon it takes its catalogues from, or "" for all */
-int sb_home_addon_is(int at, const char *addonId); /* that one addon is addonId's, or one of its installations */
 void sb_home_addon_set(int at, const char *addonId);
 int sb_pinned_defs(CatalogDef *out, int max); /* the catalogs that always head Home, when their addon is installed */
 int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked at once */
@@ -121,7 +111,6 @@ int sb_live_defs(CatalogDef *out, int max);
    choice of the addon the Live TV tab shows ("liveAddon": sb_live_addon_id, or empty for every one) */
 int sb_live_addons(const cJSON **out, int max);
 void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
-int sb_live_addon_is(const cJSON *ad, const char *id); /* as sb_addon_is, for such an id */
 int sb_live_available(void);
 /* Videos: the catalogues of YouTube's channels and videos (vid_catalogue). While their tab is on (Settings > Tabs) Live
    TV leaves them out; switched off, those of the "channel" type are Live TV's again. src: the catalogue in its addon's
@@ -326,10 +315,10 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
 /* the addons that serve streams for this video, in the user's order; then one of them alone, by that
  * place */
 int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max); /* out NULL: count only */
-/* Settings > Autoplay > Addon priority: the viewer's order of the stream addons that are on here, first to last. An
-   addon the order does not name follows in the account's order; two installations of one addon are two entries,
-   together until the viewer moves one */
-int sb_addon_prio(StreamAddon *out, int max); /* the entries (key: a hash of sb_addon_own_key): their count */
+/* Settings > Autoplay > Addon priority: the viewer's order of the stream addons that are on here, first to last. An addon
+   the order does not name follows in the account's order; two installations of one addon are one entry and stay together
+   */
+int sb_addon_prio(StreamAddon *out, int max); /* the entries (key: the addon's, not an installation's): their count */
 void sb_addon_prio_set(const StreamAddon *l, int n); /* n 0: the account's order again */
 int sb_addon_prio_keys(unsigned long long *keys, int max); /* every installation's sb_addon_instance_key, in that order */
 unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud);

@@ -613,25 +613,20 @@ static void set_act(Setting *s, const char *k, const char *lb, const char *ds) {
 }
 static void subs_provider_opts(void) {
   const cJSON *ad;
-  int n = 0, wasSeen = 0;
+  int n = 0;
   subProviderOpts[0] = (Opt){ "", "Automatic" };
   cJSON_ArrayForEach(ad, sb_addons_account()) {
     if (n >= ADDONS_MAX)
       break;
     if (!addon_serves_subs(ad, "movie", NULL) && !addon_serves_subs(ad, "series", NULL))
       continue;
-    const char *was = store_get("subsProvider", "");
-    sb_addon_own_key(ad, subProviderKeys[n], sizeof subProviderKeys[n]);
-    if (*was && !wasSeen && sb_addon_is(ad, was)) { /* (the choice made before the addon was installed twice) */
-      snprintf(subProviderKeys[n], sizeof subProviderKeys[n], "%s", was);
-      wasSeen = 1;
-    }
+    sb_addon_key(ad, subProviderKeys[n], sizeof subProviderKeys[n]);
     int same = 0;
     while (same < n && strcmp(subProviderKeys[same], subProviderKeys[n]))
       same++;
     if (same < n || !subProviderKeys[n][0])
       continue;
-    sb_addon_label(ad, subProviderNames[n], sizeof subProviderNames[n]);
+    snprintf(subProviderNames[n], sizeof subProviderNames[n], "%s", addon_name(ad));
     subProviderOpts[n + 1] = (Opt){ subProviderKeys[n], subProviderNames[n] };
     n++;
   }
@@ -641,23 +636,18 @@ static void subs_provider_opts(void) {
    offering channels there is nothing to choose */
 static void live_addon_opts(void) {
   static const cJSON *ads[ADDONS_MAX];
-  int n = sb_live_addons(ads, ADDONS_MAX), k = 0, wasSeen = 0;
-  const char *was = store_get("liveAddon", "");
+  int n = sb_live_addons(ads, ADDONS_MAX), k = 0;
   if (n > ADDONS_MAX)
     n = ADDONS_MAX;
   liveOpts[0] = (Opt){ "", "All addons" };
   for (int i = 0; i < n; i++) {
     sb_live_addon_id(ads[i], liveIds[k], sizeof liveIds[k]);
-    if (*was && !wasSeen && sb_live_addon_is(ads[i], was)) { /* (as subs_provider_opts) */
-      snprintf(liveIds[k], sizeof liveIds[k], "%s", was);
-      wasSeen = 1;
-    }
     int same = 0;
     while (same < k && strcmp(liveIds[same], liveIds[k]))
       same++;
     if (same < k)
       continue;
-    sb_addon_label(ads[i], liveNames[k], sizeof liveNames[k]);
+    snprintf(liveNames[k], sizeof liveNames[k], "%s", addon_name(ads[i]));
     liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
     k++;
   }
@@ -743,7 +733,7 @@ static const Opt HFROM[] = { { "account", "Nuvio" }, { "here", "This device" } }
 static const Opt HMORE[] = { { "", "" } }; /* (a row that opens a page: its words are val_text's) */
 static void rows_opts(RowsPage *p) {
   static Opt from[2][1 + HOME_ADDON_MAX];
-  static char ids[2][HOME_ADDON_MAX][LIVE_ID_MAX], names[2][HOME_ADDON_MAX][96], onlyId[2][LIVE_ID_MAX];
+  static char ids[2][HOME_ADDON_MAX][LIVE_ID_MAX], names[2][HOME_ADDON_MAX][96];
   Opt *fr = from[p->at];
   char (*id)[LIVE_ID_MAX] = ids[p->at], (*nm)[96] = names[p->at];
   int na = 0;
@@ -760,9 +750,6 @@ static void rows_opts(RowsPage *p) {
       return;
   }
   fr[0] = (Opt){ "", "All addons" };
-  char *only = onlyId[p->at];
-  int onlySeen = 0;
-  snprintf(only, sizeof onlyId[0], "%s", sb_home_addon(p->at));
   for (int i = 0; i < p->catN && na < HOME_ADDON_MAX; i++) {
     int k = 0;
     while (k < na && strcmp(id[k], p->cat[i].addonId))
@@ -772,18 +759,15 @@ static void rows_opts(RowsPage *p) {
     snprintf(id[na], sizeof id[na], "%s", p->cat[i].addonId);
     snprintf(nm[na], sizeof nm[na], "%s", p->cat[i].addon);
     fr[na + 1] = (Opt){ id[na], nm[na] };
-    if (*only && !onlySeen && sb_home_addon_is(p->at, id[na])) { /* (as subs_provider_opts) */
-      fr[na + 1].v = only;
-      onlySeen = 1;
-    }
     na++;
   }
   if (na > 1)
     set_s(&p->s[p->n++], p->addon, "Catalogues from", "The rows of every addon, or only one addon's", fr, na + 1, "");
   if (p->ordN > 1)
     set_s(&p->s[p->n++], p->order, "Order of the rows", p->orderSays, HMORE, 1, "");
+  const char *only = sb_home_addon(p->at);
   for (int i = 0; i < na; i++) {
-    if (*only && !sb_home_addon_is(p->at, id[i]))
+    if (*only && strcmp(only, id[i]))
       continue;
     Setting *s = &p->s[p->n++];
     char k[sizeof s->k];
@@ -940,11 +924,11 @@ static int addon_opts(void) {
       const char *nm = js_str(m, "name", "");
       if (!*nm || n >= MAX_ADDON_ROWS)
         continue;
-      char key[sizeof addonS->k], lb[sizeof addonS->lb];
-      sb_addon_switch(a, key, sizeof key);
-      sb_addon_label(a, lb, sizeof lb);
+      char key[160], ak[150];
+      sb_addon_key(a, ak, sizeof ak);
+      snprintf(key, sizeof key, "adOn_%s", ak);
       Setting *s = &addonS[n++];
-      set_s(s, key, lb, "", OO, 2, sb_addon_on(a) ? "true" : "false");
+      set_s(s, key, nm, "", OO, 2, "true");
       s->raw = 1;
       char ds[200] = "";
       const char *ver = js_str(m, "version", "");
@@ -1118,7 +1102,7 @@ static int recs_opts(void) {
   set_s(
       &recsS[n++], "bgPreview", "Preview on focus",
       "Short clips and trailers come from IMDb and work with any addons. The title itself needs a self-hosted AIOStreams or another provider with no rate limit",
-      PREV, 4, "imdb");
+      PREV, 4, strcmp(store_get("bgTrailer", bgt_default_on()), "false") ? "imdb" : "off");
   set_s(&recsS[n++], "recsHideCinema", "Hide films still in cinemas", "Leaves out films out less than 30 days ago", OO,
         2, "false");
   set_s(&recsS[n++], "recsPaused", "Pause history", "What you watch from now on is not used for picks", OO, 2, "false");
@@ -1792,7 +1776,7 @@ static int rank_refresh(void) {
 }
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
-  int on = bgt_on(), n = 0;
+  int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
   char held[sizeof playS[0].k] = ""; /* (the row the focus is on, kept when a row above it goes or comes back) */
   if (ncat > 0 && S.cat >= 0 && S.cat < ncat && (cats[S.cat].opts == playS || cats[S.cat].opts == autoS) && S.idx >= 0 &&
       S.idx < cats[S.cat].n)
@@ -2355,10 +2339,6 @@ static const char *cur_val(const Setting *o) {
     return "";
   if (!strcmp(o->k, "autoAddonOrder"))
     return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
-  if (!strcmp(o->k, "bgTrailer"))
-    return bgt_on() ? "true" : "false"; /* (this and the next: two rows for one thing, never one On and one Off) */
-  if (!strcmp(o->k, "bgPreview") && !bgt_on())
-    return "off";
   if (!strcmp(o->k, "autoBest"))
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   if (!strcmp(o->k, "posterShine") && motion_reduced())
@@ -2375,9 +2355,6 @@ static const char *cur_val(const Setting *o) {
     return sys;
   }
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
-}
-static int preview_row(const Setting *o) {
-  return !strcmp(o->k, "bgTrailer") || !strcmp(o->k, "bgPreview");
 }
 static int is_switch(const Setting *o) {
   return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false");
@@ -2755,7 +2732,6 @@ int settings_apply_pref(const char *k, const char *v) {
     return 1;
   }
   store_set(k, v);
-  bgt_chosen(k, v);
   S.dirty = 1;
   if (!strcmp(k, "uiScale"))
     settings_ui_size_apply(atoi(v));
@@ -2875,7 +2851,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   }
   if (!strcmp(o->k, "autoBest") && !strcmp(v, cur_val(o)))
     return; /* already so (Right on a switch on by default): nothing stored, so the line is still measured later */
-  if (strcmp(preview_row(o) ? cur_val(o) : store_get(o->k, o->d ? o->d : ""), v)) {
+  if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) {
     sound_play(SND_TOGGLE);
   } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "__profcolor")) {
@@ -2951,10 +2927,8 @@ static void set_val(Setting *o, const char *v, int dir) {
       !strcmp(o->k, "enableDefaultAudioTrack") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
       !strcmp(o->k, "prefStreamType"))
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
-  if (preview_row(o)) {
-    bgt_chosen(o->k, v);
-    play_layout(); /* the volume row comes and goes with them, right under the switch */
-  }
+  if (!strcmp(o->k, "bgTrailer"))
+    play_layout(); /* its volume row comes and goes with it, right under it */
   if (!strcmp(o->k, "addonMeta"))
     sb_meta_addons_changed();
   if (!strcmp(o->k, "heroSource"))

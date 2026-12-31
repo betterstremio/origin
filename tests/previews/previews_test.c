@@ -11,10 +11,7 @@ static int test_clock(struct timespec *t) {
 #include "../../src/core/bgtrailer.c"
 
 static int fails, saving, loads, hides, clipsWanted, searches;
-static const char
-    *mode = "",
-    *sw = "",
-    *lang; /* sw: the Background trailers switch as stored; lang: the Trailer language setting, NULL while never set */
+static const char *mode = "", *lang; /* lang: the Trailer language setting, NULL while never set */
 static char loaded[256];
 unsigned anim_moves;
 
@@ -24,22 +21,13 @@ int plat_power_saving(void) {
 int plat_mem_free_mb(void) {
   return 900;
 }
-static int memMb = 8000;
 int plat_mem_total_mb(void) {
-  return memMb;
+  return 8000;
 }
 const char *store_get(const char *key, const char *def) {
-  return !strcmp(key, "trailerLang") && lang    ? lang
-         : !strcmp(key, "bgPreview") && mode[0] ? mode
-         : !strcmp(key, "bgTrailer") && sw[0]   ? sw
-                                                : def;
+  return !strcmp(key, "trailerLang") && lang ? lang : !strcmp(key, "bgPreview") && mode[0] ? mode : def;
 }
-void store_set(const char *key, const char *value) {
-  *(!strcmp(key, "bgTrailer") ? &sw : &mode) = value;
-}
-void store_remove(const char *key) {
-  store_set(key, "");
-}
+void store_set(const char *key, const char *value) {}
 const char *T(const char *s) {
   return s;
 }
@@ -183,41 +171,9 @@ static void fresh(const char *m, int power) {
   now += 10;
 }
 
-/* what the viewer does in Settings: the value is stored, then the other row hears of it */
-static void choose(const char *key, const char *v) {
-  store_set(key, v);
-  bgt_chosen(key, v);
-}
-/* Background trailers (its switch) and Preview on focus: Off in either is off, and each can turn the previews on */
-static void two_settings(void) {
-  fresh("", 0);
-  sw = "";
-  check("neither ever set: on", bgt_on() && !strcmp(preview_mode(), "imdb"));
-  memMb = 1000;
-  check("nor on a small TV: off", !bgt_on());
-  choose("bgPreview", "trailer");
-  check("a preview chosen there plays, its switch untouched", !strcmp(preview_mode(), "trailer") && !sw[0]);
-  memMb = 8000;
-  choose("bgTrailer", "false");
-  check("switched off with a preview chosen: off", !bgt_on() && !strcmp(preview_mode(), "off"));
-  rest(&A, NULL, 0, 6);
-  check("and nothing plays or is looked up", !loads && !clipsWanted);
-  choose("bgTrailer", "true");
-  check("on again: the one chosen before", !strcmp(preview_mode(), "trailer"));
-  choose("bgPreview", "off");
-  check("Preview on focus off: off", !bgt_on());
-  choose("bgTrailer", "true");
-  check("the switch turns them on after that too", !strcmp(preview_mode(), "imdb"));
-  choose("bgTrailer", "false");
-  choose("bgPreview", "title");
-  check("a preview chosen with the switch off turns it on", !strcmp(sw, "true") && !strcmp(preview_mode(), "title"));
-  sw = "";
-}
-
 int main(void) {
   static const BgtHooks h = { on_load, on_hide, on_unload, NULL };
   bgt_init(&h);
-  two_settings();
 
   fresh("", 0);
   rest(&A, NULL, 0, 5);
