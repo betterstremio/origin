@@ -8412,10 +8412,12 @@ static const char *slow_line(void) {
     else
       snprintf(s, sizeof s, "%s  \xc2\xb7  %s", l, T("OK: keep waiting"));
   } else if (P.slowOffer && !P.failed) {
+    /* a P2P or Usenet start says itself what it waits for: that stays */
+    const char *why = (P.resolving || P.isP2p) && status[0] ? status : T("Not started yet");
     if (form_touch())
-      snprintf(s, sizeof s, "%s", T("Not started yet"));
+      snprintf(s, sizeof s, "%.200s", why);
     else
-      snprintf(s, sizeof s, "%s  \xc2\xb7  %s", T("Not started yet"), T("OK: try the next source"));
+      snprintf(s, sizeof s, "%.200s  \xc2\xb7  %s", why, T("OK: try the next source"));
   }
   return s;
 }
