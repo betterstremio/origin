@@ -25,6 +25,7 @@ typedef struct {
   int calls, bytes;
   int limit;            /* the budget that stopped a read (SP_LIM_*) */
   int fail, status, http; /* a read the server or network failed (fail 1), or answered oddly (2) */
+  unsigned took; /* ms */
   int never; /* short memory, or no library: the next one would not come either */
   int big; /* the size of the picture: the large layout's, or the small one */
   unsigned char rgb[];
@@ -38,8 +39,10 @@ static int target = -1, attempted = -1, shown = -1; /* shown: the second the tex
 static int first; /* where the seek's first press led */
 static int jobAt = -1, jobSlot; /* what the worker is on, while busy (jobAt -1: given up, or the index alone) */
 static Uint32 changed, launched, shownAt, began;
-static Request *kept[SP_AHEAD + SP_RECENT]; /* this film's pictures: those made ahead, then the last ones of seeks */
+static Request *kept[SP_KEPT]; /* this film's pictures: those made ahead, the last ones of seeks, those of a press on */
 static int recent; /* where the next one of a seek goes */
+static unsigned took; /* ms the last one made ahead took */
+static double filmAt = -1; /* where the film plays, -1: not known */
 static unsigned made; /* the pictures made ahead, or being made (a bit each; all of them: no more are to be made) */
 static struct {
   int on, fails, never; /* fails: one after the other */
@@ -277,6 +280,7 @@ static void *worker(void *opaque) {
     int open = film_open(r);
     if (open && r->second >= 0 && current(r))
       film_picture(r);
+    r->took = SDL_GetTicks() - r->start;
     if (!open || r->fail)
       film_close(); /* (a link that no longer answers is asked of the addon again) */
   }
@@ -354,7 +358,9 @@ static void keep(Request *r) {
   }
   int i = r->slot;
   if (i >= 0) {
-    made |= 1u << i;
+    if (i < SP_AHEAD)
+      made |= 1u << i;
+    took = r->took;
     prep.fails = 0;
     prep.last = SDL_GetTicks();
   } else {
@@ -368,7 +374,7 @@ static void keep(Request *r) {
 static void give_up(void) {
   pthread_mutex_lock(&lock);
   generation++;
-  if (busy == 1 && jobSlot >= 0)
+  if (busy == 1 && jobSlot >= 0 && jobSlot < SP_AHEAD)
     made &= ~(1u << jobSlot); /* (its turn comes again) */
   pthread_mutex_unlock(&lock);
   jobAt = -1;
@@ -379,6 +385,7 @@ void seek_preview_clear(void) {
   keep(take());
   give_up();
   target = attempted = shown = -1;
+  filmAt = -1;
   if (texture)
     gfx_tex_free(texture);
   texture = 0;
@@ -396,11 +403,12 @@ void seek_preview_end(void) {
   pthread_mutex_unlock(&lock);
   warmed = 0;
   free(take());
-  for (int i = 0; i < SP_AHEAD + SP_RECENT; i++) {
+  for (int i = 0; i < SP_KEPT; i++) {
     free(kept[i]);
     kept[i] = NULL;
   }
-  made = 0;
+  made = took = 0;
+  filmAt = -1;
   memset(&prep, 0, sizeof prep);
   if (!b)
     film_close();
@@ -414,12 +422,25 @@ void seek_preview_warm(const char *url) {
 void seek_preview_ahead(const char *url, double at, double length) {
   if (target >= 0 || !url || !by_http(url) || !seek_preview_available())
     return;
+  filmAt = at;
   keep(take());
   pthread_mutex_lock(&lock);
   int waiting = busy || hopeless == film;
   pthread_mutex_unlock(&lock);
   Uint32 now = SDL_GetTicks();
-  int k = waiting || (launched && now - launched < SP_AHEAD_MS) ? -1 : sp_ahead_next(made, at, length);
+  if (waiting || made == ~0u || (launched && now - launched < sp_ahead_pause(took)))
+    return;
+  for (int i = 0; i < 2; i++) {
+    int p = sp_next_place(at, i, length), have = p < 0;
+    for (int j = 0; j < SP_KEPT && !have; j++)
+      have = kept[j] && abs(kept[j]->second - p) <= SP_NEXT_STEP / 4;
+    if (!have) {
+      launched = now;
+      launch(url, p, SP_AHEAD + SP_RECENT + p / SP_NEXT_STEP % SP_NEXT);
+      return;
+    }
+  }
+  int k = sp_ahead_next(made, at, length);
   if (k < 0)
     return;
   made |= 1u << k;
@@ -470,13 +491,13 @@ static int off_by(int second, int big) {
   return 2 * abs(second - target) + (large && !big);
 }
 /* The texture gets the picture nearest to the target, if it is nearer than the one it has. With none on the screen it
-   must also be nearer than the place the seek began at, which the viewer still sees; `fresh`, made for this seek while
-   it went on, is shown wherever it is by now. */
+   must also be nearer than the film's own place (or the one the seek began at), which the viewer still sees; `fresh`,
+   made for this seek while it went on, is shown wherever it is by now. */
 static void show_nearest(const Request *fresh) {
   const Request *best = NULL;
-  int far = abs(target - first),
+  int far = abs(target - (filmAt >= 0 ? (int)filmAt : first)),
       d = shown >= 0 ? off_by(shown, shownBig) : 2 * ((far < SP_NEAR_S ? far : SP_NEAR_S) + 1);
-  for (int i = 0; i < SP_AHEAD + SP_RECENT; i++)
+  for (int i = 0; i < SP_KEPT; i++)
     if (kept[i] && off_by(kept[i]->second, kept[i]->big) < d) {
       best = kept[i];
       d = off_by(best->second, best->big);
@@ -556,7 +577,7 @@ unsigned seek_preview_side(int scene) {
 /* a scene beside gets its picture on the screen, if it has one (a large one before a small one) */
 static const Request *side_show(int scene, int other) {
   const Request *r = NULL;
-  for (int i = 0; i < SP_AHEAD + SP_RECENT; i++)
+  for (int i = 0; i < SP_KEPT; i++)
     if (kept[i] && kept[i]->second == scene && (!r || kept[i]->big))
       r = kept[i];
   if (!r)
@@ -603,8 +624,11 @@ int seek_preview_wait(double seconds, double late) {
   pthread_mutex_lock(&lock);
   int working = busy, coming = begun ? (ready ? ready->ok : busy == 1) : busy != 2 && hopeless != film;
   pthread_mutex_unlock(&lock);
-  if (coming && late < SP_WAIT_S)
+  int standIn = shown >= 0 && abs(shown - target) <= SP_NEXT_STEP / 2;
+  if (coming && late < (standIn ? SP_WAIT_NEAR_S : SP_WAIT_S))
     return 1;
+  if (coming && standIn)
+    return 0;
   if (coming && begun)
     seek_preview_note("late", "preview at %d s came too late for its seek: not shown %u ms after it was begun", target,
                       (unsigned)(SDL_GetTicks() - launched));

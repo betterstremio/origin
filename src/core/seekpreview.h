@@ -39,13 +39,20 @@ typedef const char *(*SpWhy)(void);
 /* Until a place has its own picture the nearest one made is shown, from no further than this (s) */
 #define SP_NEAR_S 180
 /* A slow TV needs a second or two for a picture, and held arrows cross the film in a few: this many (62 KB each) are
-   made ahead while the film plays, spread over all of it, at least so far apart (s) and with this pause (ms) between
-   them. The last ones made for a seek are kept too (in the large layout 380 KB each: 5 MB with the others, and 1 MB of
-   textures). */
+   made ahead while the film plays, spread over all of it, at least so far apart (s). From one to the next it takes
+   twice the time the last one took, within these two (ms). The last ones made for a seek are kept too (in the large
+   layout 380 KB each: 5 MB with the others, and 1 MB of textures). */
 #define SP_AHEAD 30
 #define SP_AHEAD_STEP 60
+#define SP_AHEAD_MIN_MS 1000
 #define SP_AHEAD_MS 4000
 #define SP_RECENT 8
+/* Before those the ones the next press leads to: of every so many seconds, the next two places and the last two passed.
+   With one of them on the screen a queued seek waits less (s) for its own. */
+#define SP_NEXT 4
+#define SP_NEXT_STEP 20
+#define SP_WAIT_NEAR_S .5
+#define SP_KEPT (SP_AHEAD + SP_RECENT + SP_NEXT)
 enum { SP_LIM_NONE, SP_LIM_TIME, SP_LIM_READS, SP_LIM_BYTES };
 /* The limit the read about to be made (the calls-th of this attempt, after `bytes` bytes) would break, in the order
    the reader checks them; SP_LIM_NONE when it may go ahead */
@@ -70,6 +77,14 @@ static inline int sp_memory_ok(int freeMb, int needMb) {
 static inline int sp_ahead_place(int k, double length) {
   double step = length > SP_AHEAD * SP_AHEAD_STEP ? length / SP_AHEAD : SP_AHEAD_STEP, at = (k + .5) * step;
   return k >= 0 && k < SP_AHEAD && at < length ? (int)at : -1;
+}
+static inline unsigned sp_ahead_pause(unsigned tookMs) {
+  return tookMs > SP_AHEAD_MS / 2 ? SP_AHEAD_MS : tookMs > SP_AHEAD_MIN_MS / 2 ? 2 * tookMs : SP_AHEAD_MIN_MS;
+}
+/* The place (s) a press forward from `at` leads to, or nearly (i 0), and the one after it (1); -1 past the end */
+static inline int sp_next_place(double at, int i, double length) {
+  int p = ((int)(at / SP_NEXT_STEP) + 1 + i) * SP_NEXT_STEP;
+  return p < length - 1 ? p : -1;
 }
 /* The next one to make: the nearest to `at` whose bit is not in `made`, -1 when none is left */
 static inline int sp_ahead_next(unsigned made, double at, double length) {

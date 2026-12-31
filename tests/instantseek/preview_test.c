@@ -125,6 +125,10 @@ static void budget_checks(void) {
   /* the pictures made ahead: a minute apart in a short film, over all of a long one, the nearest to the place first */
   assert(sp_ahead_place(0, 600) == 30 && sp_ahead_place(9, 600) == 570 && sp_ahead_place(10, 600) == -1);
   assert(sp_ahead_place(0, 9000) == 150 && sp_ahead_place(SP_AHEAD - 1, 9000) == 8850);
+  /* the place of the next press, and the one after; the pause of a fast and of a slow device */
+  assert(sp_next_place(0, 0, 600) == 20 && sp_next_place(19.9, 1, 600) == 40 && sp_next_place(20, 0, 600) == 40);
+  assert(sp_next_place(585, 0, 600) == -1 && sp_next_place(565, 0, 600) == 580 && sp_next_place(565, 1, 600) == -1);
+  assert(sp_ahead_pause(0) == SP_AHEAD_MIN_MS && sp_ahead_pause(900) == 1800 && sp_ahead_pause(2500) == SP_AHEAD_MS);
   assert(sp_ahead_place(-1, 9000) == -1 && sp_ahead_place(SP_AHEAD, 9000) == -1 && sp_ahead_place(0, 0) == -1);
   assert(sp_ahead_next(0, 100, 600) == 1 && sp_ahead_next(2, 100, 600) == 2 && sp_ahead_next(6, 100, 600) == 0);
   assert(sp_ahead_next(~0u, 100, 600) == -1 && sp_ahead_next(0x3ff, 100, 600) == -1 && sp_ahead_next(0, 9, 20) == -1);

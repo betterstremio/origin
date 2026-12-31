@@ -90,6 +90,16 @@ static unsigned frame_of(const char *url, const int *scene, int ms) {
   ticks += ms;
   return seek_preview_scenes(url, scene);
 }
+/* the film plays at `at`: the next n pictures are made */
+static void ahead(const char *url, double at, int n) {
+  while (n--) {
+    ticks += SP_AHEAD_MS;
+    seek_preview_ahead(url, at, 120);
+    assert(running());
+    wait_done();
+    keep(take());
+  }
+}
 /* the large layout: the same pictures kept, large ones for the places asked for, and the two beside */
 static void large_checks(const char *url) {
   const int a[] = { 4, 5, 3 }, b[] = { 5, -1, 4 }, c[] = { 2, 3, 1 };
@@ -142,8 +152,7 @@ static void large_checks(const char *url) {
   /* the ones made ahead are the small ones: one stands in for a place until its large one is made */
   movie = "ahead.mkv";
   ticks += SP_AHEAD_MS;
-  seek_preview_ahead(url, 80, 120);
-  wait_done();
+  ahead(url, 80, 2);
   seek_preview_ahead(url, 80, 120); /* (kept; too early for the next) */
   const int f[] = { 60, 70, 50 }, g[] = { 90, 100, 80 };
   assert(!running() && !frame_of(url, f, 0));
@@ -197,8 +206,7 @@ static void prepare_checks(const char *url) {
   wait_done();
   seek_preview_ahead(url, 10, 120);
   assert(kept[1] && !running());
-  ticks += SP_AHEAD_MS;
-  seek_preview_ahead(url, 10, 120);
+  ahead(url, 10, 3);
   assert(jobAt == 30);
   wait_done();
   seek_preview_end();
@@ -403,33 +411,52 @@ int main(int argc, char **argv) {
   seek_preview_end();
   for (int i = 0; i < SP_AHEAD + SP_RECENT; i++)
     assert(!kept[i]);
-  /* made ahead while the film plays: the nearest to the place first, a pause between them, not during a seek */
+  /* made ahead while the film plays: the place a press leads to first, then those of the whole film, the nearest first;
+     a pause between them, not during a seek */
   movie = "ahead.mkv";
   ticks = 40000;
   seek_preview_ahead(url, 80, 120);
+  assert(jobAt == 100);
   wait_done();
-  ticks += SP_AHEAD_MS - 1;
+  ticks += SP_AHEAD_MIN_MS - 1;
   seek_preview_ahead(url, 80, 120);
-  assert(!running() && kept[1] && kept[1]->second == 90 && !kept[0]);
+  assert(!running() && !kept[0] && !kept[1]);
   ticks += 1;
-  assert(!seek_preview(url, 119));
+  /* a press: the near one is there at once, and the seek does not wait long for its own */
+  assert(seek_preview(url, 90) == 8 && seek_preview_at() == 100);
+  assert(seek_preview_wait(90, 0) && !seek_preview_wait(90, SP_WAIT_NEAR_S));
   seek_preview_ahead(url, 80, 120);
   assert(!running());
   seek_preview_clear();
+  /* one no nearer than what the film shows is not shown */
   seek_preview_ahead(url, 80, 120);
-  wait_done();
-  ticks += SP_AHEAD_MS;
-  seek_preview_ahead(url, 80, 120);
-  assert(!running() && kept[0] && kept[0]->second == 30);
-  count = reads;
-  assert(!seek_preview(url, 10)); /* (the seek's first press: the film's own picture is the nearest) */
-  assert(seek_preview(url, 70) == 8 && seek_preview_at() == 90 && reads == count);
-  assert(seek_preview(url, 40) == 9 && seek_preview_at() == 30 && reads == count);
+  assert(jobAt == 90 && !seek_preview(url, 71));
   seek_preview_clear();
+  wait_done();
+  seek_preview_end();
+  ahead(url, 80, 3);
+  took = SP_AHEAD_MS; /* a slow TV: a longer pause */
+  ticks += SP_AHEAD_MS - 1;
+  seek_preview_ahead(url, 80, 120);
+  assert(!running() && kept[1] && kept[1]->second == 90 && kept[0] && kept[0]->second == 30);
+  count = reads;
+  assert(seek_preview(url, 40) == 9 && seek_preview_at() == 30 && reads == count);
+  assert(seek_preview(url, 70) == 10 && seek_preview_at() == 90 && reads == count);
+  seek_preview_clear();
+  seek_preview_end();
+  /* those passed make room: the next two places and the last two */
+  ahead(url, 0, 2);
+  ahead(url, 20, 1);
+  ahead(url, 45, 1);
+  assert(kept[SP_KEPT - 1]->second == 60 && kept[SP_KEPT - 4]->second == 80);
+  ahead(url, 65, 1);
+  assert(kept[SP_KEPT - 3]->second == 100 && kept[SP_KEPT - 2]->second == 40);
   seek_preview_end();
   /* not where memory is short, and then not again */
   memory = 100;
+  ticks += SP_AHEAD_MS;
   seek_preview_ahead(url, 80, 120);
+  assert(running());
   wait_done();
   memory = 512;
   count = reads;

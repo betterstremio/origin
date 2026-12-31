@@ -106,14 +106,16 @@ with previews on it waits up to 2.5 s more for a picture that is being made (`pr
 with four Cortex-A55 cores a picture took 0.3 to 1 s for 1080p H.264 and HEVC, and 1.4 to 2.1 s for 4K 10-bit HEVC.
 
 So a picture under way is finished though the arrows have moved on, and shown with its own time until a nearer one is
-there. Not on phones and tablets, up to 30 pictures spread over the film (`SP_AHEAD`) are also made while it plays with 15 s
-buffered, one every 4 s at the most, the nearest to the place first. They take 62 KB each and stop for good when one fails or
-memory is short (100 MB must be left).
+there. Not on phones and tablets, up to 30 pictures spread over the film (`SP_AHEAD`) are also made while it plays with
+15 s buffered, the nearest to the place first, and before them the place a press forward leads to (`SP_NEXT`: the next
+two of every 20 s, so one press shows a picture at once). From one to the next it takes twice the time of the last one,
+1 s at least and 4 s at most. With one within 10 s of its place on the screen a queued seek waits 0.5 s for its own, not
+2.5 s. They take 62 KB each and stop for good when one fails or memory is short (100 MB must be left).
 
 The large layout (Preview size > Large) works the same way with pictures of 480x270 (`sp_frame_sized_v2`) of places 10 s
 apart: the chosen one first and, where the seek rests, the ones a press before and after. The pictures made ahead are the
-same small ones; one stands in for a place until its large one is there. All it keeps of a film is at most 38 pictures
-(30 of 62 KB and 8 of 380 KB, 5 MB) and three textures (1 MB). The small layout: 2.4 MB and one of 62 KB.
+same small ones; one stands in for a place until its large one is there. All it keeps of a film is at most 42 pictures
+(34 of 62 KB and 8 of 380 KB, 5 MB) and three textures (1 MB). The small layout: 2.6 MB and one of 62 KB.
 
 With **Prepare previews before playing** on, the film loads, is paused at its first picture and waits behind the loading
 screen while those same 30 pictures (or a third of them, every third place first) are made one after the other. "Play now"
