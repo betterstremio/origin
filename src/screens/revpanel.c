@@ -53,7 +53,7 @@
   (22 + RING_D + 6 + 32 + 24) /* the scores under the synopsis: the gap, a ring each, its score, its name */
 #define LOGO_W 400.0f
 #define LOGO_H 120.0f
-enum { O_PLAY, O_STREAMS, O_WATCHED, O_TRAILER, O_LIB, O_STORY };
+enum { O_PLAY, O_STREAMS, O_RESTART, O_WATCHED, O_TRAILER, O_LIB, O_STORY };
 typedef struct {
   int kind;
   QT x;
@@ -242,6 +242,10 @@ static void opt_label(int kind, char *out, size_t cap, const char **icon) {
     *icon = "play";
     snprintf(out, cap, "%s", T("Streams"));
     break;
+  case O_RESTART:
+    *icon = "restart";
+    snprintf(out, cap, "%s", T("Watch from the beginning"));
+    break;
   case O_WATCHED: {
     int w = ep_watched();
     *icon = w ? "eyeOff" : "eye";
@@ -265,12 +269,15 @@ static void opt_label(int kind, char *out, size_t cap, const char **icon) {
 }
 static void make_opts(void) {
   int kinds[MAXOPT], n = 0, onPage = SCR == SCR_DETAIL && !strcmp(detail_id(), R.it.id);
+  CwInfo ci;
   if (is_ep())
     kinds[n++] = O_STREAMS;
   else if (!onPage && !R.it.airs) /* (nothing to play before it airs) */
     kinds[n++] = O_PLAY;
   else if (strcmp(R.it.type, "series"))
     kinds[n++] = O_STREAMS;
+  if (is_ep() && lib_cw_info(&R.it, &ci) && !strcmp(ci.vid, R.it.videoId)) /* (the one with a place to resume from) */
+    kinds[n++] = O_RESTART;
   if (is_ep() || strcmp(R.it.type, "series") || (!R.season && !R.it.airs))
     kinds[n++] = O_WATCHED;
   if (trailer_available(meta(), R.it.id))
@@ -339,6 +346,10 @@ static void act(int kind) {
       detail_open_streams(is_ep() ? it.videoId : it.id);
     else
       app_open_item(&it);
+    break;
+  case O_RESTART:
+    close_panel();
+    app_play_from_start(&it);
     break;
   case O_WATCHED:
     toggle_watched();

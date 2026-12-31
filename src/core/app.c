@@ -1,5 +1,6 @@
 #include "core/partyapp.h"
 #include "core/app.h"
+#include "core/downloads.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
 #include "core/trailer.h"
@@ -24,6 +25,7 @@
 #include "ui/icon.h"
 #include "ui/palette.h"
 #include "screens/player.h"
+#include "screens/streams.h"
 #include "screens/saver.h"
 #include "core/hit.h"
 #include "core/nuvio.h"
@@ -40,8 +42,10 @@
 #include "core/update.h"
 #include "screens/btrailer.h"
 #include "screens/board.h"
+#include "screens/detail.h"
 #include "screens/search.h"
 #include "core/videos.h"
+#include "core/applink.h"
 #include "screens/vidfeed.h"
 #include "screens/login.h"
 #include "screens/splash.h"
@@ -95,9 +99,9 @@ void app_play_auto(const Stream *s, const char *type, const char *id, const char
   app_play(s, type, id, vid, fromStart);
   app_play_auto_pick = 0;
 }
-void app_play_best(const Stream *s, const char *type, const char *id, const char *vid) {
+void app_play_best(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   app_play_auto_pick = 2;
-  app_play(s, type, id, vid, 0);
+  app_play(s, type, id, vid, fromStart);
   app_play_auto_pick = 0;
 }
 static char fromStartOnce[160];
@@ -114,6 +118,7 @@ void app_play_from_start(const Item *it) {
   if (it->ep) {
     extern void detail_open_streams(const char *vid);
     detail_open_streams(vid);
+    streams_from_start();
     return;
   }
   DetailParams p;
@@ -121,7 +126,7 @@ void app_play_from_start(const Item *it) {
   p.it = *it;
   if (strcmp(vid, it->id))
     snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid);
-  p.openStreams = 1;
+  p.openStreams = p.reopenStreams = p.fromStart = 1;
   app_go(SCR_DETAIL, &p, 0);
 }
 static Scr backStack[8];
@@ -651,8 +656,6 @@ static void toast_draw(void) {
   int keyG = !strcmp(toastKey, "\001back"); /* the remote's Back key, drawn */
   if (toastKey[0])
     keyW = keyG ? 38 + 14 - 6 : 24 + text_width(toastKey, 21, 600, 0) + 14 - 6;
-  float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2,
-        y = toastTop ? player_notice_y(x) - 36 * (1 - a) : SB_H - 64 - h + 36 * (1 - a);
   if (form_touch() &&
       !player_open()) { /* a phone: a smaller pill above the tab bar, up to three lines on a narrow screen */
     float full = SB_W - 32, tw14 = text_width(toastMsg, 14, 600, 0), lh = text_line_height(14);
@@ -669,6 +672,13 @@ static void toast_draw(void) {
     gfx_opacity_pop();
     return;
   }
+  /* over a phone's film the page is narrow: two lines when one does not fit */
+  float room = SB_W - 32 - 56 - kindW - keyW, lh = text_line_height(26);
+  int lines = tw > room ? text_wrap_count(toastMsg, room, 2, 26, 600, -0.1f) : 1;
+  if (tw > room)
+    tw = room;
+  float w = 56 + kindW + keyW + tw, h = 72 + (lines - 1) * lh, x = SB_W / 2 - w / 2,
+        y = toastTop ? player_notice_y(x) - 36 * (1 - a) : SB_H - 64 - h + 36 * (1 - a);
   gfx_opacity_push(a);
   notice_card(x, y, w, h);
   float cx = rtl ? x + w - 28 : x + 28; /* the pen: left to right, or right to left */
@@ -704,8 +714,11 @@ static void toast_draw(void) {
   float na = toastNew.on ? ease_apply(EASE_CSS_EASE, timer_x(&toastNew)) : 1;
   if (na < 1)
     gfx_opacity_push(na); /* a new message over an old one: the words fade in, the card stays */
-  text_draw(toastMsg, cx, y + h / 2 - text_line_height(26) / 2.0f, 26, 600, WHITE_A(240), -0.1f, 0,
-            rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  if (lines > 1)
+    text_draw_wrapped(toastMsg, cx, y + 36 - lh / 2, room, 2, 26, 600, WHITE_A(240), -0.1f,
+                      rtl ? ALIGN_RIGHT : ALIGN_LEFT, lh);
+  else
+    text_draw(toastMsg, cx, y + h / 2 - lh / 2, 26, 600, WHITE_A(240), -0.1f, tw + 1, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   if (na < 1)
     gfx_opacity_pop();
   gfx_opacity_pop();
@@ -1911,50 +1924,77 @@ void app_back(void) {
   }
   exit_ask();
 }
-/* an addon's link to somewhere else (a stream's externalUrl, a meta link): the app's own pages for stremio:///detail
-   links, a code to open it on the phone for everything else (the TV has no browser of ours) */
+/* an addon's link to somewhere else (a stream's externalUrl, a meta link): the app's own pages for stremio:/// links to
+   a title, a search or a catalogue, a code to open it on the phone for everything else (the TV has no browser of ours)
+ */
 int app_opens_here(const char *url) {
-  return !strncmp(url, "stremio:///detail/", 18);
+  Item it;
+  char q[200];
+  CatalogDef d;
+  return !strncmp(url, "stremio:///", 11) &&
+         (applink_title(url, &it) || applink_search(url, q, sizeof q) || sb_link_catalogue(url, &d, NULL));
+}
+/* a page that is not over the film: the film closes first */
+static void link_page(Scr s, const void *params) {
+  if (player_open())
+    player_close();
+  app_go(s, params, 0);
 }
 void app_open_external(const char *url, const char *name) {
   if (kids_active())
     return;
   if (!url || !*url)
     return;
-  if (app_opens_here(url)) {
-    char t[300];
-    snprintf(t, sizeof t, "%s", url + 18);
-    char *ty = t, *id = strchr(t, '/');
-    if (id) {
-      *id++ = 0;
-      char *vid = strchr(id, '/');
-      if (vid)
-        *vid++ = 0;
-      DetailParams p;
-      memset(&p, 0, sizeof p);
-      snprintf(p.it.type, sizeof p.it.type, "%s", ty);
-      snprintf(p.it.id, sizeof p.it.id, "%s", id);
-      if (vid && *vid) {
-        snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid);
-        p.openStreams = 1;
-      }
-      if (*ty && *id) {
-        p.it.video = vid_kind(p.it.type, p.it.id, NULL);
-        if (p.it.video && player_open())
-          app_go(SCR_CHAN, &p.it, 0); /* (from the player's own Sources: there on the way back) */
-        else if (p.it.video)
-          videos_open(&p.it);
-        else
-          app_go(SCR_DETAIL, &p, 0);
-        return;
-      }
+  DetailParams p;
+  memset(&p, 0, sizeof p);
+  if (applink_title(url, &p.it)) {
+    p.openStreams = p.it.videoId[0] != 0;
+    p.it.video = vid_kind(p.it.type, p.it.id, NULL);
+    if (p.it.video && player_open())
+      app_go(SCR_CHAN, &p.it, 0); /* (from the player's own Sources: there on the way back) */
+    else if (p.it.video)
+      videos_open(&p.it);
+    else
+      app_go(SCR_DETAIL, &p, 0);
+    return;
+  }
+  char q[200];
+  if (applink_search(url, q, sizeof q)) {
+    link_page(SCR_SEARCH, NULL);
+    search_set_live_only(0);
+    search_set_query(q);
+    search_now();
+    return;
+  }
+  CatParams c;
+  memset(&c, 0, sizeof c);
+  static ColSource src; /* (the page keeps looking at them) */
+  static ColFolder list;
+  if (sb_link_catalogue(url, &c.def, &src)) {
+    snprintf(c.title, sizeof c.title, "%s", c.def.title);
+    if (form_touch()) { /* the grid is a TV's page: a phone's is the one of a collection's tile */
+      memset(&list, 0, sizeof list);
+      snprintf(list.title, sizeof list.title, "%s", c.title);
+      list.src = &src;
+      list.nsrc = 1;
+      static CatalogDef linked;
+      linked = c.def;
+      list.linked = &linked;
+      const ColFolder *f = &list;
+      link_page(SCR_COL, &f);
+      return;
     }
+    link_page(SCR_CAT, &c);
+    return;
   }
   if (form_touch()) {
     if (!plat_open_url(url))
       toast(T("Could not open the link"), 2000, NULL);
     return;
   } /* a phone: its own browser */
+  char yt[20];
+  if (vid_link(url, yt, sizeof yt) && plat_open_url(url))
+    return; /* a YouTube video: a TV's own YouTube app, or a computer's browser; with neither, the code */
 #if SB_WINDOWED
   if (!strncmp(url, "https://", 8) && plat_open_url(url))
     return; /* a computer's too; the code when there is none */
@@ -2069,6 +2109,9 @@ void app_open_item(const Item *it) {
     return;
   }
   if (it->cw && !it->up) {
+    const Download *file = kids_active() ? NULL : downloads_ready(it->id, *it->videoId ? it->videoId : it->id);
+    if (file && player_play_download(file->key))
+      return;
     Stream st;
     if (sb_resume_stream(it->id, it->videoId, &st)) {
       app_play_auto(&st, it->type, it->id, it->videoId, 0);
@@ -2494,7 +2537,9 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
     PTR.wacc = 0;
     PTR.wheelPage = wheelPage;
     PTR.wheelOverlay = app_overlay;
-    PTR.wheelRow = PTR.wheelAxis == WHEEL_HORIZONTAL && !app_overlay ? board_wheel_row(x, y) : -1;
+    PTR.wheelRow = PTR.wheelAxis == WHEEL_HORIZONTAL && !app_overlay
+                       ? (SCR == SCR_DETAIL ? detail_wheel_row(x, y) : board_wheel_row(x, y))
+                       : -1;
   }
   PTR.wheelAt = NOW;
   float delta = PTR.wheelAxis == WHEEL_HORIZONTAL ? dx : dy;
@@ -2514,7 +2559,11 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
     int dir = PTR.wacc > 0 ? 1 : -1;
     PTR.wacc -= dir;
     if (PTR.wheelAxis == WHEEL_HORIZONTAL) {
-      board_wheel_step(PTR.wheelRow, dir);
+      int along = app_rtl() ? -dir : dir;
+      if (SCR == SCR_DETAIL)
+        detail_wheel_step(PTR.wheelRow, along);
+      else
+        board_wheel_step(PTR.wheelRow, along);
     } else {
       if (!app_overlay && topNav.active) {
         topnav_flush(1);
@@ -2754,6 +2803,65 @@ void app_key(int k, int down, int repeat) {
     app_pointer_rest();
   } /* every arrow re-arms it, hidden or not; ptr_hide alone is the app's hover: the arrow on screen is the TV's */
   key_core(k, down, repeat);
+}
+/* a page made for fingers is on show, and takes a mouse's wheel and a keyboard's keys as scrolling */
+static int touch_page(void) {
+  return form_touch() && !kids_active() && !player_open() && !saver_on() && (!app_overlay || phone_streams_on()) &&
+         !(SCR == SCR_SET && settings_typing());
+}
+int app_touch_wheel(float dx, float dy, float x, float y, int shift) {
+  if (!touch_page())
+    return 0;
+  if (shift && !dx) {
+    dx = -dy;
+    dy = 0;
+  } /* Shift+wheel: sideways (down = right) */
+  if ((!dx && !dy) || !touch_wheel(x, y, dx, dy))
+    return SCR == SCR_SET; /* (there the arrows it would be move a focus that is not drawn) */
+  idle_touch();
+  return 1;
+}
+int app_touch_key(int sym, int mod, int down) {
+  if (!touch_page())
+    return 0;
+  int up = sym == SDLK_UP || sym == SDLK_PAGEUP || sym == SDLK_HOME || (sym == SDLK_SPACE && (mod & KMOD_SHIFT));
+  int took = 0;
+  switch (sym) {
+  case SDLK_UP:
+  case SDLK_DOWN:
+    if (mod & (KMOD_GUI | KMOD_CTRL)) /* (an iPad's Command and an arrow: the ends) */
+      took = !down || touch_scroll_end(!up);
+    else
+      took = !down || touch_scroll(up ? -120 : 120, 0);
+    break;
+  case SDLK_SPACE:
+    if (SCR == SCR_SEARCH) /* it types one there */
+      return 0;
+    /* fall through */
+  case SDLK_PAGEUP:
+  case SDLK_PAGEDOWN:
+    took = !down || touch_scroll(0, up ? -0.85f : 0.85f);
+    break;
+  case SDLK_HOME:
+  case SDLK_END:
+    took = !down || touch_scroll_end(!up);
+    break;
+  case SDLK_LEFT:
+  case SDLK_RIGHT:
+  case SDLK_RETURN:
+  case SDLK_KP_ENTER:
+    break;
+  default:
+    return 0;
+  }
+  if (took && down)
+    idle_touch();
+  /* Settings keeps a remote's focus that a phone does not draw: moved and pressed unseen, it changed a setting */
+  return took || SCR == SCR_SET;
+}
+void app_touch_menu(float x, float y) {
+  if (!saver_on() && !player_open())
+    touch_menu_at(x, y);
 }
 /* where the focus is, as far as can be told from outside: the screen, the open sheet, the top bar, the centre of
    the focused element (the same point the page transitions grow from) */
@@ -3121,6 +3229,16 @@ int app_away_take_input_leave(void) {
   return SDL_AtomicCAS(&awayInputLeave, 1, 0);
 }
 
+/* A desktop window minimised or hidden plays on, so the film still needs its ticks: the next episode, a live channel
+   connected again, a Watch Together room followed. On a phone or a TV the app stays quiet in the back. */
+int app_away_ticks(void) {
+#if SB_WINDOWED
+  return app_away() && (player_open() || partyapp_active());
+#else
+  return 0;
+#endif
+}
+
 int app_away_sound(void) {
   return awaySound && app_away();
 }
@@ -3173,7 +3291,7 @@ void app_away_tick(void) {
                             : "not playing");
   }
   if (app_away()) {
-    if (awaySound) {
+    if (awaySound && !app_away_ticks()) {
       NOW = SDL_GetTicks() / 1000.0; /* (app_tick does not run while away: the saves every 10 s are timed by this) */
       player_away_save(0);
 #if SB_PIP
@@ -3251,7 +3369,8 @@ static void tick_regular_input_and_page(float dt) {
   timer_tick(&xin, dt);
   timer_tick(&xmvT, dt);
   timer_tick(&xoutT, dt);
-  saver_tick(dt);
+  if (!app_away())
+    saver_tick(dt);
   accent_tick(dt);
   tint_tick();
   static int saveTold; /* a full disk: said once for each time it starts, and not over a film */
@@ -3289,6 +3408,8 @@ void app_tick(float dt) {
   if (!restricted)
     tick_regular_input_and_page(dt);
   sync_tick();
+  if (app_splash_done && !restricted && !app_overlay && !player_open() && SCR != SCR_LOGIN && nv_profile_gone())
+    profiles_open(PF_START); /* (its library is nobody's now: who is watching?) */
   partyapp_tick();
   recs_tick();
   anilist_tick();

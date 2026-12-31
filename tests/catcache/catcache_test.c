@@ -95,11 +95,12 @@ cJSON *net_json(const unsigned char *body) {
 void net_json_free(cJSON *j) {
   cJSON_Delete(j);
 }
+static char askedUrl[600];
 long net_answer_age(void) {
   return headerAge;
 }
 unsigned net_get(const char *url, NetCb cb, void *ud) {
-  (void)url;
+  snprintf(askedUrl, sizeof askedUrl, "%s", url);
   asked++;
   pendCb = cb;
   pendUd = ud;
@@ -114,6 +115,43 @@ static void on_row(ItemList *l, int cached, void *ud) {
     snprintf(firstId, sizeof firstId, "%s", l->n ? l->items[0].id : "");
   }
   itemlist_free(l);
+}
+static int partN, partTotal;
+static void on_part(ItemList *l, int more, void *ud) {
+  partN = l ? l->n : -1;
+  partTotal = l ? l->total : -1;
+  (void)more;
+  on_row(l, 0, ud);
+}
+/* a category sent in one piece, longer than what is taken at once: the next part of the same address; a page of one
+   that pages has its own */
+static void parts(void) {
+  enum { ALL = 2500 };
+  char *b = malloc(ALL * 40 + 40), *p = b;
+  p += sprintf(p, "{\"metas\":[");
+  for (int i = 0; i < ALL; i++)
+    p += sprintf(p, "%s{\"id\":\"ch:%d\",\"type\":\"tv\"}", i ? "," : "", i);
+  strcpy(p, "]}");
+  CatalogDef d = { .url = "https://addon.test/catalog/tv/all.json",
+                   .path = "https://addon.test/catalog/tv/all",
+                   .type = "tv" };
+  static const int from[] = { 0, 1000, 2000, 3000 }, n[] = { 1000, 1000, 500, 0 };
+  for (int i = 0; i < 4; i++) {
+    char want[20];
+    sb_catalog_part(&d, 0, from[i], on_part, NULL);
+    assert(!strcmp(askedUrl, d.url));
+    pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+    snprintf(want, sizeof want, "ch:%d", from[i]);
+    if (!n[i])
+      want[0] = 0;
+    assert(partN == n[i] && partTotal == ALL && !strcmp(firstId, want));
+  }
+  d.skip = 1;
+  sb_catalog_part(&d, 500, 1000, on_part, NULL);
+  assert(!strcmp(askedUrl, "https://addon.test/catalog/tv/all/skip=500.json"));
+  pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+  assert(partN == 1000 && !strcmp(firstId, "ch:1000"));
+  free(b);
 }
 static void row(void) {
   asked = shown = written = 0;
@@ -244,9 +282,9 @@ int main(void) {
     char one[100], two[100], b[500], s[64];
     snprintf(one, sizeof one, "cnc:one%080d", 1);
     snprintf(two, sizeof two, "cnc:two%080d", 2);
-    for (int i = 0; i < 9000; i++) {
+    for (int i = 0; i < 17000; i++) {
       snprintf(b, sizeof b, "cnc:%080d", i);
-      addon_id_short(i == 808 ? one : b, s, sizeof s); /* (9000 - 8192: the oldest left) */
+      addon_id_short(i == 616 ? one : b, s, sizeof s); /* (17000 - 16384: the oldest left) */
     }
     written = shown = 0;
     sb_catalog_url("https://addon.test/catalog/tv/full.json", "tv", 16, on_row, NULL);
@@ -258,6 +296,7 @@ int main(void) {
     pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
     assert(written == 1 && strstr(slim, one) && strstr(slim, two));
   }
+  parts();
   puts("catalogue copy passed");
   return 0;
 }

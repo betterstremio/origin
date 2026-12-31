@@ -4,6 +4,7 @@
    order), and a grid of large posters under them, the focused row on top. */
 #include "screens/board.h"
 #include "screens/lib.h"
+#include "core/form.h"
 #include "screens/faces.h"
 #include "core/videos.h"
 #include "core/pickone.h"
@@ -600,17 +601,35 @@ static int key(int k) {
   return 1;
 }
 /* a series' episode list came after the grid was made (or left): its watched / caught-up state may have changed, which
-   moves it between the filters. Looked at every 2 s at most when the metadata moved; rebuilt only if a state differs */
+   moves it between the filters. The titles whose list came are looked at every 2 s at most, all of them once a minute
+   (an episode airs); rebuilt only if a state differs */
+static int lib_it_moved(const LibIt *o, const cJSON *l) {
+  int c = 0, d = lib_node_watched(l, &o->it, &c);
+  return d != o->done || (!d && c) != o->caught;
+}
 static int lib_meta_moved(void) {
   static unsigned seen;
   static long minute;
   static double at;
-  long mn = (long)(time(NULL) / 60); /* (an episode airing moves a series too: looked at each minute) */
+  long mn = (long)(time(NULL) / 60);
   if (!L.built || (seen == sb_meta_version() && minute == mn) || app_now() - at < 2)
     return 0;
+  at = app_now();
+  if (minute == mn) {
+    const char *came[40];
+    int n = sb_meta_newer(seen, "series", came, 40);
+    seen = sb_meta_version();
+    for (int k = 0; k < n; k++)
+      for (int i = 0; i < L.nall; i++)
+        if (!strcmp(L.all[i].it.id, came[k])) {
+          if (!strcmp(L.all[i].it.type, "series") && lib_it_moved(&L.all[i], lib_get(came[k])))
+            return 1;
+          break;
+        }
+    return 0;
+  }
   seen = sb_meta_version();
   minute = mn;
-  at = app_now();
   /* the library walked beside the list (load() took the titles in the library's order): none looked up by id, which
      walked the library once per series */
   const cJSON *lib = store_node("lib"), *x = cJSON_IsObject(lib) ? lib->child : NULL;
@@ -627,15 +646,14 @@ static int lib_meta_moved(void) {
     x = x->next;
     if (strcmp(o->it.type, "series"))
       continue; /* (a series whose list left memory answers as the badges do: its last state is kept) */
-    int c = 0, d = lib_node_watched(l, &o->it, &c);
-    c = !d && c;
-    if (d != o->done || c != o->caught)
+    if (lib_it_moved(o, l))
       return 1;
   }
   return 0;
 }
-/* a series whose episode list is not in memory (after a start) has no watched answer: its list is fetched, two every
-   2 s, each again after 10 minutes at the soonest; its answer is then kept (lib_item_watched) when the list leaves memory again */
+/* a series with episodes seen whose list is not in memory (after a start) has no watched answer: its list is fetched,
+   two every 2 s, each again after 10 minutes at the soonest while none comes; its answer is then kept
+   (lib_series_known) when the list leaves memory again. 100 titles looked at each time, the library in turn */
 static void lib_series_warm(void) {
   static double at;
   static struct {
@@ -648,10 +666,11 @@ static void lib_series_warm(void) {
     return;
   at = app_now();
   int n = 0;
-  for (int q = 0; q < L.nall && n < 2; q++) {
-    int i = (from + q) % L.nall;
+  for (int q = 0; q < L.nall && q < 100 && n < 2; q++) {
+    int i = from % L.nall;
+    from = i + 1;
     const Item *it = &L.all[i].it;
-    if (strcmp(it->type, "series") || sb_meta_cached("series", it->id))
+    if (strcmp(it->type, "series") || lib_series_known(lib_get(it->id)) || sb_meta_cached("series", it->id))
       continue;
     int k = -1;
     for (int j = 0; j < nt && k < 0; j++)
@@ -664,7 +683,6 @@ static void lib_series_warm(void) {
     snprintf(tried[k].id, sizeof tried[k].id, "%s", it->id);
     tried[k].at = app_now();
     sb_meta_warm("series", it->id);
-    from = i + 1;
     n++;
   }
 }
@@ -881,8 +899,11 @@ static void draw(void) {
     int any = L.nall > 0;
     text_draw(any ? T("Nothing here yet") : T("Your library is empty."), hx, y, 30, 600, WHITE_A(217), 0, SB_W - 96,
               al);
-    text_draw(any ? T("Try another filter") : T("Hold OK on any title (or use + Library) to add it here."), hx,
-              y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
+    text_draw(any ? T("Try another filter")
+                  : FORM_SAYS(T("Hold OK on any title (or use + Library) to add it here."),
+                              T("Right-click any title (or use + Library) to add it here."),
+                              T("Hold OK on any title (or use + Library) to add it here.")),
+              hx, y + text_line_height(30) + 10, 25, 400, WHITE_A(191), 0, SB_W - 96, al);
   }
 
   float gy = L.gridY.v;

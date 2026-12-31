@@ -92,7 +92,7 @@ int plat_install_poll(char *msg, int cap) {
 static jclass act;
 static jmethodID mDens;
 static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay,
-    mDownloadNetwork, mDownloadStatus, mDownloadWords;
+    mDownloadNetwork, mDownloadStatus, mMobileData, mDownloadWords;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
 static int act_ready(JNIEnv *e) {
@@ -124,9 +124,10 @@ static int act_ready(JNIEnv *e) {
   mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "([B)V");
   mDownloadNetwork = (*e)->GetStaticMethodID(e, act, "uiDownloadNetwork", "(Z)Z");
   mDownloadStatus = (*e)->GetStaticMethodID(e, act, "uiDownloadStatus", "(IZ)Z");
+  mMobileData = (*e)->GetStaticMethodID(e, act, "uiMobileData", "()Z");
   mDownloadWords = (*e)->GetStaticMethodID(e, act, "uiDownloadWords", "([B)V");
   if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd ||
-      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus || !mDownloadWords) {
+      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus || !mMobileData || !mDownloadWords) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -144,6 +145,17 @@ int plat_download_network(int wifiOnly) {
     return 0;
   }
   return allowed != 0;
+}
+int plat_mobile_data(void) {
+  JNIEnv *e = env();
+  if (!act_ready(e))
+    return 0;
+  jboolean on = (*e)->CallStaticBooleanMethod(e, act, mMobileData);
+  if ((*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionClear(e);
+    return 0;
+  }
+  return on != 0;
 }
 /* the words of the downloads' notifications, in the app's language: a line each, as SbDownloads.words has them. (Bytes,
    as in plat_announce) */
@@ -251,7 +263,8 @@ int plat_play_external(const char *url, const char *title, double startSec) {
   if (!url || !act_ready(e))
     return 0;
   if (!mExt)
-    mExt = (*e)->GetStaticMethodID(e, act, "uiPlayExternal", "(Ljava/lang/String;Ljava/lang/String;I)Z");
+    mExt =
+        (*e)->GetStaticMethodID(e, act, "uiPlayExternal", "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)Z");
   if (!mExt) {
     (*e)->ExceptionClear(e);
     return 0;
@@ -259,15 +272,17 @@ int plat_play_external(const char *url, const char *title, double startSec) {
   SDL_AtomicLock(&extLock);
   extDone = 0;
   SDL_AtomicUnlock(&extLock);
-  jstring u = jstr(e, url), t = u ? jstr(e, title ? title : "") : NULL;
+  jstring u = jstr(e, url), t = u ? jstr(e, title ? title : "") : NULL,
+          s = t ? jstr(e, T("Sending the stream to another app")) : NULL;
   jint ms = startSec > 0 && startSec < 2e6 ? (jint)(startSec * 1000) : 0;
-  jboolean ok = t && (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms);
+  jboolean ok = s && (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms, s);
   if ((*e)->ExceptionCheck(e)) {
     (*e)->ExceptionClear(e);
     ok = 0;
   }
   (*e)->DeleteLocalRef(e, u);
   (*e)->DeleteLocalRef(e, t);
+  (*e)->DeleteLocalRef(e, s);
   return ok != 0;
 }
 JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeExternalDone(JNIEnv *e, jclass c, jlong posMs,

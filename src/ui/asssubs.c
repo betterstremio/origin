@@ -36,7 +36,8 @@
 #include <stdarg.h>
 
 #define TILE 1000
-#define FLAT_PX (4LL * ATLAS_W * ATLAS_H) /* more than this is a single picture: the atlas has 10 pages for everything */
+#define FLAT_PX \
+  (4LL * ATLAS_W * ATLAS_H) /* more than this is a single picture: the atlas has 10 pages for everything */
 static volatile double assRenderMs; /* the renders' running average, for Stats for nerds */
 double asssubs_render_ms(void) {
   return assRenderMs;

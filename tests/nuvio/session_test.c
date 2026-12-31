@@ -86,6 +86,29 @@ int device_kids_active(void) {
 void lib_invalidate(void) {}
 void recs_account_changed(void) {}
 void sb_account_moved(void) {}
+const char *T(const char *s) {
+  return s;
+}
+unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud) {
+  return net_post_hdr_t(url, "", "", "", timeoutMs, cb, ud);
+}
+cJSON *sb_addons_account(void) {
+  return store_node("addons");
+}
+void sync_home_changed(void) {}
+int tmdb_builtin(void) {
+  return 1;
+}
+int tmdb_key_offer(const char *k, int fromNuvio) {
+  (void)k;
+  (void)fromNuvio;
+  return 0;
+}
+void toast(const char *msg, int ms, const char *key) {
+  (void)msg;
+  (void)ms;
+  (void)key;
+}
 const char *sb_auth_key(void) {
   return store_get("authKey", NULL);
 }
@@ -101,6 +124,9 @@ unsigned lib_version(void) {
   return 1;
 }
 void lib_commit(void) {}
+double lib_change_ms(void) {
+  return 0;
+}
 int iptv_is_id(const char *id) {
   (void)id;
   return 0;
@@ -246,6 +272,75 @@ static void two_accounts(void) {
   CHECK(!strcmp(store_get("recsLang2", ""), "ml") && cJSON_GetArraySize(store_node("nvHomeCats")) == 1);
 }
 
+/* a profile deleted in Nuvio's app */
+static void kept_put(int index) {
+  char s[160], p[1400];
+  nv_scope(index, s, sizeof s);
+  snprintf(p, sizeof p, "%s/acct/%s.json", store_data_dir(), s);
+  FILE *f = fopen(p, "wb");
+  CHECK(f);
+  if (f) {
+    fputs("{\"recentSearches\":[\"old\"]}", f);
+    fclose(f);
+  }
+}
+#define P1 "{\"profile_index\":1,\"name\":\"Sam\"}"
+#define P2 "{\"profile_index\":2,\"name\":\"Kim\"}"
+#define P3 "{\"profile_index\":3,\"name\":\"Lee\"}"
+#define P10 "{\"profile_index\":10,\"name\":\"Ten\"}"
+static void pull(int st, const char *rows) {
+  nv_pull_profiles(NULL, NULL);
+  answer("sync_pull_profiles", st, rows);
+  while (asked("sync_pull_profile_locks") >= 0)
+    answer("sync_pull_profile_locks", 200, "[]");
+  while (asked("get_avatar_catalog") >= 0)
+    answer("get_avatar_catalog", 500, "");
+}
+static void profile_deleted(void) {
+  pull(200, "[" P1 "," P2 "," P3 "," P10 "]");
+  nv_profile_select(2);
+  store_set("nvHomeCats", "kim");
+  kept_put(1);
+  kept_put(3);
+  kept_put(10);
+  CHECK(!nv_profile_gone() && nv_profile_kept(1) && nv_profile_kept(3) && nv_profile_kept(10));
+  /* no answer, and an empty one, delete nobody */
+  pull(503, "");
+  pull(200, "[]");
+  CHECK(!nv_profile_gone() && nv_profile_count() == 4 && nv_profile_kept(1) && nv_profile_kept(3));
+  /* another one's things go with it, and only its own */
+  pull(200, "[" P1 "," P2 "," P10 "]");
+  CHECK(!nv_profile_gone() && nv_profile_kept(1) && !nv_profile_kept(3) && nv_profile_kept(10));
+  /* the one in use: nothing is sent for it */
+  pull(200, "[" P1 "," P10 "]");
+  CHECK(nv_profile_gone() && nv_profile_current() == 2);
+  int n = nq;
+  nv_sync_library(NULL, NULL);
+  nv_sync_addons(NULL, NULL);
+  CHECK(nq == n);
+  /* another is chosen: nothing of the deleted one stays for the next in its place */
+  nv_profile_select(1);
+  CHECK(!nv_profile_gone() && !nv_profile_kept(2) && cJSON_GetArraySize(store_node("recentSearches")) == 1);
+  pull(200, "[" P1 "," P2 "," P10 "]");
+  nv_profile_select(2);
+  CHECK(!store_node("nvHomeCats") && !store_node("recentSearches"));
+  /* deleted while in use, and a new one made in its place before another is chosen: it starts with nothing */
+  store_set("nvHomeCats", "kim");
+  pull(200, "[" P1 "," P10 "]");
+  CHECK(nv_profile_gone());
+  pull(200, "[" P1 ",{\"profile_index\":2,\"name\":\"Gran\"}," P10 "]");
+  CHECK(nv_profile_gone() && !nv_profile_kept(2) && !strcmp(store_get("nvHomeCats", ""), "kim"));
+  nv_profile_select(2);
+  CHECK(!nv_profile_gone() && nv_profile_current() == 2 && !store_get("nvHomeCats", NULL));
+  /* or another is chosen, and then the new one */
+  store_set("nvHomeCats", "gran");
+  pull(200, "[" P1 "," P10 "]");
+  pull(200, "[" P1 "," P2 "," P10 "]");
+  nv_profile_select(1);
+  CHECK(!nv_profile_gone() && !nv_profile_kept(2));
+  nv_profile_select(2);
+  CHECK(!nv_profile_gone() && !store_get("nvHomeCats", NULL));
+}
 /* titles no addon has a name for: asked about once, not at every sync */
 static int synced(void) {
   int was = metas;
@@ -343,6 +438,7 @@ int main(int argc, char **argv) {
   signed_out();
   someone_else();
   two_accounts();
+  profile_deleted();
   code_left_open();
   CHECK(nq == 0);
   no_names();

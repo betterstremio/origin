@@ -38,4 +38,15 @@ FILE *img_open_local(const char *path, const char *const *roots, int n);
 
 /* 1 when `url` names a local file ("file://"), 0 for anything else (an http address, a data URI) */
 int img_url_is_file(const char *url);
+
+/* a picture's address as addons and playlists write it, made one that can be asked for: no blanks around it, those
+   inside it as %20, "//host/..." with https */
+void img_url_mend(const char *url, char *out, size_t cap);
+
+/* the first picture of an animated WebP, which the decoder takes by itself: where it starts in data and its length.
+   0: not an animated one */
+int img_webp_first(const unsigned char *data, size_t len, size_t *at, size_t *n);
+
+/* 1 when a decoded picture (RGBA) shows nothing: a "no picture" dot, or clear all over */
+int img_is_blank(const unsigned char *rgba, int w, int h);
 #endif

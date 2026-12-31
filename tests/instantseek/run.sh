@@ -14,7 +14,7 @@ for platform in windows/video_win apple/video_apple; do
     "$source" > "$OUT/platform_seek_api.inc"
   sed -n '/^  if (seekTarget >= 0 && !seekSent && S.loaded) {/,/^  if (V\.on) {/{ /^  if (V\.on) {/!p; }' \
     "$source" > "$OUT/platform_seek_pump.inc"
-  cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OUT" \
+  cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OUT" -I"$ROOT/src" \
     "$ROOT/tests/instantseek/mpv_seek_test.c" -lm -o "$OUT/${name}_seek_test"
   "$OUT/${name}_seek_test"
 done

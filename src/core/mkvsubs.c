@@ -219,6 +219,7 @@ typedef struct {
   int num, type, n, kind; /* kind 0 = not text, 1 SubRip-like text, 2 ASS */
   char codec[32], lang[16], bcp[24], name[128];
   int def, forced, sdh, encrypted, channels;
+  int unsaid; /* the file does not say the language: "eng" is only what the format makes of that */
   int dvProfile, dvEl; /* Dolby Vision (its BlockAdditionMapping): the profile (0 none), an enhancement layer */
   unsigned char *priv;
   long privLen;
@@ -589,6 +590,7 @@ static int each_track(void *c_, unsigned id, long d, long long sz, long at) {
     break;
   case ID_LANG:
     read_str(c->b, d, sz, t->lang, sizeof t->lang);
+    t->unsaid = 0;
     break;
   case ID_LANGBCP:
     read_str(c->b, d, sz, t->bcp, sizeof t->bcp);
@@ -619,12 +621,15 @@ static int each_tracks(void *c_, unsigned id, long d, long long sz, long at) {
   Track *t = &c->info->tr[c->info->ntr];
   memset(t, 0, sizeof *t);
   strcpy(t->lang, "eng");
+  t->unsaid = 1;
   t->def = 1;
   Ctx k = *c;
   k.t = t;
   each(c->b, c->n, d, d + (long)sz, each_track, &k);
-  if (t->bcp[0])
+  if (t->bcp[0]) {
     snprintf(t->lang, sizeof t->lang, "%.*s", (int)sizeof t->lang - 1, t->bcp);
+    t->unsaid = 0;
+  }
   if (!strcmp(t->lang, "und"))
     t->lang[0] = 0;
   c->info->ntr++;
@@ -3087,6 +3092,7 @@ int mkv_audio_tracks(MkvSession *s, MkvAudio *out, int max) {
       snprintf(o->codec, sizeof o->codec, "%s", t->codec);
       o->channels = t->channels ? t->channels : 2;
       o->def = t->def;
+      o->unsaid = t->unsaid;
       n++;
     }
   unlock(s);

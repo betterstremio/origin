@@ -2,6 +2,7 @@
 #include <limits.h>
 #include "core/anime_map.h"
 #include "core/stremio.h"
+#include "core/collections.h"
 #include "core/streamid.h"
 #include "core/utf8fit.h"
 #include "core/bgtrailer.h"
@@ -19,11 +20,13 @@
 #include "core/nuvio.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
+#include "core/services.h"
 #include "core/nuvio_home.h"
 #include "core/homerows.h"
 #include "core/best.h"
 #include "core/reltime.h"
 #include "core/videos.h"
+#include "core/applink.h"
 #include "core/upnext.h"
 #include "core/usenet.h"
 #include "core/iptv.h"
@@ -272,9 +275,10 @@ cJSON *sb_addons_account(void) {
   cJSON *a = store_node("addons");
   return cJSON_IsArray(a) ? a : NULL;
 }
-/* the account's addons, and (Anime tab on) the Anime Kitsu addon after them: kept on this device only */
+/* the account's addons, then the streaming services ticked in Settings and (Anime tab on) the Anime Kitsu addon: those
+   two are kept on this device only */
 cJSON *sb_addons(void) {
-  return anime_addons_merge(sb_addons_account());
+  return anime_addons_merge(services_merge(sb_addons_account()));
 }
 /* an addon can be switched off on this TV only (Settings > Addons): a local choice, never synced back to the
    account. Off, it gives no rows, metadata or streams here */
@@ -489,6 +493,37 @@ int sb_catalog_choose(CatalogDef *def, const char *value) {
   def_url(def);
   return 1;
 }
+int sb_link_catalogue(const char *url, CatalogDef *out, ColSource *src) {
+  CatLink l;
+  if (!applink_catalogue(url, &l))
+    return 0;
+  const cJSON *ad, *cat;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    if (!sb_addon_on(ad) || strcmp(js_str(ad, "transportUrl", ""), l.addon))
+      continue;
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+      if (strcmp(js_str(cat, "type", ""), l.type) || strcmp(js_str(cat, "id", ""), l.id))
+        continue;
+      CatRef r = { .ad = ad, .cat = cat };
+      ref_def(&r, out);
+      if (l.extra[0]) {
+        copy_str(out->extra, sizeof out->extra, l.extra);
+        def_url(out);
+      }
+      if (l.genre[0])
+        snprintf(out->title, sizeof out->title, "%s · %s", js_str(cat, "name", ""), l.genre);
+      if (src) {
+        memset(src, 0, sizeof *src);
+        sb_addon_key(ad, src->addonId, sizeof src->addonId);
+        copy_str(src->type, sizeof src->type, l.type);
+        copy_str(src->catalog, sizeof src->catalog, l.id);
+        copy_str(src->genre, sizeof src->genre, l.genre);
+      }
+      return 1;
+    }
+  }
+  return 0;
+}
 /* ---- what Home shows (Settings > Home rows) -----------------------------------------------------
    A Nuvio account's Home settings rule until the viewer picks "This device"; then, as on every other account, this
    profile's own choices do (core/homerows.h), or the older per-catalogue ones ("hrow_<id>": "hide", "top") while the
@@ -601,7 +636,8 @@ typedef struct {
 } DefsWalk;
 static void defs_one(CatRef *ref, void *ud) {
   DefsWalk *w = ud;
-  w->seen++;
+  if (!services_is(js_str(ref->ad, "transportUrl", ""))) /* (their rows come on top of the account's own) */
+    w->seen++;
   if (w->chosen) {
     if (home_takes(&w->say, ref) && w->max > 0) {
       int pos = w->nb;
@@ -877,7 +913,7 @@ int sb_films_wanted(void) {
 }
 static int home_defs(CatalogDef *out, int max, int limit) {
   int eligible, n = board_defs(out, max < limit ? max : limit, 0, ROWS_HOME, &eligible);
-  if (!n && !eligible) {
+  if (!eligible && (!n || !*sb_home_addon(ROWS_HOME))) { /* (n: the streaming services' rows, on top of these) */
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
                                { "Top Rated · Movies", "movie", CINEMETA "/catalog/movie/imdbRating", "cin_m_ir" },
@@ -1437,7 +1473,12 @@ int sb_source_def(const char *addonId, const char *baseUrl, const char *type, co
     addon_extra_add(ex, sizeof ex, "genre", genre);
   if (cat) {
     const char *nm = js_str(cat, "name", "");
-    cat_title(*nm ? nm : title, js_str(cat, "type", type), t2, sizeof t2);
+    char t3[300];
+    cat_title(*nm ? nm : title, js_str(cat, "type", type), t3, sizeof t3);
+    size_t k = strlen(t3);
+    if (*genre && k + 1 < sizeof t3) /* (a tile can have several genres of one catalogue) */
+      snprintf(t3 + k, sizeof t3 - k, " · %s", genre);
+    copy_str(t2, sizeof t2, t3);
     title = t2;
   }
   cat_def(d, ad, cat ? js_str(cat, "type", type) : type, cat ? js_str(cat, "id", catalog) : catalog, ex,
@@ -1560,6 +1601,15 @@ void sb_item_id(Item *it, const char *type, const char *id) {
   else
     copy_str(it->id, sizeof it->id, id);
 }
+/* a picture's address, or "" for what is none ("N/A", "null", "/poster.jpg"): the app's own choice then takes its place
+ */
+static const char *pic_addr(const cJSON *m, const char *key) {
+  const char *u = js_str(m, key, "");
+  const char *a = u + strspn(u, " \t\r\n"), *dot = strchr(a, '.'), *slash = strchr(a, '/');
+  return strchr(a, ':') || !strncmp(a, "//", 2) || (dot && slash && a < dot && dot < slash) /* (a host, no "http://") */
+             ? u
+             : "";
+}
 /* a title whose picture its addon calls wide or square (posterShape) */
 int sb_shape_crop(const Item *it, const char *shape) {
   return !it->video && !sb_is_channel(it) && shape && (!strcmp(shape, "landscape") || !strcmp(shape, "square"));
@@ -1570,9 +1620,9 @@ void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   sb_item_id(it, it->type, js_str(m, "id", js_str(m, "_id", "")));
   it->anime = lib_id_is_anime(it->type, it->id) || meta_is_anime(m);
   copy_str(it->name, sizeof it->name, js_str(m, "name", ""));
-  copy_str(it->poster, sizeof it->poster, js_str(m, "poster", ""));
-  copy_str(it->background, sizeof it->background, js_str(m, "background", ""));
-  copy_str(it->logo, sizeof it->logo, js_str(m, "logo", ""));
+  copy_str(it->poster, sizeof it->poster, pic_addr(m, "poster"));
+  copy_str(it->background, sizeof it->background, pic_addr(m, "background"));
+  copy_str(it->logo, sizeof it->logo, pic_addr(m, "logo"));
   copy_str(it->description, sizeof it->description, js_str(m, "description", ""));
   const char *ml = js_str(m, "metaLine", NULL);
   it->video = vid_kind(it->type, it->id, js_str(m, "posterShape", NULL));
@@ -1600,12 +1650,13 @@ void itemlist_clear(ItemList *l) {
     l->n = 0;
   }
 } /* a list that lives in its owner */
-static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) {
+static ItemList *list_from_part(const cJSON *metas, const char *type, int from, int max) {
   ItemList *l = calloc(1, sizeof *l);
   if (!l)
     return NULL;
   int n = cJSON_GetArraySize(metas);
   l->total = n;
+  n = n > from ? n - from : 0;
   if (n > max)
     n = max;
   l->items = calloc(n ? n : 1, sizeof(Item));
@@ -1613,6 +1664,10 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
     n = 0; /* no memory for the cards: an empty list, never a crash */
   const cJSON *m;
   cJSON_ArrayForEach(m, metas) {
+    if (from > 0) {
+      from--;
+      continue;
+    }
     if (l->n >= n)
       break;
     sb_fill_item(&l->items[l->n], m, type);
@@ -1621,13 +1676,35 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
   }
   return l;
 }
+static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) {
+  return list_from_part(metas, type, 0, max);
+}
 typedef struct {
   char url[ADDON_URL_MAX + 256], type[16], key[ADDON_URL_MAX + 270];
-  int n, nocache, noAnime;
+  int n, nocache, noAnime, brief; /* brief: the kept copy holds far fewer than are wanted now */
   void (*cb)(ItemList *, int, void *);
   void *ud;
   char *cachedJson;
 } CatReq;
+/* A catalogue that had titles now answers with none. Many addons do so for a moment when their own source fails, so it
+   is believed the second time, ten minutes later or more; until then the kept copy stays. n: the titles it has now */
+static int cat_emptied(const char *url, int n) {
+  char k[ADDON_URL_MAX + 270], cp[1200];
+  size_t len;
+  snprintf(k, sizeof k, "cae:%s", url);
+  unsigned char *t = cache_read(k, 0, &len);
+  int marked = t && *t == '1';
+  free(t);
+  if (n) {
+    if (marked)
+      cache_write(k, (const unsigned char *)"0", 1);
+    return 0;
+  }
+  if (marked)
+    return !cache_file(k, 600, cp, sizeof cp);
+  cache_write(k, (const unsigned char *)"1", 1);
+  return 0;
+}
 static void exclude_anime(ItemList *l) {
   int n = 0;
   for (int i = 0; i < l->n; i++)
@@ -1641,8 +1718,11 @@ static void cat_answer(const CatReq *r, ItemList *l, int cached) {
       r->cb(NULL, 0, r->ud);
     return;
   }
-  if (r->noAnime)
+  if (r->noAnime) {
+    int n = l->n;
     exclude_anime(l);
+    l->total -= n - l->n; /* (more than n: the answer had titles this list has no room for) */
+  }
   r->cb(l, cached, r->ud);
 }
 static int says_one(const char *s, const char *const *w, int n) { /* w lower-case; whole words */
@@ -1735,6 +1815,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cJSON_AddStringToObject(o, "logo", it->logo);
       cJSON_AddStringToObject(o, "description", it->description);
       cJSON_AddStringToObject(o, "metaLine", it->metaLine);
+      if (!i && l->total > l->n) /* (how many there were) */
+        cJSON_AddNumberToObject(o, "of", l->total);
       if (it->anime)
         cJSON_AddBoolToObject(o, "anime", 1);
       if (it->video || it->crop)
@@ -1744,7 +1826,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     char *txt = cJSON_PrintUnformatted(slim);
     cJSON_Delete(slim);
     int same = r->cachedJson && !strcmp(r->cachedJson, txt);
-    int fresh = r->cachedJson && cat_fresh(r->key, r->url);
+    int fresh = r->cachedJson && !r->brief && cat_fresh(r->key, r->url);
+    cat_emptied(r->url, l->n);
     if (!fresh && !lost)
       cache_write(r->key, (unsigned char *)txt, strlen(txt));
     {
@@ -1775,7 +1858,9 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
               : fresh ? "fresh copy shown"
                       : "new");
     free(txt);
-  } else if (!r->cachedJson) {
+  } else if (!r->cachedJson || (metas && cat_emptied(r->url, 0))) {
+    if (r->cachedJson)
+      cache_write(r->key, (const unsigned char *)"[]", 2);
     ItemList *l = calloc(1, sizeof *l);
     if (l && !(l->items = calloc(1, sizeof(Item)))) {
       free(l);
@@ -1789,8 +1874,49 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   free(r->cachedJson);
   free(r);
 }
+/* a streaming service's row (core/services.c): its titles come from TMDB, not from an address */
+typedef struct {
+  char type[16];
+  int noAnime, page;
+  void (*cb)(ItemList *, int, void *);
+  void *ud;
+} ServiceReq;
+static void on_service(const cJSON *metas, int counted, int more, void *ud) {
+  ServiceReq *r = ud;
+  if (r->page && !metas) { /* no answer: NULL, so that the row and the grid ask again, as for an addon */
+    r->cb(NULL, -1, r->ud);
+    free(r);
+    return;
+  }
+  ItemList *l = list_from_metas(metas, r->type, SERVICES_PAGE);
+  if (l) {
+    l->total = metas ? counted : -1; /* (with those left out: the next page starts after them) */
+    if (r->noAnime)
+      exclude_anime(l);
+  }
+  r->cb(l, r->page ? more : 0, r->ud);
+  free(r);
+}
+static void service_rows(const char *url, const char *type, int noAnime, int page, void (*cb)(ItemList *, int, void *),
+                         void *ud) {
+  ServiceReq *r = calloc(1, sizeof *r);
+  if (!r) {
+    cb(NULL, page ? -1 : 0, ud);
+    return;
+  }
+  copy_str(r->type, sizeof r->type, type);
+  r->noAnime = noAnime;
+  r->page = page;
+  r->cb = cb;
+  r->ud = ud;
+  services_catalog(url, on_service, r);
+}
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
+  if (services_is(url)) {
+    service_rows(url, type, noAnime, 0, cb, ud);
+    return;
+  }
   if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
     iptv_catalog(url, 0, n, 1, cb, ud);
     return;
@@ -1819,6 +1945,10 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
         itemlist_free(kept);
         free(t);
       } else if (kept) {
+        int of = (int)js_num(cJSON_GetArrayItem(c, 0), "of", 0), has = cJSON_GetArraySize(c);
+        if (of > kept->total)
+          kept->total = of;
+        r->brief = of > has && has * 2 < n;
         r->cachedJson = (char *)t;
         cat_answer(r, kept, 1);
       } else /* no memory for the kept copy: the request goes out as if there were none */
@@ -1828,7 +1958,7 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
     cJSON_Delete(c);
   }
   /* a fresh copy is the answer: no request (on_catalog would neither show nor keep a newer one) */
-  if (r->cachedJson && cat_fresh(r->key, url)) {
+  if (r->cachedJson && !r->brief && cat_fresh(r->key, url)) {
     free(r->cachedJson);
     free(r);
     return;
@@ -1846,6 +1976,10 @@ void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb
    net_cancel */
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, void (*cb)(ItemList *, int, void *),
                            void *ud) {
+  if (services_is(url)) {
+    service_rows(url, type, 0, 0, cb, ud);
+    return 0;
+  }
   CatReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
@@ -1857,7 +1991,8 @@ unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, voi
   r->nocache = 1;
   r->cb = cb;
   r->ud = ud;
-  int ms = vid_type(type) ? 25000 : 10000; /* (a video addon looks each search up on the site: 3-15 s) */
+  /* a video addon looks each search up on the site: 3-15 s; a whole catalogue (See All) has the time its row has */
+  int ms = vid_type(type) || n >= 1000 ? 25000 : 10000;
   return bg ? net_get_bg(url, ms, on_catalog, r) : net_get_timeout(url, ms, on_catalog, r);
 }
 void sb_catalog(const CatalogDef *d, void (*cb)(ItemList *, int, void *), void *ud) {
@@ -1866,7 +2001,7 @@ void sb_catalog(const CatalogDef *d, void (*cb)(ItemList *, int, void *), void *
 /* a further page: the extra the catalog is shown with, and skip */
 typedef struct {
   char type[16];
-  int noAnime;
+  int noAnime, from;
   void (*cb)(ItemList *, int, void *);
   void *ud;
 } PageReq;
@@ -1880,7 +2015,7 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   if (st == 200 && !j)
     fprintf(stderr, "[addon] a catalog page that is not JSON\n");
   /* (a login page of the network, a page cut short: no answer, and asked again; never the end of the list) */
-  ItemList *l = j || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
+  ItemList *l = j || st == 404 ? list_from_part(metas, r->type, r->from, SB_PAGE_ITEMS) : NULL;
   if (l && r->noAnime)
     exclude_anime(l);
   r->cb(l, more, r->ud);
@@ -1888,6 +2023,9 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   free(r);
 }
 void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, void *), void *ud) {
+  sb_catalog_part(d, skip, 0, cb, ud);
+}
+void sb_catalog_part(const CatalogDef *d, int skip, int from, void (*cb)(ItemList *, int, void *), void *ud) {
   if (iptv_is_def(d->path)) {
     iptv_catalog(d->path, skip, 100, 0, cb, ud);
     return;
@@ -1897,7 +2035,14 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   snprintf(sk, sizeof sk, "%d", skip);
   addon_extra_add(ex, sizeof ex, "skip", sk);
   snprintf(t, sizeof t, "/%s.json", ex);
-  addon_join(url, sizeof url, d->path, t);
+  if (skip || d->skip)
+    addon_join(url, sizeof url, d->path, t);
+  else
+    copy_str(url, sizeof url, d->url);
+  if (services_is(url)) {
+    service_rows(url, d->type, d->noAnime, 1, cb, ud);
+    return;
+  }
   PageReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, -1, ud);
@@ -1905,6 +2050,7 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   }
   copy_str(r->type, sizeof r->type, d->type);
   r->noAnime = d->noAnime;
+  r->from = from;
   r->cb = cb;
   r->ud = ud;
   net_get(url, on_page, r);
@@ -2733,6 +2879,15 @@ unsigned lib_version(void) {
 unsigned sb_meta_version(void) {
   return metaVer;
 }
+int sb_meta_newer(unsigned since, const char *type, const char **ids, int max) {
+  size_t tl = strlen(type);
+  int n = 0;
+  for (int i = 0; i < 40 && n < max; i++)
+    if (metaMem[i].meta && (int)(metaMem[i].rev - since) > 0 && !strncmp(metaMem[i].key, type, tl) &&
+        metaMem[i].key[tl] == '_')
+      ids[n++] = metaMem[i].key + tl + 1;
+  return n;
+}
 static void push_item(cJSON *it) {
   if (iptv_is_id(js_str(it, "_id", "")))
     return; /* a channel of the viewer's own playlist: kept on this device, never sent to an account */
@@ -2756,17 +2911,61 @@ static void push_item(cJSON *it) {
 }
 /* the time of a change: now, but always after the item's last one. The newest change wins between devices, so with this
    device's clock behind the one that wrote last, what was watched here would be thrown away at the next sync. (Nuvio's
-   sync compares with this device's own clock instead) */
+   sync goes by nvAt instead) */
 static void next_mtime(const cJSON *it, char *out, size_t cap) {
   time_t now = time(NULL);
   double was = acct_is_nuvio() ? 0 : tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) / 1000;
   iso_at(out, cap, was >= (double)now && was < 32503680000.0 /* the year 3000 */ ? (time_t)was + 1 : now);
+}
+/* Nuvio's sync asks what changed here since the last one. The clock alone cannot say: it may have been ahead at that
+   sync and put right since, and then nothing done here would count for as long as it was ahead */
+double lib_change_ms(void) {
+  static double top;
+  double now = (double)time(NULL) * 1000, last = atof(store_get("nvLastSync", "0"));
+  if (last > top)
+    top = last;
+  top = now > top ? now : top + 1;
+  return top;
+}
+static void stamp_num(cJSON *o, const char *k, double v) {
+  cJSON_DeleteItemFromObjectCaseSensitive(o, k);
+  cJSON_AddNumberToObject(o, k, v);
+}
+/* A mark set (or taken off) here by the viewer or the player: state.nvMine, "S:E" or "film" to when, below 0 when taken
+   off. Only what is noted here is ever taken off the account: a mark that is merely missing here may be one that has
+   not arrived yet */
+static void mark_mine(cJSON *s, const char *key, int on) {
+  if (!acct_is_nuvio())
+    return;
+  cJSON *m = cJSON_GetObjectItemCaseSensitive(s, "nvMine");
+  if (!m)
+    m = cJSON_AddObjectToObject(s, "nvMine");
+  double at = lib_change_ms();
+  stamp_num(m, key, on ? at : -at);
+}
+/* The date of what is watched here. Between a Nuvio account's devices the later one wins, so with this device's clock
+   behind the one that wrote last, it goes just after that one: 2 seconds, as rows less than one apart count as the
+   same and this date holds whole seconds only */
+static void set_watched_now(cJSON *s) {
+  char iso[40];
+  time_t now = time(NULL);
+  if (acct_is_nuvio()) {
+    double was = tms(cJSON_GetObjectItemCaseSensitive(s, "lastWatched")) / 1000;
+    if (was + 2 > (double)now && was < 32503680000.0 /* the year 3000 */)
+      now = (time_t)was + 2;
+    stamp_num(s, "nvPlayed", lib_change_ms());
+  }
+  iso_at(iso, sizeof iso, now);
+  cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
+  cJSON_AddStringToObject(s, "lastWatched", iso);
 }
 static void lib_store(cJSON *it, int push, int lazy) {
   char iso[40];
   next_mtime(it, iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime");
   cJSON_AddStringToObject(it, "_mtime", iso);
+  if (acct_is_nuvio())
+    stamp_num(it, "nvAt", lib_change_ms());
   libVer++;
   if (lazy)
     store_touch_lazy();
@@ -2850,6 +3049,8 @@ int lib_toggle(const Item *it) {
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
+    if (acct_is_nuvio()) /* (a note of its own: playing it before the next sync must not undo this) */
+      stamp_num(l, "nvSaved", -lib_change_ms());
     lib_save(l);
     return 1;
   } /* removing leaves temp as it was */
@@ -2860,6 +3061,8 @@ int lib_toggle(const Item *it) {
   set_str(l, "_ctime", added);
   set_bool(l, "removed", 0);
   set_bool(l, "temp", 0);
+  if (acct_is_nuvio())
+    stamp_num(l, "nvSaved", lib_change_ms());
   /* what the title page knows wins over what the item had */
   char yr[32];
   meta_year(it, yr, sizeof yr);
@@ -2883,9 +3086,9 @@ static void item_from_lib(Item *out, const cJSON *l) {
   copy_str(out->type, sizeof out->type, js_str(l, "type", "movie"));
   sb_item_id(out, out->type, js_str(l, "_id", ""));
   copy_str(out->name, sizeof out->name, js_str(l, "name", ""));
-  copy_str(out->poster, sizeof out->poster, js_str(l, "poster", ""));
-  copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
-  copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
+  copy_str(out->poster, sizeof out->poster, pic_addr(l, "poster"));
+  copy_str(out->background, sizeof out->background, pic_addr(l, "background"));
+  copy_str(out->logo, sizeof out->logo, pic_addr(l, "logo"));
   out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
   out->crop = sb_shape_crop(out, js_str(l, "posterShape", NULL));
   const char *vid = lib_vid(l);
@@ -3033,12 +3236,15 @@ int sb_video_unreleased(const cJSON *v) {
    Reading lists (the watched mapping and the search for the episode, see upnext.h) is done in steps of counted work
    against UP_WORK per build, whatever the number of titles; a title the budget runs out on keeps its cursors (up to
    eight titles, dropped when the library or that title's list changes) and carries on in the next build, asked for by
-   the same notice. A list older than six hours is asked for again (and read as it is meanwhile), once per half hour
-   per title at most. */
+   the same notice. The titles a build could not ask for wait in line (upWait): each answer is read as it comes and the
+   next one in the line is asked for, without a build of the row (a walk of the whole library) in between. What came
+   shows every UP_SHOW_MS meanwhile, and at once when the line is empty. A list older than six hours is asked for again
+   (and read as it is meanwhile), once per half hour per title at most. */
 #define UP_WORK 200000
 #define UP_ASKED 256
 #define UP_ASK_GAP 600
 #define UP_REFRESH_GAP 1800
+#define UP_SHOW_MS 300
 #define UP_SILENT_GAP 30 /* no addon answered (no network yet): then 60, 120 ... UP_ASK_GAP */
 static struct {
   char id[64], cur[80], next[80];
@@ -3057,11 +3263,24 @@ static long upWork; /* list reading left for this build, in the units of sb_next
 static int upBudget; /* asks left for this build */
 static int upGot, upMore; /* a list came in; a title was left waiting */
 static int upSync; /* the ask being made answered on the spot */
+static char upWait[UP_ASKED][64]; /* the titles the last build left waiting for their list, newest first */
+static int upWaitN, upWaitAt;
+static Uint32 upShownAt;
+static int next_episode(const cJSON *l, CwPick *pick);
 static void up_settle(void) {
-  if (upPending || !(upGot || upMore))
+  if (upPending ? !upGot || SDL_GetTicks() - upShownAt < UP_SHOW_MS : !(upGot || upMore))
     return;
   upGot = upMore = 0;
+  upShownAt = SDL_GetTicks();
   app_cw_stale();
+}
+static void up_read(const char *id) { /* the title's next episode is found (and kept), or its list asked for */
+  const cJSON *l = lib_get(id);
+  CwPick pick;
+  upBudget = 1;
+  upWork = UP_WORK;
+  if (l)
+    next_episode(l, &pick);
 }
 static time_t cwDue; /* when a countdown of the rows built last changes, its episode airs, or a list nobody answered is
                         asked for again; 0: none */
@@ -3078,12 +3297,17 @@ static void on_up_meta(cJSON *m, void *ud) {
     if (!cwDue || now + wait < cwDue)
       cwDue = now + wait; /* (the rows are built again then, which asks) */
   }
-  if (m && js_arr(m, "videos"))
+  int got = m && js_arr(m, "videos");
+  if (got)
     upGot = 1;
   if (upSync) {
     upBudget++;
     return;
   }
+  if (got)
+    up_read(upAsked[at].id);
+  while (upPending < 2 && upWaitAt < upWaitN)
+    up_read(upWait[upWaitAt++]);
   up_settle();
 }
 static void up_ask(const char *id, time_t gap) {
@@ -3103,6 +3327,8 @@ static void up_ask(const char *id, time_t gap) {
   }
   if (upBudget <= 0 || upPending >= 2) {
     upMore = 1;
+    if (upWaitN < UP_ASKED)
+      copy_str(upWait[upWaitN++], sizeof upWait[0], id);
     return;
   }
   if (strcmp(upAsked[at].id, id))
@@ -3231,6 +3457,7 @@ int lib_cw_items_k(ItemList *out, int kind) {
   int kept = 0;
   upBudget = 2;
   upWork = UP_WORK;
+  upWaitN = upWaitAt = 0;
   time_t now = time(NULL);
   for (int i = 0; i < n; i++) {
     if (picks[i].up && !next_episode(picks[i].item, &picks[i]))
@@ -3410,8 +3637,6 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
         cJSON_AddStringToObject(l, k[i], v[i]);
       }
   }
-  char iso[40];
-  now_iso(iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
   cJSON_AddNumberToObject(s, "timeOffset", whole_ms(to));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "duration");
@@ -3420,8 +3645,7 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   char *longVid = vid ? addon_id_full(vid) : NULL;
   cJSON_AddStringToObject(s, "video_id", longVid ? longVid : vid ? vid : "");
   free(longVid);
-  cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
-  cJSON_AddStringToObject(s, "lastWatched", iso);
+  set_watched_now(s);
   cJSON *dismissed = store_node("cwDismissed");
   const char *key = js_str(l, "_id", id);
   if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, key)) {
@@ -3477,9 +3701,9 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
       flags[k] = on;
     k++;
   }
-  free(ids);
   cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
   if (!ep_encode(s, videos, flags)) {
+    free(ids);
     free(flags);
     return;
   }
@@ -3506,19 +3730,24 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
             at = i;
           i++;
         }
+        const char *vid = js_str(v2, "id", "");
+        int named = bsearch(&vid, ids, (size_t)n, sizeof *ids, cmp_idp) != NULL;
         if (flags[k2] && at < 0 && se->valuedouble > 0) /* (a special is never added, as before; one synced in can go) */
           cJSON_AddItemToArray(ne, cJSON_CreateString(key));
-        else if (!flags[k2] && at >= 0)
+        else if (!flags[k2] && at >= 0) {
           cJSON_DeleteItemFromArray(ne, at);
+          if (named)
+            mark_mine(s, key, 0);
+        }
+        if (on && named && (at >= 0 || se->valuedouble > 0))
+          mark_mine(s, key, 1);
       }
       k2++;
     }
   }
+  free(ids);
   if (on) {
-    char iso[40];
-    now_iso(iso, sizeof iso);
-    cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
-    cJSON_AddStringToObject(s, "lastWatched", iso);
+    set_watched_now(s);
     const char *cur = js_str(s, "video_id", "");
     for (int i = 0; i < n; i++)
       if (!strcmp(epIds[i], cur)) {
@@ -3535,15 +3764,15 @@ void lib_set_movie_watched(cJSON *lit, int on) {
     return;
   if (on) {
     double tw = js_num(s, "timesWatched", 0) + 1;
-    char iso[40];
-    now_iso(iso, sizeof iso);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
     cJSON_AddNumberToObject(s, "timesWatched", tw);
-    cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
-    cJSON_AddStringToObject(s, "lastWatched", iso);
+    mark_mine(s, "film", 1);
+    set_watched_now(s);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
     cJSON_AddNumberToObject(s, "timeOffset", 0);
   } else {
+    if (js_num(s, "timesWatched", 0) > 0)
+      mark_mine(s, "film", 0);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
     cJSON_AddNumberToObject(s, "timesWatched", 0);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "flaggedWatched");
@@ -3687,6 +3916,7 @@ typedef struct {
   unsigned stamp; /* the library item's _mtime, hashed: a change to that title (or another profile's copy) ends it */
   unsigned char on, caught;
   long long nextAir; /* the next episode's release (0: none known): past it, the kept answer no longer holds */
+  double at; /* app_now() when the list was read */
 } SKeep;
 static SKeep sKeep[2048];
 /* what the watched answer rests on, hashed: the item's _mtime and its watched marks (a Nuvio sync changes "nvEps"
@@ -3802,6 +4032,7 @@ static WMemo *lib_item_memo_at(const Item *it, const cJSON *node, int known) {
     kp->on = (unsigned char)on;
     kp->caught = (unsigned char)caught;
     kp->nextAir = nextAir;
+    kp->at = app_now();
   }
   w->lv = libVer;
   w->mv = metaVer;
@@ -3820,6 +4051,16 @@ int lib_node_watched(const cJSON *l, const Item *it, int *caught) {
   *caught = w->caught;
   return w->on;
 }
+int lib_series_known(const cJSON *l) {
+  const cJSON *s = js_obj(l, "state");
+  if (!s || (!js_str(s, "watched", "")[0] && !cJSON_GetArraySize(js_arr(s, "watchedEpisodes")) &&
+             !cJSON_GetArraySize(js_arr(s, "nvEps"))))
+    return 1; /* (lib_series_watched: no episode of it seen, whatever its list says) */
+  const char *id = js_str(l, "_id", "");
+  const SKeep *k = skeep_at(id);
+  return !strcmp(k->id, id) && k->stamp == lib_stamp(l) && (!k->nextAir || (long long)time(NULL) < k->nextAir) &&
+         app_now() - k->at < META_REFRESH_S;
+}
 int lib_item_caught_up(const Item *it) {
   return lib_item_memo(it)->caught;
 }
@@ -3832,6 +4073,8 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
   if (!on) { /* unwatched: an older whole-title mark (a phone's Watched once set it as for a film) goes too */
     cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
     if (s) {
+      if (js_num(s, "timesWatched", 0) > 0)
+        mark_mine(s, "film", 0);
       cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
       cJSON_AddNumberToObject(s, "timesWatched", 0);
       cJSON_DeleteItemFromObjectCaseSensitive(s, "flaggedWatched");
@@ -3912,6 +4155,50 @@ static const cJSON *videos_cached(const char *id, cJSON **own) {
   const cJSON *mo = js_obj(*own, "meta");
   return js_arr(mo ? mo : *own, "videos");
 }
+double lib_watched_at(const cJSON *lit) {
+  return tms(cJSON_GetObjectItemCaseSensitive(js_obj(lit, "state"), "lastWatched"));
+}
+static void list_add(cJSON *s, const char *k, const char *what) { /* once */
+  cJSON *l = cJSON_GetObjectItemCaseSensitive(s, k), *e;
+  if (!cJSON_IsArray(l)) {
+    cJSON_DeleteItemFromObjectCaseSensitive(s, k);
+    l = cJSON_AddArrayToObject(s, k);
+  }
+  cJSON_ArrayForEach(e, l)
+    if (cJSON_IsString(e) && !strcmp(e->valuestring, what))
+      return;
+  cJSON_AddItemToArray(l, cJSON_CreateString(what));
+}
+/* The account's marks are bits in the order of the show's list of episodes: the copy on disk will do, however old.
+   Without one the episode is noted by its id, as older builds did: it shows as watched here, and the first sync that
+   finds the list puts it among the bits (lib_migrate_legacy). Nuvio's rows have the numbers. */
+void lib_set_ep_watched(cJSON *lit, const char *vid, int season, int episode) {
+  cJSON *own, *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
+  const cJSON *videos = videos_cached(js_str(lit, "_id", ""), &own), *v;
+  cJSON_ArrayForEach(v, videos)
+    if (!strcmp(js_str(v, "id", ""), vid)) {
+      lib_set_eps_watched(lit, videos, &vid, 1, 1);
+      cJSON_Delete(own);
+      return;
+    }
+  cJSON_Delete(own);
+  if (!s)
+    return;
+  if (acct_is_nuvio() && season > 0 && episode > 0) {
+    char key[24];
+    snprintf(key, sizeof key, "%d:%d", season, episode);
+    list_add(s, "nvEps", key);
+  } else
+    list_add(s, "watchedEpisodes", vid);
+  char iso[40];
+  now_iso(iso, sizeof iso);
+  set_str(s, "lastWatched", iso);
+  if (!strcmp(js_str(s, "video_id", ""), vid)) {
+    cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
+    cJSON_AddNumberToObject(s, "timeOffset", 0);
+  }
+  lib_save(lit);
+}
 /* times with a fraction (every title played with an older build): made whole, and dated just after the title's last
    change, so the next sync sends it and a newer one from another device still wins */
 static int lib_whole_times(cJSON *it, cJSON *s) {
@@ -3978,6 +4265,7 @@ static int lib_migrate_legacy(void) {
       if (mine && !(js_num(s, "timesWatched", 0) > 0)) {
         cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
         cJSON_AddNumberToObject(s, "timesWatched", 1);
+        mark_mine(s, "film", 1);
       }
     }
     cJSON_DeleteItemFromObjectCaseSensitive(s, "watchedEpisodes");
@@ -4273,7 +4561,9 @@ int sb_stream_subs(const Stream *s, SubEntry **out) {
     }
   return 0;
 }
-static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent": "x"} -> "User-Agent: x\n" */
+/* {"User-Agent": "x"} -> "User-Agent: x\n". One that does not fit is left out, and said: the stream will likely be
+   refused, and nothing else would tell why */
+static void hdr_lines(const cJSON *o, char *out, size_t cap, const char *addon) {
   out[0] = 0;
   size_t l = 0;
   const cJSON *h;
@@ -4283,8 +4573,13 @@ static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent":
         continue; /* no header smuggling */
       int k = snprintf(out + l, cap - l, "%s: %s\n", h->string, h->valuestring);
       if (k < 0 || (size_t)k >= cap - l) {
+        static time_t said; /* (an answer may hold hundreds of such streams) */
         out[l] = 0;
-        break;
+        if (time(NULL) - said >= 5)
+          fprintf(stderr, "[streams] %s: the header \"%.40s\" (%d bytes) does not fit in the %d kept, left out\n",
+                  addon, h->string, k, (int)cap);
+        said = time(NULL);
+        continue;
       }
       l += (size_t)k;
     }
@@ -4429,8 +4724,8 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
   const cJSON *ph = js_obj(bh, "proxyHeaders");
   if (sb_stream_is_debrid_link(o)) {
-    hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs);
-    hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs);
+    hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs, addon);
+    hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs, addon);
   }
   const cJSON *subs = js_arr(s, "subtitles");
   o->nsubs = subs ? cJSON_GetArraySize(subs) : 0;

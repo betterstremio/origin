@@ -6,6 +6,7 @@
 #include "screens/player.h"
 #include "screens/detail.h"
 #include "screens/faces.h"
+#include "screens/profiles.h"
 #include "screens/similar.h"
 #include "core/form.h"
 #include "platform/plat.h"
@@ -57,6 +58,8 @@ static struct {
   const cJSON *const *vids;
   int nvids;
   Scroller page, seasons;
+  float placeW, placePart; /* the window's width when last drawn, and how much of the episode under the bar is gone */
+  int placeEp; /* that episode, -1: the page is not down to them */
   int descOpen, locDone, failed;
   char epOpen[128]; /* the episode whose whole story is shown */
   int epTurn; /* the episode whose story is to open or close, counted from 1 */
@@ -336,12 +339,18 @@ static void queue_season_act(int a, int b) {
 static const cJSON *resume_state(void) { /* a live channel has nothing to resume */
   return is_tv() ? NULL : js_obj(lib_get(ID()), "state");
 }
+static const Download *ready(const char *vid) { /* its file is here */
+  return kids_active() ? NULL : downloads_ready(ID(), vid);
+}
 static void play_vid(const char *vid) {
   const cJSON *v = is_series() ? video_of(vid) : NULL;
   if (v && unreleased(v)) {
     toast(T("This episode has not aired yet"), 2200, NULL);
     return;
   }
+  const Download *file = ready(vid); /* (another source: Streams, or a long press on the episode) */
+  if (file && player_play_download(file->key))
+    return;
   const cJSON *st = resume_state();
   Stream r;
   if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
@@ -600,6 +609,7 @@ static void enter(const void *pp) {
   memset(&D.tw, 0, sizeof D.tw);
   D.seasonDownload = D.unwatchedOnly = D.downloadQuality = 0;
   scroller_set(&D.page, 0);
+  D.placeW = 0;
   scroller_set(&D.seasons, 0);
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   if (D.p.openStreams) {
@@ -709,22 +719,28 @@ static float facts_draw(float y) {
       x = CL;
       y += 30;
     }
-    imdb_chip(ir, x, y);
+    x += imdb_chip(ir, x, y) + 8;
   }
-  return y + (*yr || *rt || *ir ? 32 : 0);
+  int here = !is_series() && ready(film_vid());
+  if (here) {
+    float w = 24 + text_width(T("Downloaded"), PH_TX_SMALL, 700, 0) + 16;
+    if (x + w > x1 && x > CL) {
+      x = CL;
+      y += 30;
+    }
+    gfx_rrect(x, y, w, 24, 6, WHITE_A(28));
+    icon_draw("ph_download", x + 7, y + 4, 16, PH_TXT);
+    text_draw(T("Downloaded"), x + 28, y + 12 - text_line_height(PH_TX_SMALL) / 2.0f, PH_TX_SMALL, 700, PH_TXT, 0, 0,
+              ALIGN_LEFT);
+  }
+  return y + (*yr || *rt || *ir || here ? 32 : 0);
 }
 /* a labelled action: its icon above its name, the whole tile 56 dp high */
 static void action_tile(const char *icon, const char *label, float x, float y, float w, int on, HitFn act) {
   int pr = touch_pressed(NULL, act, 0, 0);
   gfx_rrect(x, y, w, 56, 12, on ? WHITE_A(46) : pr ? WHITE_A(60) : WHITE_A(26));
   icon_draw(icon, x + w / 2 - 11, y + 8, 22, pr ? WHITE_A(150) : PH_TXT);
-  /* the name keeps its size when it fits; when it does not (four tiles on a narrow phone, "Up to date" in a long
-     language) it shrinks, down to 9 dp, before it is cut with an ellipsis */
-  int px = PH_TX_SMALL - 1;
-  while (px > 9 && text_width(label, px, 600, 0) > w - 8)
-    px--;
-  text_draw(label, x + w / 2, y + 36 + (PH_TX_SMALL - 1 - px) / 2, px, 600, pr ? WHITE_A(150) : PH_TXT2, 0, w - 8,
-            ALIGN_CENTER);
+  phone_icon_name(label, x + w / 2, y + 36, w - 4, PH_TX_SMALL - 1, 600, pr ? WHITE_A(150) : PH_TXT2);
   hit_act(x, y, w, 56, act, 0, 0);
 }
 static float episodes_draw(float y, float bottom) {
@@ -767,7 +783,8 @@ static float episodes_draw(float y, float bottom) {
     y += 34;
   }
   Season *s = &D.s[D.si];
-  if (downloads_enabled() && s->neps && strcmp(D.p.it.type, "channel")) {
+  if (downloads_enabled() && s->neps && strcmp(D.p.it.type, "channel") &&
+      downloads_ready_season(ID(), s->n) < s->neps) {
     float w = CW;
     float actionWidth = phone_is_tablet() && w > 320 ? 320 : w;
     phone_button(T(D.seasonDownload ? "Cancel season download" : "Download season"), NULL, CL, y, actionWidth, 44, 0,
@@ -790,6 +807,15 @@ static float episodes_draw(float y, float bottom) {
   }
   float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  /* the window has another width (a tablet turned): the episodes have another height, and the one under the bar stays
+     there. Not on the player's canvas, as in scroller_limits */
+  float line = phone_top_inset() + PH_TOPBAR, turnTo = -1;
+  int real = gfx_touch_dp() > 0, turned = real && D.placeW > 0 && fabsf(D.placeW - SB_W) > 0.5f, was = D.placeEp;
+  if (real) {
+    D.placeW = SB_W;
+    if (!turned)
+      D.placeEp = -1;
+  }
   if (D.epTurn)
     y = ep_turn(s, y, th, phone_top_inset() + PH_TOPBAR + 8);
   for (int e = 0; e < s->neps; e++) {
@@ -797,6 +823,12 @@ static float episodes_draw(float y, float bottom) {
     const char *ov = ep_words(v);
     int open = *ov && !strcmp(D.epOpen, js_str(v, "id", ""));
     float rowH = ep_row_h(v, th), ovH = rowH - th - 24;
+    if (turned && e == was)
+      turnTo = y + D.page.off + D.placePart * rowH - line;
+    else if (real && !turned && D.placeEp < 0 && y <= line && y + rowH > line) {
+      D.placeEp = e;
+      D.placePart = (line - y) / rowH;
+    }
     if (y + rowH > 0 && y < bottom) {
       int pr = touch_pressed(NULL, ep_tap, D.si, e);
       if (pr)
@@ -828,6 +860,10 @@ static float episodes_draw(float y, float bottom) {
         gfx_circle(CL + tw - 12, y + 12, 9, BLACK_A(170));
         icon_draw("check", CL + tw - 19, y + 5, 14, WHITE_A(240));
       }
+      if (ready(js_str(v, "id", ""))) {
+        gfx_circle(CL + 12, y + 12, 9, BLACK_A(170));
+        icon_draw("ph_download", CL + 5, y + 5, 14, WHITE_A(240));
+      }
       char t[300];
       int num = (int)js_num(v, "episode", js_num(v, "number", e + 1));
       snprintf(t, sizeof t, "%d. %s", num, js_str(v, "name", js_str(v, "title", "")));
@@ -851,6 +887,8 @@ static float episodes_draw(float y, float bottom) {
     }
     y += rowH;
   }
+  if (turnTo >= 0)
+    scroller_set(&D.page, turnTo);
   return y;
 }
 /* a channel has no backdrop: its tile, as the rows draw it (logo on the plate, the name in the band) */

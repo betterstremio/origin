@@ -18,9 +18,15 @@ int main(void) {
   memset(half, 128, sizeof half);
   /* red over all of 0..2, 0..2; blue at half from 1, 1 on; one that begins outside, and one that ends outside */
   ASS_Image out = { .w = 3, .h = 3, .stride = 5, .bitmap = full, .color = 0x00FF0000, .dst_x = 6, .dst_y = 2 };
-  ASS_Image in = { .w = 3, .h = 3, .stride = 5, .bitmap = full, .color = 0x00FF0080, .dst_x = -2, .dst_y = -2, .next = &out };
-  ASS_Image blue = { .w = 3, .h = 3, .stride = 5, .bitmap = half, .color = 0x0000FF00, .dst_x = 1, .dst_y = 1, .next = &in };
-  ASS_Image red = { .w = 3, .h = 3, .stride = 5, .bitmap = full, .color = 0xFF000000, .dst_x = 0, .dst_y = 0, .next = &blue };
+  ASS_Image in = {
+    .w = 3, .h = 3, .stride = 5, .bitmap = full, .color = 0x00FF0080, .dst_x = -2, .dst_y = -2, .next = &out
+  };
+  ASS_Image blue = {
+    .w = 3, .h = 3, .stride = 5, .bitmap = half, .color = 0x0000FF00, .dst_x = 1, .dst_y = 1, .next = &in
+  };
+  ASS_Image red = {
+    .w = 3, .h = 3, .stride = 5, .bitmap = full, .color = 0xFF000000, .dst_x = 0, .dst_y = 0, .next = &blue
+  };
   unsigned char *p = assflat(&red, W, H);
   if (!p)
     return 1;

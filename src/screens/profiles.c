@@ -43,6 +43,7 @@
 #define NAME_LETTERS 20
 static struct {
   int open, was, mode, idx, pinMode, addMode, pad, busy;
+  int onId, onIdx; /* whose tile the highlight was on at the last frame (0: Add profile), and where; -1: not yet */
   int direct, setPin, rename; /* opened straight on the add form, or on the pad that chooses the PIN (Settings) */
   char addName[sizeof((NvProfile *)0)->name];
   Osk osk;
@@ -80,7 +81,7 @@ static void leave_for(int index) {
     login_profile_go(index);
     return;
   }
-  if (index == prof_current())
+  if (index == prof_current() && !nv_profile_gone())
     return; /* the one already behind */
   if (!prof_kept(index)) {
     static char arg[32];
@@ -150,6 +151,7 @@ static void on_added(int ok, const char *err, void *ud) {
   for (int i = 0; i < prof_count() && i < MAXP; i++)
     if (prof_get(i, &p) && !strcasecmp(p.name, P.addName))
       P.idx = i;
+  P.onIdx = -1;
 }
 static void add_open(void) {
   P.addMode = 1;
@@ -178,6 +180,12 @@ static void add_submit(void) {
     close_now();
     return;
   }
+  NvProfile p;
+  for (int i = 0; i < prof_count(); i++)
+    if (prof_get(i, &p) && !strcasecmp(p.name, P.addName)) {
+      snprintf(P.err, sizeof P.err, "%s", T("Another profile has that name"));
+      return;
+    }
   P.busy = 1;
   prof_add(P.addName, on_added, NULL);
 }
@@ -258,7 +266,8 @@ static int current_locked(void) {
   return 0;
 }
 int profiles_back_leaves(void) {
-  return P.open && app_splash_done && !P.addMode && !P.pinMode && P.mode == PF_START && current_locked();
+  return P.open && app_splash_done && !P.addMode && !P.pinMode && P.mode == PF_START &&
+         (current_locked() || nv_profile_gone());
 }
 static int key(int k) {
   if (!P.open || (P.mode == PF_START && !app_splash_done))
@@ -348,8 +357,31 @@ static int key(int k) {
   }
   return 1;
 }
+/* the list is read again while the page is up: the highlight stays on its person, not on a number. A person who is gone
+   from it leaves it to the one in use */
+static void idx_keep(void) {
+  NvProfile p;
+  int n = prof_count() < MAXP ? prof_count() : MAXP, id = P.idx < n && prof_get(P.idx, &p) ? p.index : 0;
+  if (P.onIdx == P.idx && id != P.onId) {
+    int at = P.onId ? -1 : n;
+    for (int i = 0; i < n && at < 0; i++)
+      if (prof_get(i, &p) && p.index == P.onId)
+        at = i;
+    for (int i = 0; i < n && at < 0; i++)
+      if (prof_get(i, &p) && p.index == prof_current())
+        at = i;
+    P.idx = at < 0 ? 0 : at;
+  }
+  int last = tile_count() - 1;
+  if (P.idx > last)
+    P.idx = last > 0 ? last : 0;
+  P.onId = P.idx < n && prof_get(P.idx, &p) ? p.index : 0;
+  P.onIdx = P.idx;
+}
 static void tick(float dt) {
   osk_tick(&P.osk, dt);
+  if (P.open)
+    idx_keep();
   float a = dt * 14 > 1 ? 1 : dt * 14;
   for (int i = 0; i < MAXP; i++)
     P.foc[i] += ((i == P.idx && !P.pinMode ? 1.0f : 0.0f) - P.foc[i]) * a;
@@ -652,6 +684,7 @@ void profiles_open(int mode) {
   P.busy = 0;
   P.err[0] = 0;
   P.idx = 0;
+  P.onIdx = -1;
   P.at = app_now();
   NvProfile p;
   for (int i = 0; i < prof_count() && i < MAXP; i++)

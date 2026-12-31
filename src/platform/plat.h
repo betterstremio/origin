@@ -16,6 +16,11 @@ const char *plat_data_dir(void);
 #ifdef __ANDROID__
 int plat_download_network(int wifiOnly);
 int plat_download_status(int progress, int visible);
+int plat_mobile_data(void); /* the internet comes over the phone's own data now */
+#else
+static inline int plat_mobile_data(void) {
+  return 0;
+}
 #endif
 /* the window size to ask for; fullscreen on TVs */
 void plat_window_size(int *w, int *h, Uint32 *flags);

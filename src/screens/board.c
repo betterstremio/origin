@@ -101,13 +101,15 @@ typedef struct {
   int pfOpen; /* pfOpen: col + 1 when the open card's wide pictures around it were last asked for */
   /* a catalog that pages: where its next page starts (the items its addon sent so far), one page asked at a time */
   CatalogDef def;
+  int pageFrom; /* how far into that page the row is (one sent in one piece can be thousands long) */
   int page1; /* how many titles its first page brought: the ones after them came with further pages */
   int hasDef, skipAt, more, paging,
       asked; /* asked: a Shows / Movies row whose catalogue has been asked (near the focus only) */
   int resolved; /* its catalogue request answered, including an empty or failed result */
   int lazyHome;
   uintptr_t homeRequest;
-  double pageAt;
+  double pageAt, failAt; /* failAt: when its addon was seen to give no answer; tries: how often it was asked again */
+  int tries;
   /* a collection's row: tiles, not titles (no Item, so no details, trailer or hold menu come near them) */
   const ColFolder *tiles;
   int ntiles;
@@ -139,7 +141,7 @@ typedef struct {
   int other; /* its rows are another account's or profile's: none of them is kept when it is built again */
   int dtype; /* what a Discover-kind board holds: 0 everything (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
   Row rows[MAXROWS];
-  int n, rowIdx, built, winRow;
+  int n, rowIdx, built, winRow, winTop; /* winTop: view_top when rows_window last ran */
   unsigned gen, libVer, animeLibVer, kindsSeen;
   int cwStale;
   int errOn; /* the focus is on the offline card's Try again */
@@ -218,7 +220,21 @@ static Board
 /* the board SCR_DISC shows: Shows 1, Movies 3, Catalogue 4, Anime 5 (each tab keeps its own rows: switching never
  * rebuilds) */
 static int discBoard = 1;
-static const ColFolder *colFolder;
+static const ColFolder *colFolder; /* the open tile: the page's own copy (the collections can be imported again) */
+static void col_open(const ColFolder *f) {
+  static ColFolder own;
+  ColSource *src = f && f->nsrc > 0 ? malloc((size_t)f->nsrc * sizeof *src) : NULL;
+  if (src)
+    memcpy(src, f->src, (size_t)f->nsrc * sizeof *src);
+  free(own.src);
+  memset(&own, 0, sizeof own);
+  if (f)
+    own = *f;
+  own.src = src;
+  if (!src)
+    own.nsrc = 0;
+  colFolder = f ? &own : NULL;
+}
 static double colAt;
 static Board *cur(void) {
   return SCR == SCR_HOME ? &boards[0] : SCR == SCR_DISC ? &boards[discBoard] : SCR == SCR_COL ? &boards[2] : NULL;
@@ -301,7 +317,9 @@ static float step_of(const Row *r) {
 /* a row that pages ends, at SEEALL_AT titles at most, in a See All card (one place past its items: no Item, so the
    hero, the details and the hold menu never see it); the whole catalog is on the grid it opens */
 #define SEEALL_AT 60
-#define LIVE_LIST_MAX 300 /* the Live TV list's channels in one category, its pages one after another (no See All) */
+/* the Live TV list's channels in one category, its pages one after another (no See All) */
+#define LIVE_LIST_MAX 10000
+#define LIVE_LIST_NEXT 40 /* the next ones are asked for this near the end: a big answer takes seconds */
 #define CARD_OPEN_AFTER 3.0f
 #define CINE_OPEN_MIN 0.12f /* the cinematic card at its quickest: the row has settled under a held arrow */
 /* the cinematic card's rest before it opens (Settings > For You > Card opens after), read again only when a setting
@@ -337,8 +355,12 @@ static int poster_cards_crop(void) {
 static int row_n(const Row *r) {
   return r->recsIdx >= 0 ? r->nrec : r->items.n;
 } /* (a For You row far away has no items loaded: its count is known all the same) */
+/* the addon sent more titles than the row has room for (its first page only: see on_page) */
+static int row_cut(const Row *r) {
+  return r->hasDef && r->items.total > r->items.n;
+}
 static int see_all(const Row *r) {
-  return r->hasDef && r->def.skip && r->items.n > 0 && !r->more;
+  return r->hasDef && r->items.n > 0 && (r->def.skip ? !r->more : row_cut(r));
 }
 static int col_last(const Row *r) {
   return r->ntiles ? r->ntiles - 1 : r->items.n - 1 + see_all(r);
@@ -593,16 +615,18 @@ static int row_held(Board *b, const Row *r) {
   return b->moved && !b->autoRow && !spotOn(b) && r == &b->rows[b->rowIdx];
 }
 /* the pages a row had after its first one (kept) go after its new first page; kept is emptied */
-static void pages_keep(Row *r, ItemList *kept, int page1, int skipAt, int more) {
+static void pages_keep(Row *r, ItemList *kept, int page1, int skipAt, int pageFrom, int more) {
   int n = r->items.n;
   if (page1 > 0 && kept->n > page1 && n >= page1) {
     Item *grow = realloc(r->items.items, (size_t)(n + kept->n - page1) * sizeof(Item));
     if (grow) {
       r->items.items = grow;
+      const ItemList first = { .items = grow, .n = n }; /* (the kept ones are all different: thousands of channels) */
       for (int i = page1; i < kept->n; i++)
-        if (item_find(&r->items, kept->items[i].id) < 0)
+        if (item_find(&first, kept->items[i].id) < 0)
           r->items.items[r->items.n++] = kept->items[i];
       r->skipAt = skipAt;
+      r->pageFrom = pageFrom;
       r->more = more;
       r->items.total = r->items.n;
     }
@@ -703,7 +727,7 @@ static int colPend, colSearched;
 /* a row's first page, new or asked again while the row is on screen (l is taken; NULL: no memory for it) */
 static void row_answer(Board *b, Row *r, ItemList *l) {
   ItemList kept = r->items;
-  int had = kept.n, page1 = r->page1, skipAt = r->skipAt, more = r->more;
+  int had = kept.n, page1 = r->page1, skipAt = r->skipAt, pageFrom = r->pageFrom, more = r->more;
   char id[sizeof kept.items->id];
   snprintf(id, sizeof id, "%s", col_id(r));
   memset(&r->items, 0, sizeof r->items);
@@ -716,7 +740,14 @@ static void row_answer(Board *b, Row *r, ItemList *l) {
   r->page1 = r->items.n;
   r->skipAt = r->items.total > r->items.n ? r->items.total : r->items.n;
   r->more = r->hasDef && r->def.skip && r->items.n > 0;
-  pages_keep(r, &kept, page1, skipAt, more);
+  r->pageFrom = 0;
+  if (live_list(b) && r->hasDef && !r->def.skip && row_cut(r)) { /* longer than what is taken at once: it goes on */
+    r->more = 1;
+    r->skipAt = 0;
+    r->pageFrom = r->items.n;
+    r->items.total = r->items.n;
+  }
+  pages_keep(r, &kept, page1, skipAt, pageFrom, more);
   if (had)
     r->col = col_follow(&r->items, id, r->col, row_held(b, r));
 }
@@ -782,7 +813,7 @@ static void col_search(Board *b) {
   int n = sb_search_defs_type(colFolder->title, x, 8, 0);
   for (int i = 0; i < n; i++) {
     char ti[96];
-    snprintf(ti, sizeof ti, "%s Â· %s", colFolder->title,
+    snprintf(ti, sizeof ti, "%s · %s", colFolder->title,
              !strcmp(x[i].type, "movie")    ? T("Movies")
              : !strcmp(x[i].type, "series") ? T("Series")
                                             : x[i].title);
@@ -808,7 +839,11 @@ static void col_rows(Board *b, const ColFolder *f) {
     return;
   static CatalogDef x[MAXROWS];
   int nx = 0;
-  for (int s = 0; s < f->nsrc && nx < MAXROWS; s++) {
+  if (f->linked) {
+    x[nx++] = *f->linked;
+    colSearched = 1; /* (nothing by its name) */
+  }
+  for (int s = 0; !f->linked && s < f->nsrc && nx < MAXROWS; s++) {
     const ColSource *c = &f->src[s];
     const char *ty = c->type;
     char ti[96], lb[24];
@@ -832,7 +867,7 @@ static void col_rows(Board *b, const ColFolder *f) {
       nx++;
   }
   CatalogDef named[12];
-  int nn = sb_name_defs(f->title, named, 12);
+  int nn = f->linked ? 0 : sb_name_defs(f->title, named, 12);
   for (int i = 0; i < nn && nx < MAXROWS; i++) {
     int dup = 0;
     for (int k = 0; k < nx && !dup; k++)
@@ -850,6 +885,21 @@ static void col_rows(Board *b, const ColFolder *f) {
   }
   if (!nx)
     col_search(b);
+}
+/* a tile's page with nothing to show: why, else NULL */
+const char *board_col_note(void) {
+  static char m[220];
+  const Board *b = &boards[2];
+  if (!b->n && colFolder && colFolder->nsrc) { /* no row could be made */
+    snprintf(m, sizeof m, "%s: %s", T("This needs an addon that is not installed"), colFolder->src[0].addonId);
+    return m;
+  }
+  if (app_now() - colAt <= 6)
+    return NULL;
+  for (int i = 0; i < b->n; i++)
+    if (!b->rows[i].hidden)
+      return NULL;
+  return T("Nothing found.");
 }
 /* Home's head: What to watch next (its whole first page kept, so its paging leaves no gap) */
 static void pinned_rows(Board *b) {
@@ -1121,6 +1171,8 @@ static void kind_ask(Board *b, int ri) {
     return;
   r->asked = 1;
   int n = b->kind == 0 ? 16 : 20; /* (Home's rows keep the 16 cards they had when every row was asked at once) */
+  if (live_list(b) && !r->def.skip)
+    n = SB_PAGE_ITEMS; /* (it comes whole, and that list has no See All: on_catalog) */
   void (*cb)(ItemList *, int, void *) = r->lazyHome ? on_home_catalog : on_catalog;
   void *ud = r->lazyHome ? home_request(r, ri) : tok(b, ri);
   if (r->def.noAnime)
@@ -1130,11 +1182,7 @@ static void kind_ask(Board *b, int ri) {
 }
 /* Home's catalogue rows near the anchor: KIND_ASK rows each way that are asked or on screen. A row that came back empty
    is hidden and takes no place in the count, so it cannot strand the populated rows behind it */
-static void home_ask(Board *b, int anchor) {
-  static int filling;
-  if (form_touch() || filling)
-    return;
-  filling = 1;
+static void home_ask_around(Board *b, int anchor) {
   if (anchor >= b->n)
     anchor = b->n - 1;
   if (anchor < 0)
@@ -1151,6 +1199,26 @@ static void home_ask(Board *b, int anchor) {
         left--;
     }
   }
+}
+static int first_visible_row(Board *b, int from, int dir);
+/* the focus is in the bar (Back from a low row, with no billboard to go to): the page shows its first rows, although
+   the row it goes back to is far down. The first one shown, -1 while the rows have the focus */
+static int view_top(Board *b) {
+#if SB_PRECISE_POINTER_NAV
+  if (b->pointerBrowse)
+    return -1;
+#endif
+  return focusOn(b) ? -1 : first_visible_row(b, 0, 1);
+}
+static void home_ask(Board *b, int anchor) {
+  static int filling;
+  if (form_touch() || filling)
+    return;
+  filling = 1;
+  home_ask_around(b, anchor);
+  int top = view_top(b);
+  if (top >= 0)
+    home_ask_around(b, top);
   filling = 0;
 }
 static int kindb(const Board *b) {
@@ -1170,6 +1238,10 @@ static int kind_stale(const Board *b) {
                       (b->animeLibVer != lib_anime_version() && app_anime_on()) ||
                       ((b->dtype == 1 || b->dtype == 2 || b->dtype == 5) && b->kindsSeen != kindsAsk));
 }
+static int win_far(int row, int anchor, int top) { /* how many rows from what is looked at, or gone back to */
+  int d = abs(row - anchor), t = top < 0 ? d : abs(row - top);
+  return t < d ? t : d;
+}
 static void rows_window(Board *b) {
   int anchor = b->rowIdx;
 #if SB_PRECISE_POINTER_NAV
@@ -1177,10 +1249,11 @@ static void rows_window(Board *b) {
     anchor = b->winRow;
 #endif
   b->winRow = anchor;
+  int top = b->winTop = view_top(b);
   if (kindb(b)) { /* (Cinemeta rows already loaded stay: freed ones could not come back without the network) */
     for (int i = 0; i < b->n; i++) {
       Row *r = &b->rows[i];
-      int d = abs(i - anchor);
+      int d = win_far(i, anchor, top);
       if (d <= KIND_ASK)
         kind_ask(b, i);
       if (r->recsIdx < 0)
@@ -1203,13 +1276,20 @@ static void rows_window(Board *b) {
     limited = mem > 0 && mem <= 2048;
   }
   if (limited > 0 && anchor >= 0 && anchor < b->n) {
+    int seen = -1; /* the last of the first rows, while the page is at its top */
+    for (int i = top, left = KIND_ASK; i >= 0 && i < b->n && left > 0; i++)
+      if (!b->rows[i].resolved || !b->rows[i].hidden) {
+        seen = i;
+        left--;
+      }
     for (int dir = -1; dir <= 1; dir += 2) {
       int distance = 0;
       for (int i = anchor + dir; i >= 0 && i < b->n; i += dir) {
         Row *r = &b->rows[i];
         if (r->resolved && r->hidden)
           continue;
-        if (++distance <= KIND_ASK + 2 || !r->lazyHome || r->paging || (!r->items.n && !(r->asked && r->resolved)))
+        if (++distance <= KIND_ASK + 2 || i <= seen || !r->lazyHome || r->paging ||
+            (!r->items.n && !(r->asked && r->resolved)))
           continue;
         if (r->col >= r->page1 && r->items.n) /* (the focus was left on a further page: asked again it would be lost) */
           continue;
@@ -1223,7 +1303,7 @@ static void rows_window(Board *b) {
   }
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];
-    int d = abs(i - anchor);
+    int d = win_far(i, anchor, top);
     if (r->recsIdx < 0)
       continue;
     if (d <= WIN_LOAD)
@@ -1241,6 +1321,8 @@ static void feat_fill(Board *b);
 static ItemList heroCat;
 static char heroCatId[16];
 static int heroCatState; /* 0 not asked, 1 asked, 2 answered, 3 not installed */
+static double heroFailAt; /* its addon gave no answer (0: it did); heroTries: how often it was asked again */
+static int heroTries;
 static unsigned heroCatGen;
 static void hero_stale(void) {
   boards[0].recsVer = recs_version() - 1; /* (it is not the version now: the next tick makes Home again) */
@@ -1252,6 +1334,7 @@ static void on_hero_cat(ItemList *l, int cached, void *ud) {
     return;
   }
   heroCatState = 2;
+  heroFailAt = !heroCat.n && (!l || l->total < 0) ? app_now() : 0;
   int n = 0;
   for (int i = 0; l && i < l->n && n < NFEAT; i++) {
     const Item *it = &l->items[i];
@@ -1266,7 +1349,8 @@ static void on_hero_cat(ItemList *l, int cached, void *ud) {
     l->items = NULL;
   }
   itemlist_free(l);
-  hero_stale();
+  if (n || !heroTries) /* (asked again and still nothing: Home stays as it is) */
+    hero_stale();
 }
 /* the hero's titles from the catalogue Settings chose, into b->feat: how many (0: the Top picks) */
 static int hero_cat_fill(Board *b) {
@@ -1297,7 +1381,40 @@ static int hero_cat_fill(Board *b) {
     b->feat[b->nfeat++] = heroCat.items[i];
   return b->nfeat;
 }
+/* A catalogue whose addon gave no answer (an error, a time-out) has no row, and the billboard not its titles: they are
+   asked again after 45 s, four times at most. Not while nothing answers at all: that page has its own Try again */
+#define RETRY_S 45
+#define RETRY_MAX 4
+static int board_offline(const Board *b, int *retrying);
+static void rows_retry(Board *b) {
+  static double next;
+  double now = app_now();
+  if (now < next || b->kind == 2 || live_list(b) || board_offline(b, NULL))
+    return;
+  next = now + 1;
+  if (b->kind == 0 && heroFailAt > 0 && now - heroFailAt > RETRY_S && heroTries < RETRY_MAX) {
+    heroTries++;
+    heroFailAt = 0;
+    heroCatState = 0;
+    hero_cat_fill(b); /* (asks; Home is made again only when titles come) */
+  }
+  for (int i = 0; i < b->n; i++) {
+    Row *r = &b->rows[i];
+    if (!r->hasDef || r->alIdx1 || !r->asked || !r->resolved || r->items.n || r->items.total >= 0 ||
+        r->tries >= RETRY_MAX)
+      continue;
+    if (!r->failAt)
+      r->failAt = now;
+    else if (now - r->failAt > RETRY_S) {
+      r->failAt = 0;
+      r->tries++;
+      r->asked = r->resolved = 0;
+      kind_ask(b, i);
+    }
+  }
+}
 void board_hero_changed(void) {
+  heroTries = 0;
   heroCatState = 0; /* (asked again: the choice, or the addons, changed) */
   heroCatId[0] = 0;
   hero_stale();
@@ -1648,7 +1765,7 @@ static unsigned def_sig(const Row *r) {
 typedef struct {
   char title[96], id[64];
   unsigned sig;
-  int col, isCw, visible, page1, skipAt, more;
+  int col, isCw, visible, page1, skipAt, pageFrom, more;
   ItemList items;
 } WasRow;
 /* the same catalogue is back: the titles it showed stand there until (or go after) its first page, asked again */
@@ -1658,10 +1775,11 @@ static void row_restore(Row *r, WasRow *w) {
     memset(&w->items, 0, sizeof w->items);
     r->page1 = w->page1;
     r->skipAt = w->skipAt;
+    r->pageFrom = w->pageFrom;
     r->more = w->more;
     r->hidden = 0;
   } else
-    pages_keep(r, &w->items, w->page1, w->skipAt, w->more);
+    pages_keep(r, &w->items, w->page1, w->skipAt, w->pageFrom, w->more);
 }
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
@@ -1693,6 +1811,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       w->sig = def_sig(r);
       w->page1 = r->page1;
       w->skipAt = r->skipAt;
+      w->pageFrom = r->pageFrom;
       w->more = r->more;
       w->items = r->items;
       memset(&r->items, 0, sizeof r->items);
@@ -2908,7 +3027,7 @@ static void enter_disc(const void *p) {
 }
 static void enter_col(const void *p) {
   if (p) {
-    colFolder = *(const ColFolder *const *)p;
+    col_open(*(const ColFolder *const *)p);
     boards[2].built = 0;
   }
   board_leave();
@@ -2963,6 +3082,13 @@ static int board_key(Board *b, int k);
 static int key_col(int k) {
   return board_key(&boards[2], k);
 }
+/* a number for an id: thousands are told apart by it, and only equal ones are compared */
+static unsigned id_mark(const char *s) {
+  unsigned h = 2166136261u;
+  while (*s)
+    h = (h ^ (unsigned char)*s++) * 16777619u;
+  return h;
+}
 /* the next page when the focus is a few cards from the row's end (the official apps load a catalog's pages the same
    way, with skip); a page that brings nothing new, a 404 or hasMore false ends it; a failed one is asked again later */
 static void on_page(ItemList *l, int more, void *ud) {
@@ -2984,20 +3110,34 @@ static void on_page(ItemList *l, int more, void *ud) {
     r->pageAt = app_now() + 10;
     return;
   }
-  int add = 0;
+  int add = 0, cut = row_cut(r), live = b->kind == 1 && b->dtype == 5;
+  if (cut) /* (the first page again, for the titles the row left out: those it has are passed over) */
+    r->skipAt = r->pageFrom = 0;
+  int whole = !live || r->pageFrom + SB_PAGE_ITEMS >= l->total; /* no more of this page */
   Item *grow = realloc(r->items.items, (size_t)(r->items.n + l->n) * sizeof(Item));
-  if (grow) {
+  unsigned *hs = grow ? malloc((size_t)(r->items.n + l->n) * sizeof *hs) : NULL; /* (thousands against a thousand) */
+  if (grow)
     r->items.items = grow;
-    for (int i = 0; i < l->n; i++) {
+  if (hs) {
+    for (int i = 0; i < r->items.n; i++)
+      hs[i] = id_mark(grow[i].id);
+    for (int i = 0; i < l->n && add < (live ? LIVE_LIST_MAX : 200); i++) { /* (See All has the rest of a longer page) */
       int dup = 0;
+      unsigned h = id_mark(l->items[i].id);
       for (int k = 0; k < r->items.n && !dup; k++)
-        dup = !strcmp(r->items.items[k].id, l->items[i].id);
+        dup = hs[k] == h && !strcmp(r->items.items[k].id, l->items[i].id);
       if (!dup && l->items[i].id[0])
-        r->items.items[r->items.n++] = l->items[i], add++;
+        hs[r->items.n] = h, r->items.items[r->items.n++] = l->items[i], add++;
     }
+    free(hs);
   }
-  r->skipAt += l->total;
-  if (!l->total || !add || more == 0 || r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
+  r->items.total = r->items.n;
+  if (whole)
+    r->skipAt += l->total, r->pageFrom = 0;
+  else
+    r->pageFrom += SB_PAGE_ITEMS;
+  if (!l->total || (!add && !cut) || (whole && (more == 0 || !r->def.skip)) ||
+      r->items.n >= (live ? LIVE_LIST_MAX : SEEALL_AT))
     r->more = 0;
   static int slowLog = -1;
   if (slowLog < 0)
@@ -3027,10 +3167,11 @@ static void row_more(Board *b, int ri) {
 }
 static void row_more_at(Board *b, int ri, int col) {
   Row *r = &b->rows[ri];
-  if (!r->more || !r->resolved || r->paging || r->items.n - col > 8 || app_now() < r->pageAt)
+  if (!r->more || !r->resolved || r->paging || r->items.n - col > (live_list(b) ? LIVE_LIST_NEXT : 8) || app_now() < r->pageAt)
     return;
   r->paging = 1;
-  sb_catalog_page(&r->def, r->skipAt, r->lazyHome ? on_home_page : on_page,
+  int again = row_cut(r);
+  sb_catalog_part(&r->def, again ? 0 : r->skipAt, again ? 0 : r->pageFrom, r->lazyHome ? on_home_page : on_page,
                   r->lazyHome ? (void *)r->homeRequest : tok(b, ri));
 }
 static void move_h(Board *b, int dir) {
@@ -3769,6 +3910,7 @@ static void board_tick(float dt) {
   }
   if (!ll)
     card_open_tick(b, dt);
+  rows_retry(b);
   timer_tick(&b->fade, dt);
   nudge_tick(&b->nudge, dt);
   { /* For You's ids come in quietly after its page (no version bump, so nothing jumps under the remote): a row asked
@@ -3845,8 +3987,8 @@ static void board_tick(float dt) {
     }
   } else
 #endif
-  if ((b->kind == 0 || kindb(b)) && b->winRow != b->rowIdx)
-    rows_window(b); /* (the focused row changed) */
+      if ((b->kind == 0 || kindb(b)) && (b->winRow != b->rowIdx || b->winTop != view_top(b)))
+    rows_window(b); /* (the focused row changed, or the focus left the rows or came back) */
   if (lay0(b)) { /* the focused row's details make room under it; the rows dock under the bar */
     int fo = focusOn(b);
     for (int i = 0; i < b->n; i++)
@@ -4369,6 +4511,8 @@ static void home_wheel_area(int row, int unused) {
 }
 
 int board_wheel_row(float x, float y) {
+  if (cur() && live_list(cur()))
+    return livelist_wheel_row(y);
   const Hit *hit = hit_at(x, y);
   return cur() && hit &&
                  (hit->focus == card_focus || hit->act == row_page || hit->act == home_wheel_area)
@@ -4378,6 +4522,10 @@ int board_wheel_row(float x, float y) {
 
 void board_wheel_step(int ri, int dir) {
   Board *b = cur();
+  if (b && ri >= 0 && live_list(b)) {
+    livelist_wheel_step(ri, dir);
+    return;
+  }
   if (!b || ri < 0 || ri >= b->n || b->rows[ri].hidden)
     return;
   Row *r = &b->rows[ri];
@@ -4536,6 +4684,8 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   float fc = crop ? img_shaped_focal(cu, (int)cw, (int)ch, CARD_R, 3) : -1; /* (the same from either: 64 columns) */
   int fw = r->wide ? (int)cw : (int)CARD_OPEN_W;
   GLuint bt = img_get_shaped(bu, fw, (int)ch, CARD_R, 1);
+  if (r->wide && !bt && it->poster[0] && img_shaped_failed(bu, fw, (int)ch, CARD_R, 1))
+    bt = img_get_shaped(sb_poster_of(it, bu, sizeof bu), fw, (int)ch, CARD_R, 1); /* (as the card without the focus) */
   if (ph_hold())
     bt = 0;
   float fade = bt ? gfx_tex_fade(bt) : 0;
@@ -4955,18 +5105,8 @@ static void board_draw(void) {
         img_get(tf->logo, 520, 175, NULL);
     }
   }
-  if (b->kind == 2 && !b->n && colFolder && colFolder->nsrc) {
-    char m[220];
-    snprintf(m, sizeof m, "%s: %s", T("This needs an addon that is not installed"), colFolder->src[0].addonId);
-    text_draw(m, SB_W / 2, SB_H / 2, 31, 600, WHITE_A(204), 0, SB_W - 96, ALIGN_CENTER);
-  } /* no row could be made: why, rather than nothing found */
-  if (b->kind == 2 && app_now() - colAt > 6) {
-    int any = 0;
-    for (int i = 0; i < b->n && !any; i++)
-      any = !b->rows[i].hidden;
-    if (!any)
-      text_draw(T("Nothing found."), SB_W / 2, SB_H / 2, 31, 600, WHITE_A(204), 0, SB_W - 96, ALIGN_CENTER);
-  }
+  if (b->kind == 2 && board_col_note())
+    text_draw(board_col_note(), SB_W / 2, SB_H / 2, 31, 600, WHITE_A(204), 0, SB_W - 96, ALIGN_CENTER);
   if (b->kind == 1 && b->dtype == 4 && b->n && app_now() - aniT0 > 6) {
     int any = 0;
     for (int i = 0; i < b->n && !any; i++)
@@ -5458,6 +5598,7 @@ int board_ph_loading(int kind) {
 }
 void board_ph_tick(int kind, int r0, int r1, float dt) {
   Board *b = phb(kind);
+  rows_retry(b);
   if (b->kind == 0 && b->recsVer != recs_version()) {
     b->recsVer = recs_version();
     b->built = 1;

@@ -255,6 +255,22 @@ static cJSON *state_of(cJSON *it) {
 static double item_mtime(const cJSON *it) {
   return t_of(it, "_mtime");
 }
+/* When a title was last changed here, as lib_change_ms counts it (nvAt), and the notes of what the viewer did: nvSaved,
+   put in the Library (below 0: taken out); state.nvMine, a mark set (below 0: taken off). A title last changed by an
+   older version has none of them: its _mtime then */
+static double changed_at(const cJSON *it) {
+  const cJSON *v = fld(it, "nvAt");
+  return cJSON_IsNumber(v) ? v->valuedouble : item_mtime(it);
+}
+static int old_change(const cJSON *it, double last) {
+  return !fld(it, "nvAt") && item_mtime(it) > last;
+}
+static double mine_at(const cJSON *s, int isEp, int se, int ep) {
+  char k[24] = "film";
+  if (isEp)
+    snprintf(k, sizeof k, "%d:%d", se, ep);
+  return js_num(js_obj(s, "nvMine"), k, 0);
+}
 /* a title this device did not have: kept out of the Library (removed + temp) until a row says it was saved */
 static cJSON *ensure_item(Cx *c, const char *id, const char *type, const char *name) {
   cJSON *l = map_get(&c->items, id);
@@ -380,8 +396,9 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
     if (!id || !*id)
       continue;
     cJSON *l = map_get(&c->items, id);
-    if (l && js_bool(l, "removed", 0) && !js_bool(l, "temp", 0) &&
-        map_get(prevLocalIds, id) && item_mtime(l) > last)
+    if (l && js_bool(l, "removed", 0) &&
+        (-js_num(l, "nvSaved", 0) > last ||
+         (!js_bool(l, "temp", 0) && map_get(prevLocalIds, id) && old_change(l, last))))
       continue; /* removed here since: stays removed (the push drops it) */
     if (!l)
       l = ensure_item(c, id, js_str(row, "content_type", "movie"), js_str(row, "name", ""));
@@ -410,7 +427,7 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
       const char *id = js_str(it, "_id", "");
       if (js_bool(it, "removed", 1) || js_bool(it, "temp", 0))
         continue;
-      if (!map_get(remote, id) && map_get(prevIds, id) && item_mtime(it) <= last) {
+      if (!map_get(remote, id) && map_get(prevIds, id) && js_num(it, "nvSaved", 0) <= last && !old_change(it, last)) {
         set_b(it, "removed", 1);
         mark(c, it);
       }
@@ -566,11 +583,30 @@ static void merge_prog(Cx *c) {
     set_n(s, "timeOffset", pos);
     set_n(s, "duration", dur);
     set_s(s, "lastWatched", iso);
+    set_n(s, "nvPlayed", 1); /* (not played here: nothing to send) */
     if (item_mtime(l) < t)
       set_s(l, "_mtime", iso);
     mark(c, l);
   }
   map_free(&newest);
+  /* marked as watched elsewhere since it was played here: the place it stands at is done with, as it is there */
+  cJSON_ArrayForEach(row, in->rWat) {
+    cJSON *l = map_get(&c->items, js_str(row, "content_id", ""));
+    cJSON *s = l ? cJSON_GetObjectItemCaseSensitive(l, "state") : NULL;
+    if (!s || js_num(s, "timeOffset", 0) <= 0 || t_of(row, "watched_at") <= t_of(s, "lastWatched"))
+      continue;
+    const char *id = js_str(l, "_id", ""), *vid = js_str(s, "video_id", "");
+    const cJSON *rs = fld(row, "season"), *re = fld(row, "episode");
+    int se = 0, ep = 0, isEp = *vid && strcmp(vid, id) ? vid_se(vid, &se, &ep) : EPID_NONE;
+    int rowEp = cJSON_IsNumber(rs) && cJSON_IsNumber(re);
+    if (rowEp ? !isEp || clamp_int(rs->valuedouble) != se || clamp_int(re->valuedouble) != ep || eps_has(s, se, ep)
+              : isEp || js_num(s, "timesWatched", 0) > 0)
+      continue; /* another video, or a mark this device has: a place after it is a second viewing */
+    if (mine_at(s, rowEp, se, ep) < -in->last)
+      continue; /* (taken off here) */
+    set_n(s, "timeOffset", 0);
+    mark(c, l);
+  }
   /* what this device watched since: its row replaced (or a finished one deleted), the rest sent as they came */
   cJSON *entries = cJSON_CreateArray(), *del = cJSON_CreateArray(), *grave = cJSON_CreateArray();
   int diff = 0;
@@ -597,7 +633,7 @@ static void merge_prog(Cx *c) {
       continue;
     const char *id = js_str(it, "_id", ""), *vid = js_str(s, "video_id", "");
     double lt = t_of(s, "lastWatched");
-    if (lt <= last || !*vid)
+    if (js_num(s, "nvPlayed", lt) <= last || !*vid)
       continue;
     int se = 0, ep = 0, isEp = strcmp(vid, id) ? vid_se(vid, &se, &ep) : EPID_NONE;
     char key[260];
@@ -717,7 +753,7 @@ static void w_keep(cJSON *keys, Map *seen, const char *key) {
   cJSON_AddItemToArray(keys, e);
   map_put(seen, e->valuestring, e);
 }
-static void merge_watched(Cx *c, Map *prevW) {
+static void merge_watched(Cx *c, Map *prevW, Map *prevSent) {
   const NmIn *in = c->in;
   NmOut *o = c->out;
   const cJSON *row;
@@ -740,7 +776,7 @@ static void merge_watched(Cx *c, Map *prevW) {
     cJSON *l = map_get(&c->items, id);
     cJSON *s = l ? state_of(l) : NULL;
     int here = l && (isEp ? eps_has(s, sn, en) : js_num(s, "timesWatched", 0) > 0);
-    if (!here && l && map_get(prevW, key) && item_mtime(l) > last) { /* unwatched here since */
+    if (!here && l && map_get(prevW, key) && -mine_at(s, isEp, sn, en) > last) { /* unwatched here since */
       cJSON *k = cJSON_CreateObject();
       cJSON_AddStringToObject(k, "content_id", id);
       if (isEp) {
@@ -781,9 +817,11 @@ static void merge_watched(Cx *c, Map *prevW) {
       if (bar)
         *bar = 0;
       cJSON *l = map_get(&c->items, id);
-      if (!l || item_mtime(l) > last)
-        continue;
+      if (!l || map_get(prevSent, k->valuestring) || (in->oldKeys ? changed_at(l) > last : old_change(l, last)))
+        continue; /* (it may never have been there: it goes up below) */
       cJSON *s = state_of(l);
+      if (mine_at(s, isEp, se, ep) > last)
+        continue; /* watched again here */
       if (isEp)
         eps_set(s, se, ep, 0);
       else
@@ -796,11 +834,20 @@ static void merge_watched(Cx *c, Map *prevW) {
     cJSON *s = cJSON_GetObjectItemCaseSensitive(it, "state");
     if (!s)
       continue;
+    cJSON *mine = cJSON_GetObjectItemCaseSensitive(s, "nvMine"), *next;
+    for (cJSON *m = mine ? mine->child : NULL; m; m = next) { /* notes the account has taken since: they go */
+      next = m->next;
+      if (m->valuedouble <= last && m->valuedouble >= -last) {
+        cJSON_Delete(cJSON_DetachItemViaPointer(mine, m));
+        mark(c, it);
+      }
+    }
     const char *id = js_str(it, "_id", ""), *ty = js_str(it, "type", "movie");
     if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && strlen(id) <= NM_SENT && !map_get(&seen, id)) {
       double lw = t_of(s, "lastWatched");
       w_row(rows, id, ty, js_str(it, "name", ""), 0, 0, 0, lw ? lw : in->now);
       w_keep(o->wKeys, &seen, id);
+      cJSON_AddItemToArray(o->wOn, cJSON_CreateString(id));
       diff = 1;
     }
     const cJSON *eps = js_arr(s, "nvEps"), *e;
@@ -814,6 +861,7 @@ static void merge_watched(Cx *c, Map *prevW) {
           continue;
         w_row(rows, id, "series", js_str(it, "name", ""), 1, se, ep, in->now);
         w_keep(o->wKeys, &seen, key);
+        cJSON_AddItemToArray(o->wOn, cJSON_CreateString(key));
         diff = 1;
       }
   }
@@ -823,7 +871,7 @@ static void merge_watched(Cx *c, Map *prevW) {
     o->delW = body_of(p);
   } else
     cJSON_Delete(del);
-  cJSON_Delete(delNames);
+  o->wOff = delNames;
   map_free(&seen);
   map_free(&dels);
   int n = cJSON_GetArraySize(rows);
@@ -841,6 +889,7 @@ void nm_merge(const NmIn *in, NmOut *o) {
   o->libIds = cJSON_CreateArray();
   o->libLocalIds = cJSON_CreateArray();
   o->wKeys = cJSON_CreateArray();
+  o->wOn = cJSON_CreateArray();
   Cx c;
   memset(&c, 0, sizeof c);
   c.in = in;
@@ -854,7 +903,7 @@ void nm_merge(const NmIn *in, NmOut *o) {
     if (id)
       map_put(&c.items, id, it);
   }
-  Map remote, prevIds, prevLocalIds, prevW;
+  Map remote, prevIds, prevLocalIds, prevW, prevSent;
   const cJSON *row;
   map_init(&remote, in->rLib ? (unsigned)cJSON_GetArraySize(in->rLib) : 8);
   cJSON_ArrayForEach(row, in->rLib) {
@@ -878,15 +927,43 @@ void nm_merge(const NmIn *in, NmOut *o) {
   set_of(&prevLocalIds, localIds);
   map_init(&prevW, in->prevW ? (unsigned)cJSON_GetArraySize(in->prevW) : 8);
   set_of(&prevW, in->prevW);
+  map_init(&prevSent, in->prevSent ? (unsigned)cJSON_GetArraySize(in->prevSent) : 8);
+  set_of(&prevSent, in->prevSent);
   merge_lib(&c, &remote, &prevIds, &prevLocalIds);
   merge_prog(&c);
-  merge_watched(&c, &prevW);
+  merge_watched(&c, &prevW, &prevSent);
   map_free(&remote);
   map_free(&prevIds);
   map_free(&prevLocalIds);
   map_free(&prevW);
+  map_free(&prevSent);
   map_free(&c.items);
   map_free(&c.chg);
+}
+void nm_into_live(cJSON *live, const cJSON *merged, double since) {
+  cJSON *s = state_of(live), *e, *next;
+  const cJSON *ms = js_obj(merged, "state"), *eps = js_arr(ms, "nvEps"), *v;
+  int se, ep;
+  cJSON_ArrayForEach(v, eps)
+    if (cJSON_IsString(v) && sscanf(v->valuestring, "%d:%d", &se, &ep) == 2 && !(-mine_at(s, 1, se, ep) > since))
+      eps_set(s, se, ep, 1);
+  cJSON *le = cJSON_GetObjectItemCaseSensitive(s, "nvEps");
+  for (e = cJSON_IsArray(le) ? le->child : NULL; e; e = next) {
+    next = e->next;
+    if (cJSON_IsString(e) && sscanf(e->valuestring, "%d:%d", &se, &ep) == 2 && !eps_has(ms, se, ep) &&
+        !(mine_at(s, 1, se, ep) > since))
+      cJSON_Delete(cJSON_DetachItemViaPointer(le, e));
+  }
+  double film = mine_at(s, 0, 0, 0), times = js_num(ms, "timesWatched", 0);
+  if (!(film > since || -film > since) && times != js_num(s, "timesWatched", 0))
+    set_n(s, "timesWatched", times);
+  double saved = js_num(live, "nvSaved", 0);
+  int out = js_bool(merged, "removed", 1);
+  if (!(saved > since || -saved > since) && out != js_bool(live, "removed", 1)) {
+    set_b(live, "removed", out);
+    if (!out)
+      set_b(live, "temp", 0);
+  }
 }
 int nm_rows_from_pages(char **bodies, const int *kind, int nb, cJSON *rows[3]) {
   int whole = 1;
@@ -919,5 +996,7 @@ void nm_out_free(NmOut *o) {
   cJSON_Delete(o->libIds);
   cJSON_Delete(o->libLocalIds);
   cJSON_Delete(o->wKeys);
+  cJSON_Delete(o->wOn);
+  cJSON_Delete(o->wOff);
   memset(o, 0, sizeof *o);
 }

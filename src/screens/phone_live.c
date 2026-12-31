@@ -286,10 +286,11 @@ void phone_live_tick(float dt) {
 static void logo_draw(const Item *it, float x, float y, float w, float h, float rad) {
   const char *u = it->logo[0] ? it->logo : it->poster;
   float asp = 0;
-  GLuint t = *u ? img_get(u, (int)w, (int)h, &asp) : 0;
+  LogoLook look; /* (as it is in the file: the plate here is always a light one) */
+  GLuint t = *u ? img_get_logo(u, (int)w, (int)h, &asp, &look) : 0;
   if (!t || asp <= 0) {
     gfx_rrect(x, y, w, h, rad, PH_SURF);
-    if (!*u || img_failed(u))
+    if (!*u || img_logo_failed(u, (int)w, (int)h))
       text_draw(it->name, x + w / 2, y + h / 2 - text_line_height(11) / 2.0f, 11, 700, PH_TXT2, 0, w - 8, ALIGN_CENTER);
     return;
   }
@@ -612,7 +613,7 @@ void phone_live_draw(void) {
     else
       list_draw(row, &r, x, w, top, bottom, now);
   } else if (board_live_nothing())
-    text_draw(T("No live channels"), SB_W / 2, top + 100, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
+    phone_say(T("No live channels"), SB_W / 2, top + 100, SB_W - 2 * PH_M, PH_TX_ROW + 5, 700);
   else
     waiting(x, top, w, bottom, list_h());
   bar_draw(has ? &r : NULL);

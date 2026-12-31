@@ -1,5 +1,6 @@
 /* Catgrid: a paged grid of one addon catalog (a row's See All). The first page comes the same way as the others
-   (skip=0, not sb_catalog): that one keeps 16 items of what the addon sent and its skip passes over the rest. */
+   (skip=0, not sb_catalog): that one keeps 16 items of what the addon sent and its skip passes over the rest. A
+   catalog that does not page is asked once, at its own address, and comes whole. */
 #include "screens/catgrid.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -22,6 +23,8 @@ static struct {
   CatParams p;
   ItemList items;
   int idx, loading, empty, paging, more, skipAt;
+  int dry; /* pages in a row with nothing new */
+  int failed; /* no answer yet: said, and asked again */
   double loadT0, pageAt;
   struct {
     float x, y;
@@ -34,7 +37,6 @@ static struct {
   unsigned gen;
   /* what can be chosen in the catalogue, as chips over the grid */
   char (*opts)[CHOICE_LEN];
-  int noAnswer; /* the list did not come */
   int nopts, opt, at, chips, named; /* chosen, focused, the focus is on them, the page's title is the choice's name */
   Tween chipX;
 } G;
@@ -45,23 +47,21 @@ static float grid_top(void) { /* where the cards' part of the page begins */
   return 120 + 104 + (G.nopts ? CHIP_H + 20 : 0);
 }
 #define MAXITEMS 1000
+static void page_ask(void);
 static void on_page(ItemList *l, int more, void *ud) {
   if ((unsigned)(uintptr_t)ud != G.gen) {
     itemlist_free(l);
     return;
   }
-  G.noAnswer = !l;
   G.paging = 0;
   if (!l) {
-    if (G.items.n == 0) {
-      G.loading = 0;
-      G.empty = 1;
-      G.more = 0;
-    } else
-      G.pageAt = app_now() + 10;
+    G.loading = 0;
+    G.failed = G.items.n == 0;
+    G.pageAt = app_now() + 10;
     return;
   }
-  int wasLoading = G.loading;
+  int wasLoading = G.loading || G.failed;
+  G.failed = 0;
   Item *a = realloc(G.items.items, (G.items.n + l->n + 1) * sizeof(Item));
   if (!a) {
     itemlist_free(l);
@@ -89,12 +89,19 @@ static void on_page(ItemList *l, int more, void *ud) {
   }
   (void)more;
   G.skipAt += l->total;
-  if (G.p.tmdbCol || !l->total || !add || G.items.n >= MAXITEMS)
-    G.more = 0; /* the end: nothing new. hasMore is not believed: Cinemeta says false on any page it filtered to 49,
-                   then has hundreds more */
+  G.dry = add ? 0 : G.dry + 1;
+  if (G.p.tmdbCol || !G.p.def.skip || !l->total || G.dry > 2 || G.items.n >= MAXITEMS)
+    G.more = 0; /* the end: nothing new, three pages in a row (a list that moved repeats a page). hasMore is not
+                   believed: Cinemeta says false on any page it filtered to 49, then has hundreds more */
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[cat] grid page of %s: %d new, %d on the grid%s\n", G.p.title, add, G.items.n,
             G.more ? "" : " (the end)");
+  if (wasLoading && !G.items.n && G.more) { /* (all of the first page left out: the next one, before saying anything) */
+    itemlist_free(l);
+    G.loading = 1;
+    page_ask();
+    return;
+  }
   if (wasLoading) {
     G.loading = 0;
     G.empty = G.items.n == 0;
@@ -108,9 +115,14 @@ static void on_films(ItemList *l, void *ud) {
     itemlist_free(l);
     return;
   }
-  if (!l || !l->n) {
+  if (!l) { /* TMDB did not answer */
+    on_page(NULL, 0, ud);
+    return;
+  }
+  if (!l->n) {
     itemlist_free(l);
     G.paging = 0;
+    G.failed = 0;
     G.more = 0;
     G.loading = 0;
     G.empty = G.items.n == 0;
@@ -118,8 +130,31 @@ static void on_films(ItemList *l, void *ud) {
   }
   on_page(l, 0, ud);
 }
+static void on_whole(ItemList *l, int cached, void *ud) {
+  (void)cached;
+  if (l && l->total < 0) { /* no answer */
+    itemlist_free(l);
+    l = NULL;
+  }
+  if (l && G.p.def.noAnime) { /* (the row it is of leaves anime out) */
+    int n = 0;
+    for (int i = 0; i < l->n; i++)
+      if (!l->items[i].anime)
+        l->items[n++] = l->items[i];
+    l->n = n;
+  }
+  on_page(l, 0, ud);
+}
 static void page_ask(void) {
   G.paging = 1;
+  if (G.p.tmdbCol) {
+    tmcol_open(G.p.tmdbCol, i18n_lang(), on_films, (void *)(uintptr_t)G.gen);
+    return;
+  }
+  if (!G.p.def.skip) {
+    sb_search_catalog(G.p.def.url, G.p.def.type, MAXITEMS, 0, on_whole, (void *)(uintptr_t)G.gen);
+    return;
+  }
   sb_catalog_page(&G.p.def, G.skipAt, on_page, (void *)(uintptr_t)G.gen);
 }
 static void opts_read(void) {
@@ -136,10 +171,11 @@ static void opts_read(void) {
 }
 static void load(void) {
   G.gen++;
-  G.noAnswer = 0;
   itemlist_clear(&G.items);
   G.idx = 0;
   G.skipAt = 0;
+  G.dry = 0;
+  G.failed = 0;
   G.more = 1;
   G.paging = 0;
   G.pageAt = 0;
@@ -148,12 +184,13 @@ static void load(void) {
   G.loadT0 = app_now();
   G.ring.shown = 0;
   tween_set(&G.gridY, 0);
-  if (G.p.tmdbCol) {
-    G.paging = 1;
-    tmcol_open(G.p.tmdbCol, i18n_lang(), on_films, (void *)(uintptr_t)G.gen);
-    return;
-  }
   page_ask();
+}
+static void again(int i, int b) {
+  (void)i;
+  (void)b;
+  if (G.failed)
+    load();
 }
 static void enter(const void *pp) {
   if (pp) {
@@ -175,7 +212,7 @@ int cat_loading(void) {
   return G.loading;
 }
 int cat_no_answer(void) {
-  return G.noAnswer && !G.items.n && !G.loading;
+  return G.failed && !G.loading;
 }
 void cat_retry(void) {
   if (!G.items.n && !G.loading)
@@ -228,12 +265,12 @@ static int key(int k) {
     G.paging = 0;
     return 0;
   }
-  if (G.nopts && (G.chips || !G.items.n)) {
+  if (G.nopts && (G.chips || (!G.items.n && !G.failed))) {
     G.chips = 1;
     if (k == K_UP)
       topnav_focus();
-    else if (k == K_DOWN && G.items.n)
-      G.chips = 0;
+    else if (k == K_DOWN && (G.items.n || G.failed))
+      G.chips = 0; /* (no answer: to "Try again") */
     else if (k == K_RIGHT && G.at + 1 < G.nopts)
       G.at++;
     else if (k == K_LEFT && G.at > 0)
@@ -245,8 +282,13 @@ static int key(int k) {
     return 1;
   }
   if (!G.items.n) {
-    if (k == K_UP)
+    if (k == K_UP && G.nopts) {
+      G.chips = 1;
+      G.at = G.opt >= 0 ? G.opt : 0;
+    } else if (k == K_UP)
       topnav_focus();
+    else if (k == K_OK)
+      again(0, 0);
     return 1;
   }
   int i0 = G.idx;
@@ -417,6 +459,17 @@ static void draw(void) {
   if (G.empty && !G.loading)
     text_draw(T("Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
               rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  if (G.failed && !G.loading) {
+    const char *b = T("Try again");
+    float bw = text_width(b, 26, 600, 0) + 56, bh = 60, bx = rtl ? SB_W - 48 - 40 - bw : 48 + 40;
+    int on = !topNav.active && !G.chips;
+    text_draw(G.p.tmdbCol ? T("TMDB did not answer. Try again in a moment") : T("The addon did not answer"),
+              rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+    gfx_rrect(bx, 96, bw, bh, bh / 2, on ? ACC : WHITE_A(26));
+    text_draw(b, bx + bw / 2, 96 + (bh - text_line_height(26)) / 2, 26, 600, on ? ACC_FG : WHITE_A(230), 0, 0,
+              ALIGN_CENTER);
+    hit_add(bx, 96, bw, bh, cat_focus, again, 0, 0);
+  }
   /* the cards; the focused one last, over its neighbours as it grows */
   int fi = !topNav.active && !G.chips && G.idx < G.items.n ? G.idx : -1;
   float hp = app_hold_progress();
