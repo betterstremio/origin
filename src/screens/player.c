@@ -1456,13 +1456,19 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
   cJSON *l = lib_get(it->id);
   if (!l && !(l = lib_new_item(it)))
     return;
-  if (eps && videos) {
-    const char *ids[1] = { vid };
-    lib_set_eps_watched(l, videos, ids, 1, 1);
-  } else if (eps)
-    lib_set_ep_watched(l, vid, season, episode);
-  else
+  if (!eps) {
     lib_set_movie_watched(l, 1);
+    return;
+  }
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos) {
+    if (!strcmp(js_str(v, "id", ""), vid)) {
+      const char *ids[1] = { vid };
+      lib_set_eps_watched(l, videos, ids, 1, 1);
+      return;
+    }
+  }
+  lib_set_ep_watched(l, vid, season, episode); /* (no list, or an old one without it) */
 }
 static void mark_watched(int completed) {
   if (P.isTrailer || P.marked || live_channel() || air_open() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
@@ -6013,7 +6019,8 @@ static int provider_shortcut(TCol *c1, TCol *c2, const char *name, int order) {
 /* an episode of the list whose file is on this device, as the title's page plays it */
 static const Download *tray_file(const cJSON *v) {
   const char *vid = js_str(v, "id", "");
-  return *vid && !kids_active() ? downloads_ready(P.id, vid) : NULL;
+  /* (a party plays what everybody can open: its sources are listed) */
+  return *vid && !kids_active() && !partyapp_active() ? downloads_ready(P.id, vid) : NULL;
 }
 static void tray_data(void) {
   struct {
@@ -7621,6 +7628,8 @@ static void fill_download(void) {
   snprintf(P.next.title, sizeof P.next.title, "%s", download_name(d));
 }
 static void fill_from_meta(void) {
+  if (P.downloadKey) /* (guessed from the files while there was no list: the list may say that nothing follows) */
+    memset(&P.next, 0, sizeof P.next);
   fill_from_addon_meta();
   if (P.downloadKey)
     fill_download();
