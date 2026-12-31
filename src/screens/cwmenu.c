@@ -39,7 +39,7 @@
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f /* an option, and 4 between them */
-#define MENU_ACTIONS 11
+#define MENU_ACTIONS 12
 #define COLLECTION_PAGE 6
 enum {
   A_STREAMS,
@@ -52,6 +52,7 @@ enum {
   A_REVIEWS,
   A_LIB,
   A_REMOVE_CW,
+  A_PUT_BACK,
   A_REFRESH,
   A_COLLECTIONS,
   A_WATCH,
@@ -81,6 +82,16 @@ static struct {
   float h, titleLines;
   float from[5]; /* the card that was held, as it sat on screen: Reviews grows out of it */
 } M;
+/* the title taken out of Continue Watching last: for a while the menu of any title puts it back, as its own card is
+   gone from the row */
+#define PUT_BACK_S 600
+static struct {
+  char id[sizeof M.it.id], name[sizeof M.it.name];
+  double at;
+} gone;
+static int can_put_back(void) {
+  return gone.id[0] && app_now() - gone.at < PUT_BACK_S && lib_cw_put_back(gone.id, 1);
+}
 static void menu_close(void) {
   if (!M.open)
     return;
@@ -513,9 +524,22 @@ static void act(int a) {
   case A_REMOVE_CW:
     menu_close();
     if (lib_cw_remove(it.id)) {
+      snprintf(gone.id, sizeof gone.id, "%s", it.id);
+      snprintf(gone.name, sizeof gone.name, "%s", it.name);
+      gone.at = app_now();
       sound_play(SND_TOGGLE);
       app_refresh_boards();
+      toast(T("Removed from Continue Watching. The menu of any title can put it back"), 5000, NULL);
     }
+    break;
+  case A_PUT_BACK:
+    menu_close();
+    if (lib_cw_put_back(gone.id, 0)) {
+      sound_play(SND_TOGGLE);
+      app_refresh_boards();
+      toast(T1("Back in Continue Watching: {name}", "name", gone.name), 3000, NULL);
+    }
+    gone.id[0] = 0;
     break;
   case A_DETAILS: {
     menu_close();
@@ -820,6 +844,7 @@ void cwmenu_show(const Item *it) {
   M.closing = 0;
   M.idx = 0;
   M.n = 0;
+  menu.light = 1;
   app_overlay = &menu;
   snprintf(M.kind, sizeof M.kind, "%s",
            T(it->video == VID_CHANNEL      ? "Channel"
@@ -862,11 +887,16 @@ void cwmenu_show(const Item *it) {
     add(A_RESTART, "restart", T("Watch from the beginning"));
   if (it->cw)
     add(A_REMOVE_CW, "minus", T("Remove from Continue Watching"));
+  if (can_put_back())
+    add(A_PUT_BACK, "restart", T1("Put back: {name}", "name", gone.name));
   if (!it->ep)
     add(A_DETAILS, "info", T("Details"));
   if (plays && !page)
     add(A_WATCH, "play", T("Watch live"));
-  if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
+  /* a title with a page and sources: also one of a type its addon made up ("anime", "Arabic movie") */
+  int titled =
+      !strcmp(it->type, "movie") || !strcmp(it->type, "series") || (!plays && !it->video && !sb_is_channel(it));
+  if (!it->ep && !it->airs && titled)
     add(A_REFRESH, "refresh", T("Refresh sources"));
   int canMark = !it->airs && it->video != VID_CHANNEL &&
                 ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
@@ -886,7 +916,7 @@ void cwmenu_show(const Item *it) {
         T(live_favourite(it->id) ? "Remove from favorites" : "Add to favorites"));
   else
     add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
-  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series") || it->anime))
+  if (!it->ep && (titled || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
