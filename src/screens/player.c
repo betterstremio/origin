@@ -1669,6 +1669,10 @@ static void emb_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "%s", t->lang);
   else
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
+  if (t->sdh && !sub_name_sdh(out, t->lang)) { /* only marked so in the file: said in the list too */
+    size_t l = strlen(out);
+    snprintf(out + l, cap - l, " (SDH)");
+  }
   if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
     snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
@@ -2483,10 +2487,6 @@ static void load_emb_tracks(void) {
       v->idx = t[i].n;
       v->forced = t[i].forced;
       v->sdh = t[i].sdh;
-      if (v->sdh && !sub_name_sdh(v->name, v->lang)) { /* only marked so: said in the list too */
-        size_t l = strlen(v->name);
-        snprintf(v->name + l, sizeof v->name - l, l ? " (SDH)" : "SDH");
-      }
     }
     P.nEmb = k;
     P.embKnown = 1;
