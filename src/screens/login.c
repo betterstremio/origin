@@ -40,12 +40,14 @@ static struct {
   char code[32], link[400], stat[256]; /* (a reason in the language: Russian's no-keys one is 222 bytes) */
   int qrOk, started;
   double pollAt;
+  double codeTill; /* Stremio's code is dead after this */
   double qrAgain; /* no code came: when it is asked for again (0: not) */
   int qrFails;
   unsigned pollReq;
   int revealed;
   double revealAt;
   Timer1 in;
+  int sending; /* the email and password are out: the button says so, and OK does not send them again */
   int done;
   Timer1 doneT;
   int left;
@@ -58,6 +60,7 @@ static struct {
   TEdit te; /* the caret and selection in the field being edited (email or password) */
   int teZone; /* the field te belongs to */
 } L;
+static int visit; /* counts the times an account came down on this page (outlives L): whose a late answer is */
 
 static void reveal(void) {
   if (L.revealed)
@@ -65,6 +68,10 @@ static void reveal(void) {
   L.revealed = 1;
   timer_start(&L.in, 0.79f);
 }
+/* a code of link.stremio.com lives 5 minutes (measured). Its answers do not say so: a code nobody has used yet and one
+   that is gone are both "Invalid or expired token" */
+#define CODE_LIFE_S 300
+static void start_qr(void);
 static void on_read(int status, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   (void)ud;
@@ -87,6 +94,11 @@ static void on_read(int status, const unsigned char *body, size_t len, void *ud)
     return;
   }
   cJSON_Delete(j);
+  if (L.qrOk && app_now() >= L.codeTill) { /* asked one last time (it may have been used while the app was away) */
+    L.started = 0;
+    L.code[0] = L.link[0] = 0; /* (a new one may not come: the dead one is not left on the screen) */
+    start_qr();
+  }
 }
 /* no code: said in its place, and asked for again on its own (5, 10, 20, then every 40 s): a TV is often at this page
    before its network is up */
@@ -121,12 +133,17 @@ static void on_create(int status, const unsigned char *body, size_t len, void *u
   L.qrFails = 0;
   L.qrOk = 1; /* (no status under the code: it simply works) */
   L.pollAt = app_now() + 2.5;
+  L.codeTill = app_now() + CODE_LIFE_S;
   reveal(); /* everything comes in once the code is drawn */
   cJSON_Delete(j);
 }
+/* in at Nuvio, its profiles still to come: on this page that is the only way the account in use can be a Nuvio one */
+static int nv_waits(void) {
+  return acct_is_nuvio() && nv_signed_in();
+}
 static void on_nv_qr(int ok, const char *err, void *ud) {
   (void)ud;
-  if (!L.svc)
+  if (!L.svc || nv_waits())
     return;
   if (!ok) {
     qr_failed(err && *err ? T(err) : no_code());
@@ -140,20 +157,36 @@ static void on_nv_qr(int ok, const char *err, void *ud) {
   L.pollAt = app_now() + nv_qr_poll_s();
   reveal();
 }
+static void ask_profiles(void);
 static void start_qr(void) {
   if (L.started)
     return;
   L.started = 1;
   L.qrAgain = 0;
   L.qrOk = 0;
-  if (L.svc)
+  if (nv_waits())
+    ask_profiles(); /* (they did not come: asked for again, no new code) */
+  else if (L.svc)
     nv_qr_start(on_nv_qr, NULL);
   else
     net_get("https://link.stremio.com/api/create", on_create, NULL);
 }
-static void set_service(int v) { /* only the chosen service is asked: a Stremio user never reaches Nuvio's server */
-  if (v == L.svc || (v && !nv_configured()) || L.done || L.loadingProfiles || L.adding)
+/* the profiles are being asked for, and the page shows nothing else (asked for again after a failure, it stays) */
+static int loading_page(void) {
+  return L.loadingProfiles && !L.qrFails;
+}
+static void nv_leave(void) { /* another way in was chosen while Nuvio's profiles would not come: that session goes */
+  if (!nv_waits())
     return;
+  nv_logout();
+  L.loadingProfiles = L.qrFails = 0;
+  L.stat[0] = 0;
+  L.qrAgain = app_now(); /* (a code again, unless the other way in works at once) */
+}
+static void set_service(int v) { /* only the chosen service is asked: a Stremio user never reaches Nuvio's server */
+  if (v == L.svc || (v && !nv_configured()) || L.done || L.sending || loading_page() || L.adding)
+    return;
+  nv_leave();
   L.svc = v;
   if (L.pollReq)
     net_cancel(L.pollReq);
@@ -164,8 +197,10 @@ static void set_service(int v) { /* only the chosen service is asked: a Stremio 
   L.started = L.qrFails = 0;
   start_qr();
 }
-static void step(void) {
-  if (--L.left <= 0 && !L.restarting) {
+/* one of the answers the page waits for. One that comes after the page has left, or the last account's, does not
+   count */
+static void step(void *ud) {
+  if (L.done && (int)(intptr_t)ud == visit && --L.left <= 0 && !L.restarting) {
     L.restarting = 1;
     timer_start(&L.restart, 0.5f);
   }
@@ -173,19 +208,18 @@ static void step(void) {
 static void on_user(int ok, const char *err, void *ud) {
   (void)ok;
   (void)err;
-  (void)ud;
-  step();
+  step(ud);
 }
 static void on_addons(int changed, void *ud) {
-  (void)ud;
-  if (changed > 0)
+  if (changed > 0 && L.done)
     sb_meta_addons_changed(); /* (a profile's first time here: its addons come in after Home was dropped) */
-  step();
+  else if (changed > 0)
+    sync_addons_came(); /* (the page did not wait this long: Home is up, made without them) */
+  step(ud);
 }
 static void on_lib(int changed, void *ud) {
   (void)changed;
-  (void)ud;
-  step();
+  step(ud);
 }
 /* signed in: the two halves step back, a slim line runs while the account comes down (library, addons), then
    the start screen fades in over it and Home is revealed from there like at any start: complete, never in pieces */
@@ -198,9 +232,10 @@ void login_finish(const char *ak) {
   timer_start(&L.doneT, 0.6f);
   L.doneAt = app_now();
   L.left = 3;
-  sb_finish_login(ak, on_user, NULL);
-  sb_sync_addons(on_addons, NULL);
-  sb_pull_library(on_lib, NULL);
+  void *me = (void *)(intptr_t)++visit;
+  sb_finish_login(ak, on_user, me);
+  sb_sync_addons(on_addons, me);
+  sb_pull_library(on_lib, me);
 }
 void login_profile_go(int index) {
   if (L.done)
@@ -213,32 +248,48 @@ void login_profile_go(int index) {
   timer_start(&L.doneT, 0.6f);
   L.doneAt = app_now();
   L.left = 2;
-  sb_sync_addons(on_addons, NULL);
-  sb_pull_library(on_lib, NULL);
+  void *me = (void *)(intptr_t)++visit;
+  sb_sync_addons(on_addons, me);
+  sb_pull_library(on_lib, me);
+}
+static void stop_typing(void) {
+  L.editing = 0;
+  SDL_StopTextInput();
+  osk_close(&L.osk);
 }
 static void on_profiles(int ok, const char *err, void *ud) {
   (void)ud;
+  if (!L.loadingProfiles)
+    return; /* (not waited for any more) */
   L.loadingProfiles = 0;
+  if (!ok && nv_signed_in()) { /* the session is good: said in the code's place, and asked for again by itself */
+    qr_failed(T(err && *err ? err : "Sign-in failed"));
+    return;
+  }
   if (!ok) {
-    if (!nv_signed_in()) {
-      login_back_to_form();
-    }
+    login_back_to_form();
     snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
   }
+  L.qrFails = L.sending = 0;
+  L.stat[0] = L.err[0] = 0;
+  stop_typing();
   if (getenv("SB_NV_PROFILE")) {
     login_profile_go(atoi(getenv("SB_NV_PROFILE")));
     return;
   } /* development: chosen without the remote */
   profiles_open(PF_SIGNIN);
 }
-static void nv_signed(void) {
-  L.qrOk = 0;
+static void ask_profiles(void) {
   L.loadingProfiles = 1;
-  L.editing = 0;
-  SDL_StopTextInput();
-  osk_close(&L.osk);
   nv_pull_profiles(on_profiles, NULL);
+}
+static void nv_signed(void) {
+  L.qrOk = L.qrFails = 0;
+  L.qrAgain = 0;
+  L.code[0] = L.link[0] = L.stat[0] = 0; /* (the code is used up) */
+  stop_typing();
+  ask_profiles();
 }
 void login_back_to_form(void) {
   nv_logout();
@@ -269,6 +320,9 @@ static void on_nv_poll(int ok, const char *err, void *ud) {
 }
 static void on_nv_login(int ok, const char *err, void *ud) {
   (void)ud;
+  if (!L.sending)
+    return; /* (the page was left) */
+  L.sending = 0;
   if (!ok) {
     snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
@@ -278,6 +332,9 @@ static void on_nv_login(int ok, const char *err, void *ud) {
 }
 static void on_login(int ok, const char *err, void *ud) {
   (void)ud;
+  if (!L.sending)
+    return;
+  L.sending = 0;
   if (!ok) {
     snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
@@ -286,12 +343,15 @@ static void on_login(int ok, const char *err, void *ud) {
   login_finish(sb_auth_key());
 }
 static void do_email(void) {
+  if (L.sending || loading_page())
+    return;
   if (!L.email[0] || !L.pass[0]) {
     snprintf(L.err, sizeof L.err, "%s", T("Enter email and password"));
     return;
   }
   L.err[0] = 0;
-  toast(T("Signing in…"), 1500, NULL);
+  nv_leave();
+  L.sending = 1;
   if (L.svc)
     nv_login_email(L.email, L.pass, on_nv_login, NULL);
   else
@@ -340,7 +400,7 @@ static void login_browser(int a, int b);
 
 #if SB_PRECISE_POINTER_NAV
 void login_tab(int reverse) {
-  if (L.done || L.loadingProfiles)
+  if (L.done || loading_page())
     return;
   int order[] = { 3, 4, 0, 1, 2 };
   int i = 0;
@@ -375,7 +435,7 @@ static char *edit_line(void) {
 /* a keyboard types into the field the focus is on: no OK needed first (Command or Control+V and a password manager's
    typing need none either) */
 static int field_start(void) {
-  if (L.done || L.loadingProfiles || L.zone > 1 || L.osk.open)
+  if (L.done || loading_page() || L.zone > 1 || L.osk.open)
     return 0;
   if (!L.editing) {
     L.editing = 1;
@@ -397,7 +457,7 @@ static int edit(int cmd) {
 #endif
 }
 int login_back_leaves(void) {
-  return !L.done && !L.editing && !L.osk.open && !(L.adding && !L.loadingProfiles);
+  return !L.done && !L.editing && !L.osk.open && !(L.adding && !loading_page());
 }
 static void ph_field(int z, int b);
 static void ph_signin(int a, int b);
@@ -479,8 +539,10 @@ static int key(int k) {
     }
     return 1;
   }
-  if (k == K_BACK && L.adding && !L.loadingProfiles) {
-    L.adding = 0;
+  if (k == K_BACK && L.adding && !loading_page()) {
+    nv_leave();
+    L.qrAgain = 0;
+    L.adding = L.sending = 0;
     L.qrOk = 0;
     if (acct_restore_kept()) {
       board_invalidate_all();
@@ -605,7 +667,7 @@ static void tick(float dt) {
   osk_tick(&L.osk, dt);
   if (!L.revealed && app_now() >= L.revealAt)
     reveal();
-  if (L.qrAgain && app_now() >= L.qrAgain && !L.done && !L.loadingProfiles) {
+  if (L.qrAgain && app_now() >= L.qrAgain && !L.done && !L.loadingProfiles && !L.sending) {
     L.started = 0;
     start_qr();
   }
@@ -716,7 +778,7 @@ static float phTop; /* (the first place under the status bar, where a field type
 #define PH_LOW 600
 static void ph_field(int z, int b) {
   (void)b;
-  if (L.done || L.loadingProfiles)
+  if (L.done || loading_page())
     return;
   if (z == 1 && ask_password())
     return;
@@ -753,7 +815,8 @@ static void ph_qr_retry(int a, int b) {
   (void)a;
   (void)b;
   L.started = 0;
-  L.stat[0] = 0;
+  if (!nv_waits()) /* (only the profiles are asked for again: no code is on its way) */
+    L.stat[0] = 0;
   start_qr();
 }
 static void ph_svc_track(float frac) {
@@ -813,12 +876,12 @@ static void draw_phone(void) {
   phLift = low ? 0 : y - fmaxf(SB_H * 0.08f - 40, top); /* (a low window scrolls to the field instead) */
   if (L.editing)
     y -= phLift;
-  if (L.done || L.loadingProfiles)
+  if (L.done || loading_page())
     scroller_set(&phPage, 0);
   else
     touch_region(0, 0, SB_W, SB_H, NULL, &phPage); /* (a page that fits has nowhere to go) */
   float off = phPage.off;
-  if (L.adding && !L.done && !L.loadingProfiles) {
+  if (L.adding && !L.done && !loading_page()) {
     gfx_offset_push(0, -off);
     phone_back_arrow(ph_give_up); /* (an iPhone has no Back key, and the page takes no swipe) */
     gfx_offset_pop();
@@ -826,7 +889,7 @@ static void draw_phone(void) {
   y -= off;
   text_draw("Origin", SB_W / 2, y, 34, 800, PH_TXT, -0.8f, 0, ALIGN_CENTER);
   y += 56;
-  if (L.done || L.loadingProfiles) {
+  if (L.done || loading_page()) {
     text_draw(T(L.done ? "Signing in…" : "Loading profiles…"), SB_W / 2, y + 40, PH_TX_ROW, 600, PH_TXT2, 0, W,
               ALIGN_CENTER);
     return;
@@ -883,8 +946,8 @@ static void draw_phone(void) {
   {
     int pr = touch_pressed(NULL, ph_signin, 0, 0);
     gfx_rrect(x, y, W, 50, 12, pr ? col_alpha(ACC | 0xff000000u, 0.7f) : ACC | 0xff000000u);
-    text_draw(T("Sign in"), SB_W / 2, y + 25 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 700,
-              ACC_FG | 0xff000000u, 0, W, ALIGN_CENTER);
+    text_draw(T(L.sending ? "Signing in…" : "Sign in"), SB_W / 2, y + 25 - text_line_height(PH_TX_BODY + 1) / 2.0f,
+              PH_TX_BODY + 1, 700, col_alpha(ACC_FG | 0xff000000u, L.sending ? 0.6f : 1), 0, W, ALIGN_CENTER);
     hit_act(x, y, W, 50, ph_signin, 0, 0);
     y += 62;
   }
@@ -964,7 +1027,7 @@ static void draw(void) {
   float doneK =
       L.done ? ease_apply(EASE_OUT, timer_x(&L.doneT) * 0.6f / 0.45f > 1 ? 1 : timer_x(&L.doneT) * 0.6f / 0.45f) : 0;
   float boxA = L.done ? 1 - (timer_x(&L.doneT) * 0.6f / 0.35f > 1 ? 1 : timer_x(&L.doneT) * 0.6f / 0.35f) : 1;
-  if (profiles_is_open() || L.loadingProfiles)
+  if (profiles_is_open() || loading_page())
     boxA = 0; /* the profiles have the screen */
   if (boxA > 0.001f) {
     gfx_opacity_push(boxA);
@@ -1089,12 +1152,13 @@ static void draw(void) {
     y += 10;
     {
       int foc = L.zone == 2;
-      const char *lbl = T("Sign in");
+      const char *lbl = T(L.sending ? "Signing in…" : "Sign in");
       float bw = text_width(lbl, 29, 700, 0.2f) + 92, bh = 16 * 2 + text_line_height(29), bxx = fx + fW / 2 - bw / 2;
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(bxx, y, bw, bh, zone_focus, NULL, 2, 0);
       lpill(bxx + nx, y + ny, bw, bh, bh / 2, foc, 6);
-      text_draw(lbl, bxx + bw / 2 + nx, y + 16 + ny, 29, 700, foc ? INK : WHITE_A(255), 0.2f, 0, ALIGN_CENTER);
+      text_draw(lbl, bxx + bw / 2 + nx, y + 16 + ny, 29, 700,
+                foc ? col_alpha(INK, L.sending ? 0.6f : 1) : WHITE_A(L.sending ? 150 : 255), 0.2f, 0, ALIGN_CENTER);
       y += bh + 16;
     }
     if (L.err[0])
