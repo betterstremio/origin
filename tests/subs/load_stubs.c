@@ -2,6 +2,7 @@
 #include "core/net.h"
 #include "core/stremio.h"
 #include "platform/plat.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,6 +10,7 @@
    bytes stub_body was given, and nothing else is used */
 static unsigned char *body;
 static size_t body_len;
+char stub_url[300]; /* what was asked for last */
 void stub_body(const unsigned char *b, size_t n) {
   free(body);
   body = malloc(n + 1);
@@ -16,7 +18,7 @@ void stub_body(const unsigned char *b, size_t n) {
   body_len = n;
 }
 unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs) {
-  (void)url;
+  snprintf(stub_url, sizeof stub_url, "%s", url);
   (void)timeoutMs;
   unsigned char *o = malloc(body_len + 1);
   memcpy(o, body, body_len);
@@ -53,8 +55,9 @@ char *addon_full(const char *url) {
   (void)url;
   return NULL;
 }
+cJSON *stub_addons; /* the installed add-ons: each serves subtitles for everything */
 cJSON *sb_addons(void) {
-  return NULL;
+  return stub_addons;
 }
 void sb_addon_key(const cJSON *addon, char *out, size_t cap) {
   (void)addon;
@@ -70,8 +73,8 @@ unsigned long long sb_addon_instance_key(const cJSON *addon) {
   return 0;
 }
 int addon_serves_subs(const cJSON *ad, const char *type, const char *id) {
-  (void)ad, (void)type, (void)id;
-  return 0;
+  (void)type, (void)id;
+  return ad != NULL;
 }
 int addon_count_subs(const char *type, const char *id) {
   (void)type, (void)id;

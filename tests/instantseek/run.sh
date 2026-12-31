@@ -23,7 +23,7 @@ sed -n '/^void video_seek(double/,/^static void seek_now(/{ /^static void seek_n
   "$source" > "$OUT/webos_seek_api.inc"
 sed -n '/^static void seek_now(double/,/^\/\* the TV reports/{ /^\/\* the TV reports/!p; }' \
   "$source" > "$OUT/webos_seek_send.inc"
-sed -n '/^  if (seekTarget >= 0 && SDL_TICKS_PASSED/,/^  if (seekRetryAt/{ /^  if (seekRetryAt/!p; }' \
+sed -n '/^  if (seekTarget >= 0 && .*SDL_TICKS_PASSED/,/^  if (seekRetryAt/{ /^  if (seekRetryAt/!p; }' \
   "$source" > "$OUT/webos_seek_pump.inc"
 cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OUT" \
   "$ROOT/tests/instantseek/webos_seek_test.c" -o "$OUT/webos_seek_test"

@@ -2,6 +2,8 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#include "core/colrows.h"
+#include "core/colstore.h"
 #include "core/partyapp.h"
 #include "core/a11y.h"
 #include "core/seekpreview.h"
@@ -17,6 +19,9 @@
 #endif
 #include "screens/board.h"
 #include "platform/plat.h"
+#if SB_MATCH_RATE
+#include "platform/tvos/displayrate.h"
+#endif
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/bgtrailer.h"
@@ -122,7 +127,7 @@ static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static int motion_reduced(void) { /* Appearance > Reduce motion (unset: the system's own setting) */
   return app_motion_reduced();
 }
-static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
+static const Opt SHOWO[] = { { "all", "All languages" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
@@ -400,6 +405,8 @@ static const Opt TRAILL[] = { { "auto", "Same as audio language" },
                               { "kor", "Korean" },
                               { "chi", "Chinese" } }; /* Trailer language: TMDB's trailers in these (trailer.c) */
 static Setting trailBase; /* its row: not in playBase, whose size another row changes too */
+static const Opt STILLO[] = { { "0", "Off" }, { "3", "3 episodes" }, { "4", "4 episodes" }, { "6", "6 episodes" } };
+static Setting stillBase; /* (the same) */
 static Setting pipBase; /* Picture in Picture's: the same */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
 #if SB_PIP
@@ -514,7 +521,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[22], playS[23]; /* (and the Trailer row) */
+static Setting playBase[22], playS[24]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
@@ -525,7 +532,8 @@ static Setting tabS[8]; /* (after the six switches: what a channel opens, not on
                           two addons or more) */
 static int ntabs = 6;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
-static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then each addon) */
+static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then the collections'
+                                             ticks and each addon's) */
 static Setting catalogueS[2 + HOME_ADDON_MAX]; /* (the same of the Catalogue tab: the addon, the order; then each) */
 static Setting searchS[2]; /* where the results come from (with two sources or more), and their language */
 static Setting langS[2];
@@ -589,6 +597,7 @@ static struct {
   Tween catsY, optsY, pickY, pkA, pkX, loA;
   double enterAt, optsAt, pickAt, keysAt;
   int optsDir, keysZone;
+  int keysHint; /* HINT_*: what the keys do on the row in focus */
   /* the layout (measured when something changes, never per frame) */
   int dirty;
   float catY[NCAT], grpY[NCAT], catsH;
@@ -700,7 +709,7 @@ typedef struct {
   int n;
   HomeRow cat[HOME_CAT_MAX], ord[HOME_ORD_MAX];
   int catN, ordN, from;
-  unsigned gen, serial;
+  unsigned gen, serial, cols;
 } RowsPage;
 static RowsPage rowsPg[2] = { { ROWS_HOME, "homeAddon", "homeOrder", "homeOf_", "Put Home's rows in the order you want",
                                 .s = homeS, .n = 1 },
@@ -725,10 +734,16 @@ static RowsPage *rows_ticks_row(const Setting *o) {
 }
 static void rows_read(RowsPage *p) {
   static HomeRow now[HOME_CAT_MAX], ord[HOME_ORD_MAX];
-  if (p->gen && p->serial == store_serial())
+  static ColRow cols[COLROWS_MAX];
+  if (p->gen && p->serial == store_serial() && p->cols == colstore_gen())
     return;
+  colrows_check(p->at);
   p->serial = store_serial();
-  int n = sb_home_rows(p->at, now, HOME_CAT_MAX), no = sb_home_order(p->at, ord, HOME_ORD_MAX), f = sb_home_from();
+  p->cols = colstore_gen();
+  int n = colrows(p->at, cols, COLROWS_MAX), no = colrows_order(p->at, ord, HOME_ORD_MAX), f = sb_home_from();
+  for (int i = 0; i < n; i++)
+    colrow_home(&cols[i], &now[i]);
+  n += sb_home_rows(p->at, now + n, HOME_CAT_MAX - n);
   if (p->gen && f == p->from && n == p->catN && no == p->ordN && !memcmp(now, p->cat, (size_t)n * sizeof *now) &&
       !memcmp(ord, p->ord, (size_t)no * sizeof *ord))
     return;
@@ -742,11 +757,11 @@ static void rows_read(RowsPage *p) {
 static const Opt HFROM[] = { { "account", "Nuvio" }, { "here", "This device" } };
 static const Opt HMORE[] = { { "", "" } }; /* (a row that opens a page: its words are val_text's) */
 static void rows_opts(RowsPage *p) {
-  static Opt from[2][1 + HOME_ADDON_MAX];
+  static Opt from[2][2 + HOME_ADDON_MAX];
   static char ids[2][HOME_ADDON_MAX][LIVE_ID_MAX], names[2][HOME_ADDON_MAX][96], onlyId[2][LIVE_ID_MAX];
   Opt *fr = from[p->at];
   char (*id)[LIVE_ID_MAX] = ids[p->at], (*nm)[96] = names[p->at];
-  int na = 0;
+  int na = 0, nf = 0, hasCols = 0;
   rows_read(p);
   p->n = 0;
   if (p->at == ROWS_HOME) {
@@ -771,19 +786,25 @@ static void rows_opts(RowsPage *p) {
       continue;
     snprintf(id[na], sizeof id[na], "%s", p->cat[i].addonId);
     snprintf(nm[na], sizeof nm[na], "%s", p->cat[i].addon);
-    fr[na + 1] = (Opt){ id[na], nm[na] };
-    if (*only && !onlySeen && sb_home_addon_is(p->at, id[na])) { /* (as subs_provider_opts) */
-      fr[na + 1].v = only;
-      onlySeen = 1;
+    if (!strcmp(id[na], COLROWS_ADDON))
+      hasCols = 1; /* (the collections: a page of ticks like an addon's, not one to take catalogues from) */
+    else {
+      fr[++nf] = (Opt){ id[na], nm[na] };
+      if (*only && !onlySeen && sb_home_addon_is(p->at, id[na])) { /* (as subs_provider_opts) */
+        fr[nf].v = only;
+        onlySeen = 1;
+      }
     }
     na++;
   }
-  if (na > 1)
-    set_s(&p->s[p->n++], p->addon, "Catalogues from", "The rows of every addon, or only one addon's", fr, na + 1, "");
+  if (hasCols && nf)
+    fr[++nf] = (Opt){ HOME_NO_ADDON, "None, only the collections" };
+  if (nf > 1)
+    set_s(&p->s[p->n++], p->addon, "Catalogues from", "The rows of every addon, or only one addon's", fr, nf + 1, "");
   if (p->ordN > 1)
     set_s(&p->s[p->n++], p->order, "Order of the rows", p->orderSays, HMORE, 1, "");
   for (int i = 0; i < na; i++) {
-    if (*only && !sb_home_addon_is(p->at, id[i]))
+    if (*only && !sb_home_addon_is(p->at, id[i]) && strcmp(id[i], COLROWS_ADDON))
       continue;
     Setting *s = &p->s[p->n++];
     char k[sizeof s->k];
@@ -971,8 +992,9 @@ static int addon_opts(void) {
         snprintf(ds + L, sizeof ds - L, "%s%s", L ? "   " : "", T("Adult content"));
       } /* the manifest's own warning */
       snprintf(s->ds, sizeof s->ds, "%s",
-               sb_addon_on(a)
-                   ? ds
+               sb_addon_on(a) ? ds
+               : prof_count() > 1
+                   ? T("Off in this profile, on this device")
                    : FORM_SAYS(T("Off on this TV only"), T("Off on this computer only"), T("Off on this device only")));
     }
   return n;
@@ -1061,12 +1083,14 @@ static int recs_opts(void) {
   if (!form_touch()) { /* (a phone's Home is one layout, and no card opens by itself there) */
     const char *hl = store_get("homeLayout", "cinematic");
     set_s(&recsS[n++], "homeLayout", "Home layout",
-          !strcmp(hl, "combined") ? "Combined: the billboard, then the selected title stays at the top over the rows"
-                                  : "Cinematic: a billboard and cards that open, as on Netflix",
+          !strcmp(hl, "combined")  ? "Combined: the billboard, then the selected title stays at the top over the rows"
+          : !strcmp(hl, "classic") ? "Classic: the selected title at the top, over the rows"
+                                   : "Cinematic: a billboard and cards that open, as on Netflix",
           HLAY, (int)(sizeof HLAY / sizeof HLAY[0]), "cinematic");
     if (strcmp(hl, "classic") && strcmp(hl, "combined"))
-      set_s(&recsS[n++], "cardDelay", "Card opens after", "How long a card waits once you stop on it", CDLY,
-            (int)(sizeof CDLY / sizeof CDLY[0]), "250");
+      set_s(&recsS[n++], "cardDelay", "Trailer in the card waits",
+            "How much longer you stay on a card before its trailer plays", CDLY, (int)(sizeof CDLY / sizeof CDLY[0]),
+            "250");
   }
   hero_opts(&recsS[n], &n);
   {
@@ -1188,20 +1212,23 @@ static int keys_opts(void) {
   int n = 0;
   tmdbOn = tmdb_has_key();
   traktOn = trakt_has_key();
-  set_act(&keyS[n++], "__coll", "Collections",
-          FORM_SAYS("Rows of tiles on Home. OK to import or remove them from your phone",
-                    "Rows of tiles on Home. OK to import or remove them from your phone",
-                    "Rows of tiles on Home. OK to import or remove them"));
+  set_act(
+      &keyS[n++], "__coll", "Collections",
+      FORM_SAYS(
+          "Rows of tiles in the Catalogue tab, and on Home if you choose. OK to import or remove them from your phone",
+          "Rows of tiles in the Catalogue tab, and on Home if you choose. OK to import or remove them from your phone",
+          "Rows of tiles in the Catalogue tab, and on Home if you choose. OK to import or remove them"));
   if (!tmdb_builtin()) { /* where the key comes from, said plainly, with each choice its own row: keep the Nuvio
        account's key, remove it and add your own, or go back to the account's */
     int nv = tmdbOn && tmdb_key_from_nuvio(), nvHas = acct_is_nuvio() && nv_has_tmdb_key();
-#define TMDB_ROW(how) /* (a computer pastes the key; a phone opens the page, where it is pasted) */        \
-  (nv ? "Using the key from your Nuvio account, for For You picks and titles in your language. OK to " how \
-        " your own key instead"                                                                            \
-   : tmdbOn ? "Using your own key, for For You picks and titles in your language. OK to change it"         \
-            : "None. For You picks and titles in your language need one. OK to " how " your key")
+#define TMDB_ROW(how, own) /* (a computer pastes the key; a phone opens the page, where it is pasted) */              \
+  (nv ? "Using the key from your Nuvio account, for For You picks and titles in your language. OK to " own " instead" \
+   : tmdbOn ? "Using your own key, for For You picks and titles in your language. OK to change it"                    \
+            : "None. For You picks and titles in your language need one. OK to " how)
     set_act(&keyS[n++], "__tmdb", "TMDB key",
-            FORM_SAYS(TMDB_ROW("add from your phone"), TMDB_ROW("paste"), TMDB_ROW("paste")));
+            FORM_SAYS(TMDB_ROW("add your key from your phone", "add your own from your phone"),
+                      TMDB_ROW("paste your key", "paste your own key"),
+                      TMDB_ROW("paste your key", "paste your own key")));
 #undef TMDB_ROW
     if (nv)
       set_act(
@@ -1217,10 +1244,9 @@ static int keys_opts(void) {
               : nvHas ? "Your Nuvio account has a TMDB key. OK to use it"
                       : "OK to get the TMDB key from your Nuvio account");
   }
-  if (!trakt_builtin())
+  if (!trakt_builtin() && !form_touch()) /* (a phone's title page has no reviews yet) */
     set_act(&keyS[n++], "__trakt", "Ratings and reviews",
             traktOn        ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id"
-            : form_touch() ? "Open the page and paste your Trakt Client ID. It says where to get it"
                            : FORM_SAYS("OK to add a Trakt client id from your phone",
                                        "OK to add a Trakt client id from your phone", "OK to add a Trakt client id"));
   if (traktOn && !trakt_builtin())
@@ -1292,7 +1318,7 @@ static void coll_card(void) {
   o.url = url;
   o.check = coll_done;
   o.doneTitle = T("Collections updated");
-  o.doneSub = T("They are on Discover now");
+  o.doneSub = T("They are in the Catalogue tab now");
   o.doneHold = 1.6f;
   qrcard_show(&o);
 }
@@ -1354,6 +1380,9 @@ static int about_opts(void) {
   set_s(&supS[n++], "updAuto", "Check for updates automatically",
         "When the app starts and every 6 hours. Off: only when you choose Check for updates", OO, 2, "true");
   set_act(&supS[n++], "__logs", "Share logs", "Share the code and describe the issue");
+#if !SB_PRECISE_POINTER_NAV /* (a computer has no first-start guide) */
+  set_act(&supS[n++], "__guide", "Show the welcome guide again", "The pages shown the first time the app opened");
+#endif
   if (welcome_support_url()[0])
     set_act(&supS[n++], "__support", "Support the project", "A coffee keeps it going. A star helps others find it");
   set_s(&supS[n++], "nerdStats", "Stats for nerds", "Memory, storage and frame times in a corner of the screen", OO, 2,
@@ -1437,6 +1466,8 @@ static const char *ord_key_of(int mode) {
 }
 static void close_pick(void);
 static void play_layout(void);
+static const char WAIT_DS[] = "Choose after every addon has answered, so a slower one can still win. Off starts as "
+                              "soon as a stream that suits is in. Waits 12 seconds at most";
 static int rank_custom(void) {
   return !strcmp(store_get("autoBestRank", "picture"), "custom");
 }
@@ -1683,7 +1714,7 @@ static void rank_name(char *b, size_t cap) { /* the language the rows speak of, 
   if (rank_orig())
     snprintf(b, cap, "%s", T("the original language"));
   else
-    snprintf(b, cap, "%s", val_text(&prefBase[PB_LANG], t, sizeof t));
+    snprintf(b, cap, "%s", i18n_lang_said(val_text(&prefBase[PB_LANG], t, sizeof t)));
 }
 static void rank_set(Setting *s, const char *lb, const char *ds) {
   snprintf(s->lb, sizeof s->lb, "%s", lb);
@@ -1754,6 +1785,10 @@ static int rank_refresh(void) {
   rank_set(&prefBase[PB_BEST], a, b);
   snprintf(a, sizeof a, "%s", orig ? T("No stream in the original language") : T1("No stream in {lang}", "lang", nm));
   rank_set(&autoBase[AB_NOLANG], a, "");
+  BestOrder own;
+  best_order_load(&own);
+  snprintf(autoBase[AB_WAIT].ds, sizeof autoBase[AB_WAIT].ds, "%s", /* (the order needs every answer: core/best.c) */
+           !best_order_early(&own) ? "With your own ranking, Play always waits for all of them" : WAIT_DS);
   /* the live summary under Pick */
   const char *rk = store_get("autoBestRank", "picture");
   int list = !strcmp(store_get("autoBestNoLang", "play"), "list"), lw = rank_lang_wanted();
@@ -1807,6 +1842,8 @@ static void play_layout(void) {
       playS[n++] = playBase[10];
     if (i == 0 && seek_preview_available())
       playS[n++] = playBase[16];
+    if (i == 1 && strcmp(store_get("bingeWatch", "true"), "false"))
+      playS[n++] = stillBase; /* right under the next episode's switch while it is on */
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && !form_touch())
@@ -1815,7 +1852,10 @@ static void play_layout(void) {
       playS[n++] = playBase[13];
 #if defined(__ANDROID__)
     if (i == 2 && !form_touch())
-      playS[n++] = playBase[14]; /* match the frame rate: Android TV only (a phone's screen does not switch) */
+      playS[n++] = playBase[14]; /* match the frame rate: TVs only (a phone's screen does not switch) */
+#elif SB_MATCH_RATE
+    if (i == 2 && tv_rate_supported())
+      playS[n++] = playBase[14];
 #endif
 #if SB_WEBOS
     if (i == 2)
@@ -1930,6 +1970,11 @@ static int kids_options(int n, int nuvio) {
           nuvio ? "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged." : "Use this profile's PIN to start or leave");
   return n;
 }
+/* Kids mode while it cannot start yet: what comes first, and OK goes there */
+static int kids_first(int n, const char *k, const char *ds) {
+  set_act(&profS[n++], k, "Kids mode", ds);
+  return n;
+}
 static int prof_opts(void) {
   int nprof = 0;
   {
@@ -1959,6 +2004,8 @@ static int prof_opts(void) {
     if (np < SP_MAX)
       set_act(&profS[nprof++], "__profadd", "Add a profile",
               "Its own list, progress and remembered streams, kept on this device");
+    if (!np && !form_touch())
+      nprof = kids_first(nprof, "__kidsAdd", "Add a profile for the child first");
     if (np) {
       set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
       set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
@@ -1975,6 +2022,9 @@ static int prof_opts(void) {
       profS[nprof - 1].raw = 1;
       if (locked && !form_touch())
         nprof = kids_options(nprof, 0);
+      else if (!form_touch())
+        nprof = cur == SP_MAIN ? kids_first(nprof, "__kidsSwitch", "Switch to the child\xe2\x80\x99s profile first")
+                               : kids_first(nprof, "__kidsPin", "Set a PIN for this profile first");
       if (locked)
         set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
       for (int i = 0; i < np; i++)
@@ -1996,6 +2046,22 @@ static int prof_opts(void) {
       set_act(&profS[nprof++], "__historySimkl", "Connect Simkl", "Share new movie and episode completions");
   }
   return nprof;
+}
+static void kids_anyway(int yes, void *ud) {
+  (void)ud;
+  if (yes)
+    kids_request();
+}
+/* the ages come from TMDB: without its key the Kids page has no films or series, said before the PIN */
+static void kids_ask(void) {
+  if (tmdb_has_key())
+    kids_request();
+  else
+    confirm_show(
+        T("Kids mode needs a TMDB key"),
+        T("The age ratings come from TMDB. Without a key the child finds no films or series. Add it in Settings "
+          "\xe2\x80\xba Keys."),
+        T("Continue"), T("Cancel"), kids_anyway, NULL);
 }
 static void prof_refresh(void) { /* the profiles changed: the Account page's rows again */
   int pc = cat_of(profS);
@@ -2041,6 +2107,9 @@ static void build(void) {
         "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
+  set_s(&stillBase, "stillWatching", "Ask if you are still watching",
+        "After this many episodes in a row with no button pressed, the next one waits for you", STILLO, 4, "0");
+  stillBase.sub = 1;
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
         "Intro and recap: the button fills up and skips. Off, press it to skip", OO, 2, "false");
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
@@ -2055,7 +2124,13 @@ static void build(void) {
         "on this computer",
         OO, 2, "false");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
+#if SB_MATCH_RATE
+        "The TV switches to the film's refresh rate; the screen goes black for a moment. Frame rate matching must be on "
+        "in the Apple TV's own settings too (Video and Audio)",
+        OO, 2, "true");
+#else
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
+#endif
   set_s(&playBase[21], "sleepTimer", "Sleep timer",
         "A button in the player: pause after 15 to 90 minutes, or stop at the end of the episode", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
@@ -2071,15 +2146,14 @@ static void build(void) {
   set_s(&pipAutoBase, "pipAuto", "Picture in Picture",
         "When you leave the app, the film goes on in a small window over the other apps", OO, 2, "false");
 #endif
-  set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
-        2, bgt_default_on());
+  set_s(&playBase[3], "bgTrailer", "Background trailers",
+        form_touch() ? "Hold a poster: its trailer plays in the card"
+                     : "A trailer plays in the focused card after a few seconds",
+        OO, 2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
   set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
   autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
-  set_s(&autoBase[AB_WAIT], "autoBestWait", "Wait for all addons",
-        "Choose after every addon has answered, so a slower one can still win. Off starts as soon as a stream that "
-        "suits is in. Waits 12 seconds at most",
-        OO, 2, "false");
+  set_s(&autoBase[AB_WAIT], "autoBestWait", "Wait for all addons", WAIT_DS, OO, 2, "false");
   autoBase[AB_WAIT].sub = 1;
   set_s(&autoBase[AB_NOLANG], "autoBestNoLang", "No stream in the language", "", NOLANGM, 2, "play");
   autoBase[AB_NOLANG].sub = 1;
@@ -2265,7 +2339,7 @@ static void build(void) {
   tabS[5] = videosBase;
   live_addon_opts();
   /* language names are shown in their own language, never translated */
-  set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
+  set_s(&langS[0], "uiLang", "Language", "The app changes to it at once", NULL, 0, "auto");
   {
     Setting *s = &langS[0];
     int n = 0;
@@ -2371,6 +2445,21 @@ static const char *cur_val(const Setting *o) {
 }
 static int is_switch(const Setting *o) {
   return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false");
+}
+/* what the keys do on the row in focus: the hints at the bottom say no more than that */
+enum { HINT_VALUES, HINT_LIST, HINT_SWITCH, HINT_OPEN, HINT_DO, HINT_NONE };
+static int row_hint(void) {
+  if (wnBtn && cats[S.cat].opts == supS)
+    return HINT_OPEN; /* What's new */
+  if (S.idx < 0 || S.idx >= cats[S.cat].n)
+    return HINT_NONE;
+  const Setting *o = &cats[S.cat].opts[S.idx];
+  if (o->off || o->info)
+    return HINT_NONE;
+  if (!strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || rows_order_row(o) || is_ticks(o) ||
+      rows_ticks_row(o) || is_from_ticks(o) || !strcmp(o->k, "uiLang") || is_track_language(o) || is_font_row(o))
+    return HINT_LIST;
+  return o->action ? HINT_DO : is_switch(o) ? HINT_SWITCH : HINT_VALUES;
 }
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
   if (o->off)
@@ -2500,7 +2589,7 @@ static void enter(const void *p) {
       time_t t = timegm(&tm);
       if (t > time(NULL)) {
         char d[64];
-        strftime(d, sizeof d, "%a %b %d %Y", &tm);
+        sb_fmt_date(pe, d, sizeof d);
         snprintf(prem, sizeof prem, "%s", T1("Premium until {d}", "d", d));
       }
     }
@@ -2667,6 +2756,24 @@ static void tabs_changed(const char *k) {
     board_anime_off();
 }
 /* A language choice and a late Auto locale both refresh text and rebuild the current Settings page. */
+/* The app's language was changed by hand. The sound and the subtitles keep theirs: the first start took them from the
+   device, so an English TV set to Spanish goes on in English. Told when both are still in one language that is not the
+   app's (Portuguese is one language here: sound has no code of Brazil's) */
+static int same_lang(const char *a, const char *b) {
+  char x[8];
+  const char *kin = subs_lang_fallback(subs_lang_canon(a, x, sizeof x));
+  return subs_lang_match(a, b) || (kin && subs_lang_match(kin, b));
+}
+static void media_langs_note(void) {
+  const char *audio = store_get("defaultAudioTrack", ""), *subs = store_get("subsLang", ""), *name;
+  char ui[8];
+  subs_lang_canon(i18n_lang(), ui, sizeof ui);
+  if (!*audio || strcmp(store_get("enableDefaultAudioTrack", "true"), "true") || !same_lang(audio, subs) ||
+      same_lang(audio, ui) || !(name = subs_lang_name(audio)))
+    return;
+  toast(T1("Sound and subtitles are still in {lang}: Settings \xe2\x80\xba Preferences", "lang", i18n_lang_said(name)),
+        7000, NULL);
+}
 void settings_reload_language(const char *lang) {
   i18n_init(plat_asset_dir(), lang);
   text_set_rtl(i18n_rtl());
@@ -2763,7 +2870,7 @@ int settings_apply_pref(const char *k, const char *v) {
   } /* no language twice; the rows for more languages come and go */
   if (!strcmp(k, "bingeWatch"))
     store_set("enableNextVideo", v);
-  if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
+  if (!strcmp(k, "bgTrailer") || !strcmp(k, "bingeWatch") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
       !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
       !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
       !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
@@ -2888,6 +2995,7 @@ static void set_val(Setting *o, const char *v, int dir) {
     if (strcmp(v, store_get("uiLang", "auto"))) {
       store_set("uiLang", v);
       settings_reload_language(v);
+      media_langs_note();
     }
     return;
   } /* the same place, in the new language */
@@ -2907,6 +3015,7 @@ static void set_val(Setting *o, const char *v, int dir) {
     toast(partyapp_unavailable(), 4000, NULL);
     return;
   }
+  store_scope_note(o->k);
   store_set(o->k, v);
   if (!strcmp(o->k, "partyOn")) {
     if (!partyapp_enabled())
@@ -2938,8 +3047,8 @@ static void set_val(Setting *o, const char *v, int dir) {
       !strcmp(o->k, "enableDefaultAudioTrack") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
       !strcmp(o->k, "prefStreamType"))
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
-  if (!strcmp(o->k, "bgTrailer"))
-    play_layout(); /* its volume row comes and goes with it, right under it */
+  if (!strcmp(o->k, "bgTrailer") || !strcmp(o->k, "bingeWatch"))
+    play_layout(); /* the row right under it (its volume, "still watching") comes and goes with it */
   if (!strcmp(o->k, "addonMeta"))
     sb_meta_addons_changed();
   if (!strcmp(o->k, "heroSource"))
@@ -2950,6 +3059,7 @@ static void set_val(Setting *o, const char *v, int dir) {
     search_forget(); /* the titles found so far are in the other language */
   if (!strcmp(o->k, "homeCollections")) {
     rows_changed(&rowsPg[ROWS_HOME]);
+    rows_refresh(); /* (their ticks and places come or go) */
     return;
   }
   if (!strncmp(o->k, "adOn_", 5)) {
@@ -2993,18 +3103,24 @@ static float right_w(const Setting *o,
   return 24 + text_width(vt, 26, 600, 0) + text_width(" \xe2\x80\xba", 26, 600, 0) +
          (focused ? text_width("\xe2\x80\xb9 ", 26, 600, 0) : 0);
 }
-#define DS_PX 24 /* a setting's description: 24 px on 32 px lines, at most 3 lines */
+#define DS_PX \
+  24 /* a setting's description: 24 px on 32 px lines, at most DS_MAX of them (three hold the English ones) */
+#define DS_MAX 6
 #define DS_LH 32.0f
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
   if (o >= searchS && o < searchS + nsearch)
     return 1;
+  if (!strncmp(o->k, "__kids", 6) && o->k[6])
+    return 1; /* (Kids mode: what comes first) */
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o >= homeS && o < homeS + rowsPg[ROWS_HOME].n) ||
          (o >= catalogueS && o < catalogueS + rowsPg[ROWS_CATALOGUE].n) || !strcmp(o->k, "autoBest") ||
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         (!strcmp(o->k, "liveTab") && !app_disc_tab_on(5)) || (!strcmp(o->k, "videosTab") && !app_disc_tab_on(6)) ||
+         (!strcmp(o->k, "__lanStream") && *store_get("lanStream", "")) || !strcmp(o->k, "__tmdbKey") ||
+         !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
@@ -3013,7 +3129,7 @@ static int ds_lines(const Setting *o) {
     return 0;
   /* the width draw_row has for them, at its narrowest: with the focus's arrow, and set in */
   float w = CLW - 48 - right_w(o, 1) - (o->sub ? SUBIN : 0);
-  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), w, 3, DS_PX, 400, 0);
+  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), w, DS_MAX, DS_PX, 400, 0);
   return n < 1 ? 1 : n;
 }
 static unsigned hash_s(const char *s, unsigned h) {
@@ -4054,7 +4170,7 @@ static int key(int k) {
     nudge_start(&S.nudge, k);
   else if ((k == K_LEFT || k == K_RIGHT) && op && !op->action &&
            op->nopts > 0) { /* flick through the values: applied at once */
-    if (!strcmp(op->k, "uiLang") || is_track_language(op) || is_font_row(op)) {
+    if (!strcmp(op->k, "uiLang") || !strncmp(op->k, "recsLang", 8) || is_track_language(op) || is_font_row(op)) {
       open_pick();
       return 1;
     } /* language preferences use the full picker */
@@ -4195,7 +4311,13 @@ static int key(int k) {
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
       else if (!strcmp(op->k, "__kids"))
-        kids_request();
+        kids_ask();
+      else if (!strcmp(op->k, "__kidsAdd"))
+        profiles_open_add();
+      else if (!strcmp(op->k, "__kidsSwitch"))
+        profiles_open(PF_SWITCH);
+      else if (!strcmp(op->k, "__kidsPin"))
+        profiles_open_set_pin();
       else if (!strcmp(op->k, "__profadd"))
         profiles_open_add();
       else if (!strcmp(op->k, "__profrename"))
@@ -4348,8 +4470,9 @@ static void tick(float dt) {
     tween_tick(&S.ra[i].dy, dt);
   }
   {
-    int kz = S.zone + (best_speed_busy() ? 10 : 0);
-    if (kz != S.keysZone) {
+    int kz = S.zone + (best_speed_busy() ? 10 : 0), kh = S.zone == 1 ? row_hint() : S.keysHint;
+    if (kz != S.keysZone || kh != S.keysHint) {
+      S.keysHint = kh;
       S.keysZone = kz;
       S.keysAt = app_now();
     }
@@ -4678,8 +4801,29 @@ static void preview_look(float x, float y, float w, const char *mode) {
 }
 /* About: the app's icon, name, version and update state, then what the new version brings */
 #define AB_ICO 140.0f
+static const char *about_state(void) {
+  const char *av = update_avail();
+  int st = update_state();
+  return av                   ? T1("Version {v} is available", "v", av)
+         : st == UPD_CHECKING ? T("Checking for updates…")
+         : st == UPD_ERROR    ? T("Could not check for updates")
+                              : T("Up to date");
+}
+static float about_state_w(void) {
+  return 40 + text_width(about_state(), 26, 700, 0);
+}
+static float about_new_w(void) { /* the What's new button */
+  return 40 + 26 + 10 + text_width(T("What\xe2\x80\x99s new"), 26, 700, 0);
+}
+static int about_two_rows(void) { /* the button goes under the state where the two are too long for one line */
+  return about_state_w() + 14 + about_new_w() > CLW - 30 - AB_ICO - 30 - 30;
+}
+static float about_bh(void) { /* the words beside the icon */
+  float sh = 16 + text_line_height(26);
+  return text_line_height(46) + 4 + text_line_height(28) + 14 + sh + (about_two_rows() ? 12 + sh : 0);
+}
 static float about_hd(void) {
-  float b = text_line_height(46) + 4 + text_line_height(28) + 14 + 16 + text_line_height(26);
+  float b = about_bh();
   return b > AB_ICO ? b : AB_ICO;
 } /* the head: icon and words, centred */
 static float about_h(void) {
@@ -4713,7 +4857,6 @@ static void preview_about(float x, float y, float w) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float h = about_h();
   const char *av = update_avail();
-  int st = update_state();
   gfx_rrect(x, y, w, h, 18, RGB(0x1c, 0x1a, 0x24));
   static char icon[1100];
   if (!icon[0])
@@ -4722,24 +4865,25 @@ static void preview_about(float x, float y, float w) {
   GLuint t = img_get(icon, 256, 256, &asp);
   if (t)
     gfx_image(t, ix, y + 28 + (about_hd() - AB_ICO) / 2, AB_ICO, AB_ICO, 0, WHITE_A(255), 0, 0, 1, 1);
-  const char *stt = av                   ? T1("Version {v} is available", "v", av)
-                    : st == UPD_CHECKING ? T("Checking for updates…")
-                    : st == UPD_ERROR    ? T("Could not check for updates")
-                                         : T("Up to date");
-  float sh = 16 + text_line_height(26), bh = text_line_height(46) + 4 + text_line_height(28) + 14 + sh, hd = about_hd(),
-        ty = y + 28 + hd / 2 - bh / 2, tx = rtl ? ix - 30 : ix + AB_ICO + 30;
+  const char *stt = about_state();
+  float sh = 16 + text_line_height(26), ty = y + 28 + about_hd() / 2 - about_bh() / 2,
+        tx = rtl ? ix - 30 : ix + AB_ICO + 30;
   text_draw("Origin", tx, ty, 46, 800, WHITE_A(255), -0.8f, 0, al);
   ty += text_line_height(46) + 4;
   text_draw(T1("Version {v}", "v", update_current()[0] ? update_current() : "…"), tx, ty, 28, 500, WHITE_A(200), 0, 0,
             al);
   ty += text_line_height(28) + 14;
-  float sw = 40 + text_width(stt, 26, 700, 0), sx = rtl ? tx - sw : tx;
+  float sw = about_state_w(), sx = rtl ? tx - sw : tx;
   gfx_rrect(sx, ty, sw, sh, sh / 2, av ? ACC : WHITE_A(24));
   text_draw(stt, sx + 20, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, av ? ACC_FG : WHITE_A(230), 0, 0,
             ALIGN_LEFT);
   {
     const char *wl = T("What\xe2\x80\x99s new");
-    float ww = 40 + 26 + 10 + text_width(wl, 26, 700, 0), wx = rtl ? sx - 14 - ww : sx + sw + 14;
+    float ww = about_new_w(), wx = rtl ? sx - 14 - ww : sx + sw + 14;
+    if (about_two_rows()) {
+      wx = rtl ? tx - ww : tx;
+      ty += sh + 12;
+    }
     int f = wnBtn; /* the version's page again */
     if (f) {
       gfx_rrect(wx, ty, ww, sh, sh / 2, ACC);
@@ -5008,7 +5152,7 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
   }
   line(o->raw ? o->lb : T(o->lb), L, y + 16, 34, o->sub ? 26 : 30, o->sub ? 500 : 500, lc, -0.2f, tw, al);
   if (o->ds[0] && keep_ds(o)) {
-    text_draw_wrapped(o->raw ? o->ds : T(o->ds), L, y + 16 + 34 + 4 + (DS_LH - text_line_height(DS_PX)) / 2, tw, 3,
+    text_draw_wrapped(o->raw ? o->ds : T(o->ds), L, y + 16 + 34 + 4 + (DS_LH - text_line_height(DS_PX)) / 2, tw, DS_MAX,
                       DS_PX, 400, dc, 0, al, DS_LH);
   }
   if (tk < 1) {
@@ -5286,7 +5430,7 @@ static void draw_phone(void) {
                                                                           : text_width(v, PH_TX_SMALL + 1, 600, 0)) +
                            12
                      : 0;
-      int dl = ds ? text_wrap_count(ds, W - rw - 8, 3, PH_TX_SMALL, 400, 0) : 0;
+      int dl = ds ? text_wrap_count(ds, W - rw - 8, DS_MAX, PH_TX_SMALL, 400, 0) : 0;
       float h = 22 + 20 + (dl ? 4 + dl * 17 : 0);
       if (h < 56)
         h = 56;
@@ -5298,7 +5442,7 @@ static void draw_phone(void) {
           gfx_opacity_push(0.4f);
         text_draw(lb, X0, y + 11, PH_TX_BODY + 1, 600, PH_TXT, 0, W - rw - 8, ALIGN_LEFT);
         if (dl)
-          text_draw_wrapped(ds, X0, y + 34, W - rw - 8, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
+          text_draw_wrapped(ds, X0, y + 34, W - rw - 8, DS_MAX, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
         if (sw)
           ph_switch(X0 + W - 48, y + h / 2, !strcmp(cur_val(o), "true"));
         else if (v)
@@ -5500,7 +5644,8 @@ static void draw(void) {
     line(T(c->lb), (rtl ? cx + CATW - 70 : cx + 70) + nx, y + ny, 64, 30, 500, tc, -0.2f,
          CATW - 90 - (c->opts == supS && update_avail() ? 30 : 0), al);
     if (c->opts == supS && update_avail())
-      gfx_circle((rtl ? cx + 22 + 5 : cx + CATW - 22 - 5) + nx, y + 32 + ny, 5, SET_CURRENT); /* an update is waiting */
+      gfx_circle((rtl ? cx + 22 + 5 : cx + CATW - 22 - 5) + nx, y + 32 + ny, 5,
+                 f ? SET_FOCUS_TEXT : SET_CURRENT); /* an update is waiting */
     gfx_opacity_pop();
   }
   gfx_offset_pop();
@@ -5550,7 +5695,7 @@ static void draw(void) {
       if (S.optY[i] + S.optH[i] < vis0 || S.optY[i] > vis1)
         continue; /* only what can be seen */
       float ry = S.optY[i] + S.ra[i].dy.v;
-      int f = inZ && i == S.idx;
+      int f = inZ && i == S.idx && !wnBtn;
       if (S.zone != 2 && S.cat == S.shown)
 #if SB_PRECISE_POINTER_NAV
         hit_act(clx, ry, CLW, S.optH[i], settings_click, i, SCROLL_OPTIONS);
@@ -5630,7 +5775,7 @@ static void draw(void) {
         hit_act(ax + 36, y, 52, 68, ord_arrow, 1, 0);
       } else if (on)
         icon_draw("check", (rtl ? clx + 24 + 2 : clx + CLW - 24 - 2 - 28) + nx + ex, y + 20 + ny, 28,
-                  SET_CURRENT);
+                  f ? SET_FOCUS_TEXT : SET_CURRENT);
       gfx_opacity_pop();
     }
     gfx_offset_pop();
@@ -5662,7 +5807,7 @@ static void draw(void) {
     if (S.zone == 0) {
       ks[n].k = K_OK;
       ks[n].k2 = 0;
-      ks[n++].l = T("Open");
+      ks[n++].l = T(cats[S.cat].out ? "Select" : "Open");
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = T("Leave settings");
@@ -5671,12 +5816,17 @@ static void draw(void) {
       ks[n].k2 = 0;
       ks[n++].l = T("Stop the test");
     } else if (S.zone == 1) {
-      ks[n].k = K_LEFT;
-      ks[n].k2 = K_RIGHT;
-      ks[n++].l = T("Change");
-      ks[n].k = K_OK;
-      ks[n].k2 = 0;
-      ks[n++].l = T("All choices");
+      int h = S.keysHint;
+      if (h == HINT_VALUES) {
+        ks[n].k = K_LEFT;
+        ks[n].k2 = K_RIGHT;
+        ks[n++].l = T("Change");
+      }
+      if (h != HINT_NONE) {
+        ks[n].k = K_OK;
+        ks[n].k2 = 0;
+        ks[n++].l = T(h == HINT_DO ? "Select" : h == HINT_OPEN ? "Open" : h == HINT_SWITCH ? "Change" : "All choices");
+      }
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = T("Go to the categories");
@@ -5687,7 +5837,7 @@ static void draw(void) {
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = ordLift >= 0 ? T("Drop here") : T("Back");
-    } else if (pick_setting() == &tickPicker) {
+    } else if (pick_setting() == &tickPicker || is_ticks(pick_setting()) || is_lang_filter(pick_setting())) {
       ks[n].k = K_OK;
       ks[n].k2 = 0;
       ks[n++].l = T("Change");
