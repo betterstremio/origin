@@ -1,5 +1,5 @@
-/* tests/imgpolicy/imgpolicy_test.c : img_pixels_ok and img_file_allowed (src/ui/img_policy.c): the size a decoded
- * picture may have, and the local files a file:// address may name */
+/* tests/imgpolicy/imgpolicy_test.c : src/ui/img_policy.c: the size a decoded picture may have, the local files a
+ * file:// address may name, and which pictures go first when memory is short */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,12 +121,37 @@ int main(int argc, char **argv) {
   CHECK(img_pixels_ok(IMG_MAX_PIXELS, 1));
   CHECK(!img_pixels_ok(IMG_MAX_PIXELS + 1, 1));
 
+  /* what goes first when memory is short */
+  CHECK(img_far_score(9, 5, 0) > img_far_score(8, 5, 5000)); /* the farther row, however lately asked for */
+  CHECK(img_far_score(1, 5, 0) == img_far_score(9, 5, 0)); /* above as below */
+  CHECK(img_far_score(5, 5, 10) > img_far_score(5, 5, 9)); /* in a row, the one asked for longest ago */
+  CHECK(img_far_score(-1, 5, 7) == img_far_score(7, 5, 7));
+  CHECK(img_far_score(40, -1, 7) == img_far_score(2, -1, 7)); /* no row in focus: the age alone */
+  CHECK(img_far_score(6, 5, 0xffffffffu) < img_far_score(7, 5, 0)); /* (an age never reaches into the rows) */
+  CHECK(img_wait_cap(30L * 1024 * 1024) == 10L * 1024 * 1024);
+  CHECK(img_wait_cap(384L * 1024 * 1024) == 32L * 1024 * 1024);
+  CHECK(img_rows_kept(40L * 1024 * 1024) == 2 && img_rows_kept(96L * 1024 * 1024) == 3);
+
   /* URL kind */
   CHECK(img_url_is_file("file:///a/b.webp"));
   CHECK(!img_url_is_file("https://example.com/a.jpg"));
   CHECK(!img_url_is_file("FILE:///a"));
   CHECK(!img_url_is_file("file:/a"));
   CHECK(!img_url_is_file(NULL));
+
+  /* what a decode takes: a progressive JPEG twice as much */
+  static const unsigned char plain[] = { 0xff, 0xd8, 0xff, 0xe0, 0, 4, 0xff, 0xc2, 0xff, 0xc0, 0, 11 },
+                             prog[] = { 0xff, 0xd8, 0xff, 0xdb, 0, 3, 9, 0xff, 0xff, 0xc2, 0, 11 };
+  CHECK(img_decode_bytes(plain, sizeof plain, 1000, 1000) == 6000000); /* (FFC2 inside a segment is no marker) */
+  CHECK(img_decode_bytes(prog, sizeof prog, 1000, 1000) == 13000000);
+  CHECK(img_decode_bytes(prog, sizeof prog, 60000, 60000) == 0);
+  CHECK(img_decode_bytes((const unsigned char *)"RIFF", 4, 100, 100) == 60000);
+  for (size_t k = 0; k <= sizeof prog; k++) { /* cut anywhere */
+    unsigned char *c = malloc(k ? k : 1);
+    memcpy(c, prog, k);
+    img_decode_bytes(c, k, 10, 10);
+    free(c);
+  }
 
   /* file policy */
   const char *roots[] = { "/opt/origin/assets", "/var/cache/origin/" };
