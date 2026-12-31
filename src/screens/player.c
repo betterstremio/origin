@@ -12558,6 +12558,8 @@ static struct PhGeo {
 } PHG;
 /* how high the controls at the bottom stand, the times over the bar with them (as last drawn) */
 static float ph_ctl_h(void) {
+  if (PHG.H < 290 * PHG.d)
+    return 0; /* (the largest sizes: over the times would be on the Pause button; between them, as ever) */
   return PHG.H - PHG.timesY + 8 * PHG.d;
 }
 static const float PH_RATES[6] = {
