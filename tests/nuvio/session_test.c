@@ -1,10 +1,14 @@
 /* the Nuvio session when an account is signed out while a request is on its way, and what goes with an account when the
    device changes to another one: src/core/nuvio.c over the real store, with a made-up network */
+#include "core/json.h"
 #include "core/net.h"
 #include "core/nuvio.h"
 #include "core/store.h"
 #include "core/stremio.h"
 #include "core/sync.h"
+#include "core/tmdb.h"
+#include "core/app.h"
+#include "core/i18n.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +60,9 @@ unsigned net_send(const char *method, const char *url, const char *headers, cons
   (void)len;
   return net_post_hdr_t(url, body, "", headers, timeoutMs, cb, ud);
 }
+unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud) {
+  return net_post_hdr_t(url, "", "", "", timeoutMs, cb, ud);
+}
 static int asked(const char *part) { /* the place of a waiting request, -1: none */
   for (int i = 0; i < nq; i++)
     if (strstr(q[i].url, part))
@@ -86,14 +93,11 @@ int device_kids_active(void) {
 void lib_invalidate(void) {}
 void recs_account_changed(void) {}
 void sb_account_moved(void) {}
-const char *T(const char *s) {
-  return s;
-}
-unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud) {
-  return net_post_hdr_t(url, "", "", "", timeoutMs, cb, ud);
-}
 cJSON *sb_addons_account(void) {
   return store_node("addons");
+}
+void sync_addons_again(void) {
+  nv_sync_addons(NULL, NULL);
 }
 void sync_home_changed(void) {}
 int tmdb_builtin(void) {
@@ -102,12 +106,15 @@ int tmdb_builtin(void) {
 int tmdb_key_offer(const char *k, int fromNuvio) {
   (void)k;
   (void)fromNuvio;
-  return 0;
+  return TKO_SAME;
 }
-void toast(const char *msg, int ms, const char *key) {
+void toast(const char *msg, int ms, const char *icon) {
   (void)msg;
   (void)ms;
-  (void)key;
+  (void)icon;
+}
+const char *T(const char *s) {
+  return s;
 }
 const char *sb_auth_key(void) {
   return store_get("authKey", NULL);
@@ -135,7 +142,6 @@ static int playing;
 int player_open(void) {
   return playing;
 }
-void sync_addons_again(void) {}
 static int metas; /* titles the addons were asked about: none of them knows any */
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
   (void)type;
@@ -430,6 +436,104 @@ static void code_left_open(void) {
   CHECK(!strcmp(polled(401, NO), "expired"));
 }
 
+/* ---- whose addons a profile has: 1 has films, 2 has sports or uses 1's ---- */
+static char addonsUrl[256];
+static int added;
+static void on_added(int changed, void *ud) {
+  (void)ud;
+  added = changed;
+}
+static void addons_say(const char *json) { /* a sync of the profile in use, its own table answering json */
+  added = -9;
+  nv_sync_addons(on_added, NULL);
+  if (asked("home_catalog_settings") >= 0)
+    answer("home_catalog_settings", 200, "[]");
+  if (asked("provider_credentials") >= 0)
+    answer("provider_credentials", 200, "[]");
+  int i = asked("/addons?");
+  snprintf(addonsUrl, sizeof addonsUrl, "%s", i >= 0 ? q[i].url : "");
+  answer("/addons?", 200, json);
+}
+static const char *first_addon(void) {
+  return js_str(cJSON_GetArrayItem(sb_addons_account(), 0), "transportUrl", "");
+}
+static void profiles_say(int shared) {
+  char j[300];
+  nv_pull_profiles(done, NULL);
+  snprintf(j, sizeof j,
+           "[{\"profile_index\":1,\"name\":\"Films\"},{\"profile_index\":2,\"name\":\"Sports\","
+           "\"uses_primary_addons\":%s}]",
+           shared ? "true" : "false");
+  answer("sync_pull_profiles", 200, j);
+  answer("sync_pull_profile_locks", 200, "[]");
+  nq = 0; /* (the avatars, and the addons asked again by itself: each step below asks its own) */
+}
+#define FILMS "[{\"url\":\"http://film.test/manifest.json\"}]"
+#define SPORT "[{\"url\":\"http://sport.test/manifest.json\"}]"
+static void whose_addons(void) {
+  nq = 0;
+  store_set("acctKind", "nuvio");
+  store_set("nvOwner", "ann");
+  store_set("nvProfile", "1");
+  store_remove("addons");
+  profiles_say(0);
+  addons_say(FILMS);
+  answer("film.test", 200, "{\"id\":\"film\"}");
+  CHECK(added == 1 && strstr(addonsUrl, "profile_id=eq.1&"));
+  CHECK(!strcmp(first_addon(), "http://film.test/manifest.json"));
+  /* 2 has its own: asked by its number, and an answer for 1 still on its way does not land in it */
+  added = -9;
+  nv_sync_addons(on_added, NULL);
+  int late = asked("/addons?");
+  CHECK(late >= 0);
+  nv_profile_select(2);
+  CHECK(!sb_addons_account());
+  answer("/addons?", 200, FILMS);
+  if (asked("film.test") >= 0)
+    answer("film.test", 200, "{\"id\":\"film\"}");
+  CHECK(added == 0 && !sb_addons_account());
+  nq = 0;
+  addons_say(SPORT);
+  answer("sport.test", 200, "{\"id\":\"sport\"}");
+  CHECK(strstr(addonsUrl, "profile_id=eq.2&") && !strcmp(first_addon(), "http://sport.test/manifest.json"));
+  /* no addons, says Nuvio: its own list stays, and the account's older table, which knows no profiles, is not asked */
+  addons_say("[]");
+  CHECK(asked("tv_addons") < 0);
+  answer("sync_pull_addons", 200, "[]");
+  CHECK(added == 0 && !strcmp(first_addon(), "http://sport.test/manifest.json"));
+  /* it uses 1's for a while, then its own again, and has none: 1's do not stay */
+  profiles_say(1);
+  addons_say(FILMS);
+  answer("film.test", 200, "{\"id\":\"film\"}");
+  CHECK(strstr(addonsUrl, "profile_id=eq.1&") && !strcmp(first_addon(), "http://film.test/manifest.json"));
+  profiles_say(0);
+  addons_say("[]");
+  answer("sync_pull_addons", 500, "{}"); /* (no answer is not "none") */
+  CHECK(sb_addons_account() != NULL);
+  addons_say("[]");
+  answer("sync_pull_addons", 200, "[]");
+  CHECK(added == 1 && !sb_addons_account());
+  /* its own one is there again but does not answer: 1's do not stay for it, its own would */
+  profiles_say(1);
+  addons_say(FILMS);
+  answer("film.test", 200, "{\"id\":\"film\"}");
+  profiles_say(0);
+  addons_say(SPORT);
+  answer("sport.test", 0, "");
+  CHECK(added == 1 && !sb_addons_account());
+  addons_say(SPORT);
+  answer("sport.test", 200, "{\"id\":\"sport\"}");
+  addons_say("[{\"url\":\"http://other.test/manifest.json\"}]");
+  answer("other.test", 0, "");
+  CHECK(added == 0 && !strcmp(first_addon(), "http://sport.test/manifest.json"));
+  /* 1 itself still has its own, and may ask the older table */
+  nv_profile_select(1);
+  CHECK(!strcmp(first_addon(), "http://film.test/manifest.json"));
+  addons_say("[]");
+  CHECK(asked("tv_addons") >= 0);
+  nq = 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2)
     return 2;
@@ -441,6 +545,7 @@ int main(int argc, char **argv) {
   profile_deleted();
   code_left_open();
   CHECK(nq == 0);
+  whose_addons();
   no_names();
   left_alone();
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);

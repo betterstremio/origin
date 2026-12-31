@@ -15,6 +15,7 @@ static cJSON *merged; /* the list handed out while the account lacks the addon *
 static const cJSON *deviceAddon;
 static const cJSON *srcSeen;
 static int srcN, manVer, mergedVer;
+static unsigned srcGen;
 
 static int is_kitsu(const cJSON *ad) {
   return !strcmp(js_str(ad, "transportUrl", ""), ANIME_KITSU_URL) ||
@@ -86,7 +87,7 @@ cJSON *anime_addons_merge(cJSON *raw) {
       if (is_kitsu(ad) && sb_addon_on(ad))
         return raw; /* the account has it: its own entry serves */
   int n = raw ? cJSON_GetArraySize(raw) : 0;
-  if (merged && srcSeen == raw && srcN == n && mergedVer == manVer)
+  if (merged && srcSeen == raw && srcN == n && mergedVer == manVer && srcGen == store_addons_gen())
     return merged;
   cJSON_Delete(merged);
   merged = raw ? cJSON_Duplicate(raw, 1) : cJSON_CreateArray();
@@ -97,6 +98,7 @@ cJSON *anime_addons_merge(cJSON *raw) {
   deviceAddon = e;
   srcSeen = raw;
   srcN = n;
+  srcGen = store_addons_gen();
   mergedVer = manVer;
   return merged;
 }

@@ -1,11 +1,13 @@
 #!/bin/bash
-# tests/nuvio/run.sh: the Nuvio merge, Home's settings, the profile swap of the store, the session and whole syncs against a made-up server, under AddressSanitizer. Needs gcc and SDL2's headers.
+# tests/nuvio/run.sh: the Nuvio merge, Home's settings, the profile swap of the store (with the Anime tab's addon too), the session and whole syncs against a made-up server, under AddressSanitizer. Needs gcc and SDL2's headers.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$HERE/../.."; O="${TMPDIR:-/tmp}/nuvio-test.$$"; mkdir -p "$O"
 F="-std=c11 -D_GNU_SOURCE -g -O1 -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$ROOT/src -I$ROOT/third_party/cjson"
 gcc $F "$HERE/merge_test.c" "$ROOT/src/core/nuvio_merge.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$O/merge" || exit 1
 gcc $F "$HERE/home_test.c" "$ROOT/src/core/nuvio_home.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$O/home" || exit 1
 gcc $F $(sdl2-config --cflags) "$HERE/store_test.c" "$ROOT/src/core/store.c" "$ROOT/src/core/storescope.c" "$ROOT/third_party/cjson/cJSON.c" $(sdl2-config --libs) -lm -lpthread -o "$O/store" || exit 1
+# (without AddressSanitizer, which never gives freed memory out again so soon: the test is about just that)
+gcc ${F%%-fsanitize*} -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/kitsu_test.c" "$ROOT/src/core/anime_addon.c" "$ROOT/src/core/store.c" "$ROOT/src/core/storescope.c" "$ROOT/third_party/cjson/cJSON.c" $(sdl2-config --libs) -lm -lpthread -o "$O/kitsu" || exit 1
 python3 "$ROOT/tools/sbkeys.py" /dev/null "$O/sbkeys.h" || exit 1 # (no keys: the test has a server of its own)
 STRIP=-Wl,--gc-sections; [ "$(uname -s)" = Darwin ] && STRIP=-Wl,-dead_strip
 gcc $F -Dtime=test_time -ffunction-sections -fdata-sections -I"$O" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/session_test.c" "$ROOT/src/core/nuvio.c" "$ROOT/src/core/nuvio_merge.c" "$ROOT/src/core/nuvio_home.c" "$ROOT/src/core/store.c" "$ROOT/src/core/storescope.c" "$ROOT/third_party/cjson/cJSON.c" "$STRIP" $(sdl2-config --libs) -lm -lpthread -o "$O/session" || exit 1
@@ -21,5 +23,6 @@ echo "== merge"; ASAN_OPTIONS=detect_leaks=$LEAKS "$O/merge" || rc=1
 echo "== home"; ASAN_OPTIONS=detect_leaks=$LEAKS "$O/home" || rc=1
 echo "== store"; mkdir -p "$O/data"; ASAN_OPTIONS=detect_leaks=0 "$O/store" "$O/data" || rc=1
 echo "== session"; mkdir -p "$O/data2"; ASAN_OPTIONS=detect_leaks=0 "$O/session" "$O/data2" || rc=1
+echo "== kitsu"; mkdir -p "$O/data4"; "$O/kitsu" "$O/data4" || rc=1
 echo "== sync"; mkdir -p "$O/data3/acct"; ASAN_OPTIONS=detect_leaks=0 "$O/sync" "$O/data3" 2>"$O/sync.err" || rc=1; grep -E "runtime error|ERROR" "$O/sync.err" && rc=1
 rm -rf "$O"; [ $rc = 0 ] && echo "ALL PASSED" || echo "FAILED"; exit $rc

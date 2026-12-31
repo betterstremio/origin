@@ -497,6 +497,7 @@ void store_scope_note(const char *k) {
     store_set(wk, store_get(k, "false"));
 }
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n) {
+  store_addons_moved();
   if (scopeObserver)
     scopeObserver(from, to);
   char d[1100];
