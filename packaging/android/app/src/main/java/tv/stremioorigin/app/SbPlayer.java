@@ -392,6 +392,11 @@ public final class SbPlayer {
                     audioOff = true; keepMs = -1; long pos = player.getCurrentPosition();   // (no sound: nothing to keep)
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
                     player.seekTo(pos); player.prepare(); player.play(); refresh(); return; }
+                // a list that is still being made, begun at its first piece or paused for long: the place is no longer in it. Near its
+                // newest, as a channel plays
+                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && player != null) {
+                    Log.w(TAG, "player: the place has left the list: on near its newest");
+                    player.seekToDefaultPosition(); player.prepare(); refresh(); return; }
                 if (retrySeek(e)) return;
                 String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Throwable c = e.getCause(); if (c != null && c.getMessage() != null) m += " (" + c.getMessage() + ")";
