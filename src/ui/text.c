@@ -953,7 +953,7 @@ static float shape_run(Shaped *out, Font *f, const uint32_t *cps, int a, int b, 
     hb_buffer_set_script(buf, sc ? sc : HB_SCRIPT_COMMON);
     hb_buffer_set_flags(buf, HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES);
   } else
-    hb_buffer_set_script(buf, f->fam == FAM_ARABIC ? HB_SCRIPT_ARABIC : HB_SCRIPT_LATIN);
+    hb_buffer_set_script(buf, f->fam == FAM_ARABIC || sc == HB_SCRIPT_ARABIC ? HB_SCRIPT_ARABIC : HB_SCRIPT_LATIN);
   hb_buffer_set_language(buf, hb_language_get_default());
   hb_shape(f->hb, buf, NULL, 0); /* Onest as drawn: no stylistic sets */
   unsigned n = hb_buffer_get_length(buf);
@@ -1025,6 +1025,10 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     own = font_get(FAM_USER, weight); /* NULL when it cannot be made: the line is Onest's */
     weight = 600;
   }
+  int ownArabic = own != NULL; /* the chosen font has all the line's Arabic letters and marks: one missing (a Kurdish
+                                  letter) and the whole line is Noto Sans Arabic's, not a mix of two inside a word */
+  for (int i = 0; i < n && ownArabic; i++)
+    ownArabic = !is_arabic((int)cps[i]) || is_ign(cps[i]) || font_has(own, cps[i]);
   /* runs: same level, same font, and (for fallback fonts) one script; a Latin line is one cluster per letter, all Inter
    */
   typedef struct {
@@ -1064,6 +1068,10 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
       if (covered)
         fid = own ? FAM_USER : FAM_ATKINSON;
     }
+    if (ownArabic && fid == FAM_ARABIC) {
+      fid = FAM_USER;
+      sc = HB_SCRIPT_ARABIC;
+    }
     if (fid >= FAM_FB) {
       sc = hb_unicode_script(uf, c);
       if (!strong_script(sc))
@@ -1072,6 +1080,8 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     Run *p = nr ? &runs[nr - 1] : NULL;
     if (p && p->lv == levels[i] && p->fid == fid && fid != FID_TAG && p->b == i) {
       if (fid < FAM_FB || sc == HB_SCRIPT_COMMON || p->sc == sc) {
+        if (fid < FAM_FB && sc)
+          p->sc = sc; /* (Arabic after a quote or a dash of the same font) */
         p->b = j;
         i = j;
         continue;
@@ -1335,9 +1345,12 @@ static void raster_box(unsigned char *bmp, int w, int hgt, const Box *b, float x
     }
   }
 }
-static unsigned char *raster_bitmap(Shaped *s, int px, int *ow, int *oh,
-                                    int *oasc) { /* any thread: glyphs into an alpha bitmap */
-  int asc = (int)(px * 0.97f + 0.5f), hgt = (int)(px * 1.21f + 0.999f);
+static int ascent(int px) {
+  return (int)(px * 0.97f + 0.5f);
+}
+static unsigned char *raster_bitmap(Shaped *s, int px, int *ow, int *oh, int *oasc,
+                                    int *orise) { /* any thread: glyphs into an alpha bitmap */
+  int asc = ascent(px), hgt = (int)(px * 1.21f + 0.999f);
   int w = (int)ceilf(s->width) + 4;
   if (w < 1)
     w = 1;
@@ -1372,6 +1385,19 @@ static unsigned char *raster_bitmap(Shaped *s, int px, int *ow, int *oh,
     FT_Bitmap *b = &fc->glyph->bitmap;
     int gx = (int)floorf(g->x + 0.5f) + fc->glyph->bitmap_left + 2, gy = asc - fc->glyph->bitmap_top + (int)g->y;
     int below = gy + (int)b->rows; /* a deep tail (Arabic's final letters, Thai's lower vowels) under the line box */
+    if (gy < 0 && gy >= -px) { /* marks over a tall letter (Amiri's, Noto Sans Arabic's shadda with a vowel) */
+      int up = -gy;
+      unsigned char *taller = realloc(bmp, (size_t)w * (hgt + up));
+      if (taller) { /* (no memory: they are cut at the box) */
+        memmove(taller + (size_t)w * up, taller, (size_t)w * hgt);
+        memset(taller, 0, (size_t)w * up);
+        bmp = taller;
+        hgt += up;
+        asc += up;
+        gy = 0;
+        below += up;
+      }
+    }
     if (below > hgt && below <= hgt + px) {
       unsigned char *taller = realloc(bmp, (size_t)w * below);
       if (taller) { /* (no memory: the tail is cut at the box) */
@@ -1396,6 +1422,7 @@ static unsigned char *raster_bitmap(Shaped *s, int px, int *ow, int *oh,
   *ow = w;
   *oh = hgt;
   *oasc = asc;
+  *orise = asc - ascent(px);
   return bmp;
 }
 static void upload_line(unsigned char *bmp, int w, int hgt, int asc, SbLine *out,
@@ -1414,11 +1441,12 @@ static void upload_line(unsigned char *bmp, int w, int hgt, int asc, SbLine *out
   out->baseline = asc;
 }
 static int rasterise(Shaped *s, int px, SbLine *out, AtlasSlot *slot) {
-  int w, h, asc;
-  unsigned char *bmp = raster_bitmap(s, px, &w, &h, &asc);
+  int w, h, asc, rise;
+  unsigned char *bmp = raster_bitmap(s, px, &w, &h, &asc, &rise);
   if (!bmp)
     return 0;
   upload_line(bmp, w, h, asc, out, slot);
+  out->rise = (float)rise;
   free(bmp);
   return 1;
 }
@@ -1470,7 +1498,7 @@ typedef struct {
   char *key;
   unsigned hash;
   unsigned char *bmp;
-  int w, h, asc, cut;
+  int w, h, asc, rise, cut;
   float width, scale;
 } TRes;
 static TReq tq[TQ];
@@ -1539,7 +1567,7 @@ static void *text_worker(void *a) {
     r.cut = cut;
     r.width = sh.width;
     r.scale = sc;
-    r.bmp = cps ? raster_bitmap(&sh, spx, &r.w, &r.h, &r.asc) : NULL;
+    r.bmp = cps ? raster_bitmap(&sh, spx, &r.w, &r.h, &r.asc, &r.rise) : NULL;
     shaped_free(&sh);
     free(cps);
     free(q.utf8);
@@ -1610,6 +1638,7 @@ static void text_take(void) { /* the thread's finished lines into the cache (upl
       line.w = (int)ceilf(line.w / sc);
       line.h = (int)ceilf(line.h / sc);
       line.baseline = (int)(line.baseline / sc + 0.5f);
+      line.rise = r->rise / sc;
       line.ellipsis = r->cut;
       Entry *e = &cache[slot];
       e->key = r->key;
@@ -1737,6 +1766,7 @@ static const SbLine *text_line_(const char *utf8, int px, int weight, float trac
   line.w = (int)ceilf(line.w / sscale);
   line.h = (int)ceilf(line.h / sscale);
   line.baseline = (int)(line.baseline / sscale + 0.5f);
+  line.rise /= sscale;
   line.ellipsis = cut;
   shaped_free(&s);
   free(cps);
@@ -1809,7 +1839,8 @@ static float draw_at(const char *utf8, float x, float y, int px, int weight, uin
   } /* (mirrored: laid out left to right, the mirror turns it) */
   float dx = align == ALIGN_CENTER ? -l->width / 2 : align == ALIGN_RIGHT ? -l->width : 0;
   /* the bitmap is 2 px wider on the left (glyph overhang) */
-  gfx_alpha_tex_uv(l->tex, x + dx - 2.0f / sscale, y, (float)l->w, (float)l->h, color, l->u0, l->v0, l->u1, l->v1);
+  gfx_alpha_tex_uv(l->tex, x + dx - 2.0f / sscale, y - l->rise, (float)l->w, (float)l->h, color, l->u0, l->v0, l->u1,
+                   l->v1);
   return l->width;
 }
 float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW,

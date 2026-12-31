@@ -26,3 +26,5 @@ mkdir -p "$OUT"
 gl=""; if [ "$(uname -s)" = Linux ]; then gl="-DSB_GL_ES=1"; fi # (ui/text.h includes ui/gl.h: a Mac's header without it)
 "${CC:-cc}" -std=c11 $gl -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" "$ROOT/tests/subs/subwrap_test.c" -o "$OUT/subwrap_test"
 "$OUT/subwrap_test"
+"${CC:-cc}" -std=c11 -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" "$ROOT/tests/subs/subfonts_test.c" -o "$OUT/subfonts_test"
+"$OUT/subfonts_test" "$ROOT/assets/fonts"

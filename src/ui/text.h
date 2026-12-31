@@ -28,9 +28,10 @@ int text_user_font(const char *path, int index);
 
 typedef struct {
   GLuint tex; /* alpha texture of the whole line (0 while it is being made) */
-  int w, h; /* texture size in layout units (the line box, taller when a letter's tail goes below it) */
+  int w, h; /* texture size in layout units (the line box, taller when a letter's tail or marks go past it) */
   float width; /* advance width of the text in layout units */
   int baseline; /* baseline offset from the top of the box */
+  float rise; /* how far the box starts above the line's own (a mark over a tall Arabic letter) */
   int ellipsis; /* 1 when the text was cut to fit */
   float u0, v0, u1, v1; /* where the line sits in its texture */
 } SbLine;
