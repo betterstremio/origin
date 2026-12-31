@@ -278,7 +278,7 @@ static void on_nv_login(int ok, const char *err, void *ud) {
 static void on_login(int ok, const char *err, void *ud) {
   (void)ud;
   if (!ok) {
-    snprintf(L.err, sizeof L.err, "%s", err && *err ? err : T("Sign-in failed"));
+    snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
   }
   L.err[0] = 0; /* sb_login stored the key and the user */
@@ -820,7 +820,9 @@ static void draw_phone(void) {
     touch_track(x, y - 4, sw, 56, ph_svc_track); /* a tap on either half, or a finger sliding across: 48 dp and more */
     y += 62;
   }
-  /* the browser */
+  /* the browser: as high with its button as while the code is asked for or when none came, so that the fields do not
+     move under a finger on its way to them */
+  const float brH = 88;
   if (L.qrOk) {
     int pr = touch_pressed(NULL, login_browser, 0, 0);
     gfx_rrect(x, y, W, 50, 12, pr ? WHITE_A(200) : WHITE_A(255));
@@ -828,25 +830,23 @@ static void draw_phone(void) {
     text_draw(bl, SB_W / 2, y + 25 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 700, RGB(18, 18, 20), 0,
               W - 20, ALIGN_CENTER);
     hit_act(x, y, W, 50, login_browser, 0, 0);
-    y += 58;
     char c[96];
     snprintf(c, sizeof c, "%s %s", T("Code"), L.code);
-    text_draw(c, SB_W / 2, y, PH_TX_SMALL + 1, 600, PH_TXT2, 0.5f, W, ALIGN_CENTER);
-    y += 30;
+    text_draw(c, SB_W / 2, y + 58, PH_TX_SMALL + 1, 600, PH_TXT2, 0.5f, W, ALIGN_CENTER);
+    y += brH;
   } else {
+    float ty = y + 24;
     if (L.stat[0]) { /* (a reason can be long: the network's, in the language) */
-      int ln = text_draw_wrapped(L.stat, SB_W / 2, y + 14, W, 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, ALIGN_CENTER, 18);
-      if (L.svc && !L.qrOk) { /* Nuvio's code did not come: a tap on the reason asks again */
-        float rh = 44 + (ln > 1 ? (ln - 1) * 18 : 0);
-        hit_act(x, y, W, rh, ph_qr_retry, 0, 0);
-        text_draw(T("Tap to try again"), SB_W / 2, y + 14 + ln * 18 + 2, PH_TX_SMALL, 600, PH_TXT2, 0, W, ALIGN_CENTER);
-        y += 22;
+      int ln = text_draw_wrapped(L.stat, SB_W / 2, ty, W, 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, ALIGN_CENTER, 18);
+      ty += ln * 18;
+      if (L.svc) { /* Nuvio's code did not come: a tap on the reason asks again */
+        text_draw(T("Tap to try again"), SB_W / 2, ty + 2, PH_TX_SMALL, 600, PH_TXT2, 0, W, ALIGN_CENTER);
+        ty += 22;
+        hit_act(x, y, W, fmaxf(brH, ty + 12 - y), ph_qr_retry, 0, 0);
       }
-      y += 44 + (ln > 1 ? (ln - 1) * 18 : 0);
-    } else {
-      text_draw(T("Getting a sign-in code…"), SB_W / 2, y + 14, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_CENTER);
-      y += 44;
-    }
+    } else
+      text_draw(T("Getting a sign-in code…"), SB_W / 2, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_CENTER);
+    y = fmaxf(y + brH, ty + 12);
   }
   gfx_rect(x, y + 10, W / 2 - 24, 1, WHITE_A(40));
   gfx_rect(x + W / 2 + 24, y + 10, W / 2 - 24, 1, WHITE_A(40));
