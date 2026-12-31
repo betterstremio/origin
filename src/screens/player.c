@@ -379,6 +379,7 @@ static struct {
      nl the wait for a first picture; nlGaveUp the wait ended the stream */
   int viaApp, nlGaveUp;
   LoadWatch nl;
+  LoadWatch altWait; /* the wait for a first picture while a second address (alt) is still to be tried */
   double lastPos;
   int isTrailer, isHls, liveCh;
   /* a live channel (live_tv): what can be watched of it now, the tries after a stop and when the next one is, the last
@@ -770,6 +771,7 @@ int player_away(void) {
    first picture (the TV's player, the converter) count from here, not from before the app left */
 void player_back(void) {
   lw_reset(&P.nl);
+  lw_reset(&P.altWait);
   if (P.dts.conv)
     P.dts.convT0 = now_();
   if (P.awayHeld && P.open && !P.closing && !P.failed && !P.live)
@@ -1178,13 +1180,13 @@ static int own_connection_retry(const char *why) {
     pl_load(u);
   return 1;
 }
-/* A load the TV's player never answers (core/loadwatch.h): no picture, and nothing more buffered for a while. 1 when
-   the wait is over and the stream is given up */
+/* A load the TV's player never answers (core/loadwatch.h; its second address was tried before, alt_wait): no picture,
+   and nothing more buffered for a while. 1 when the wait is over and the stream is given up */
 static int native_load_watch(VidState vs) {
   /* (a resume load still watched for #81's 702 is watched here too: r81_tick returns before this while it holds one) */
   if (P.failed || !P.started || P.pictured || !native_remote_source() || P.dts.conv || P.dts.deferUntil ||
-      P.dts.nativeOrd || P.r81.on || P.isTrailer || P.isHls || P.resolving || paused() || video_pause_intent() ||
-      video_live() || (vs != VID_LOADING && vs != VID_BUFFERING && vs != VID_PLAYING)) {
+      P.dts.nativeOrd || P.r81.on || (P.isHls && !P.isTrailer && !P.altTried) || P.resolving || paused() ||
+      video_pause_intent() || video_live() || (vs != VID_LOADING && vs != VID_BUFFERING && vs != VID_PLAYING)) {
     /* (VID_PLAYING without a picture: the TV's "bufferingEnd" before its first "playing") */
     lw_reset(&P.nl);
     return 0;
@@ -1379,6 +1381,35 @@ static void mark_watched(int completed) {
   mark_watched_of(&it, P.vid, P.videos, episodic());
 }
 static char resumeMsg[80];
+/* The stream's second address (a trailer's or a YouTube video's MP4 behind its HLS), once: the first one failed, or
+   never showed a picture */
+static void alt_load(const char *why) {
+  P.altTried = 1;
+  P.r81.release = 0;
+  fprintf(stderr, "[player] %s: the fallback URL\n", why);
+  /* the place asked and not yet reached, else the last one reached */
+  double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
+  P.loadAt = 0;
+  if (at > 0) { /* the other URL begins there: try_resume jumps at its first picture, as for any reload */
+    P.startAt = at;
+    P.didResume = 0;
+    P.live = 0;
+    P.liveT0 = 0;
+  } else
+    resumeMsg[0] = 0;
+  pl_load(P.alt);
+}
+/* 1 when the first address has shown no picture for a while, with no error to act on, and the second is untried */
+static int alt_wait(VidState vs) {
+  if (!P.alt[0] || P.altTried || P.failed || !P.started || P.pictured || P.dts.conv || P.dts.deferUntil || P.r81.on ||
+      P.resolving || paused() || video_pause_intent() || video_live() ||
+      (vs != VID_LOADING && vs != VID_BUFFERING && vs != VID_PLAYING)) {
+    lw_reset(&P.altWait);
+    return 0;
+  }
+  return lw_left(&P.altWait, now_(), video_load_generation(), video_buffered_end(), 0, LW_ALT_STALL_S, LW_ALT_MAX_S) <=
+         0;
+}
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
    load, try_resume jumps to it at the first picture), so they cannot disagree. 0: from the start. *fromLib is 1 when
    the library's saved place gives it (and the toast says so), 0 when the caller named it (P.startAt: another source,
@@ -9717,6 +9748,10 @@ void player_tick(float dt) {
     pl_load(P.url);
     vs = video_state();
   }
+  if (alt_wait(vs)) {
+    alt_load("no picture, and no error either");
+    vs = video_state();
+  }
 #if SB_WEBOS
   if (P.nlGaveUp && (P.pictured || video_live() || video_load_generation() != P.nl.gen)) {
     /* a given-up load whose picture came while the server was asked, or that the TV loaded afresh: no failure, and its
@@ -9731,20 +9766,7 @@ void player_tick(float dt) {
 #endif
   if ((vs == VID_ERROR || P.r81.release) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
-      P.altTried = 1;
-      P.r81.release = 0;
-      fprintf(stderr, "[player] error, the fallback URL\n");
-      /* the place asked and not yet reached, else the last one reached */
-      double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
-      P.loadAt = 0;
-      if (at > 0) { /* the other URL begins there: try_resume jumps at its first picture, as for any reload */
-        P.startAt = at;
-        P.didResume = 0;
-        P.live = 0;
-        P.liveT0 = 0;
-      } else
-        resumeMsg[0] = 0;
-      pl_load(P.alt);
+      alt_load("error");
     } else if (vs == VID_ERROR && !P.r81.release && own_connection_retry(video_error())) {
       P.errAt = 0; /* (the TV's player gave an error before any picture: the app's own connection is tried) */
     } else {
