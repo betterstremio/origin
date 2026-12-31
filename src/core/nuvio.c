@@ -942,7 +942,8 @@ static void on_add_pushed(int st, const cJSON *j, void *ud) {
   char s[160], p[1400];
   nv_scope(x->index, s, sizeof s);
   snprintf(p, sizeof p, "%s/acct/%s.json", store_data_dir(), s);
-  remove(p); /* (a slot freed on the phone: never the old profile's copy) */
+  remove(p); /* (a slot freed on the phone: never the old profile's copy, nor its Kids mark) */
+  device_kids_forget(s);
   nv_pull_profiles(x->cb, x->ud);
   free(x);
 }
@@ -1012,7 +1013,7 @@ void nv_profile_add(const char *name, NvDoneCb cb, void *ud) {
   rpc("sync_pull_profiles", NULL, on_add_pulled, x);
 }
 void nv_profile_select(int index) {
-  if (device_kids_active())
+  if (device_kids_active() && !device_kids_parent())
     return;
   int cur = nv_profile_current();
   if (cur == index)

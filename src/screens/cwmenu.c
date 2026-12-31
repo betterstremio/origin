@@ -2,6 +2,7 @@
    accent highlight gliding under the focus. */
 #include "core/saved_collections.h"
 #include "core/addons.h"
+#include "screens/profiles.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "ui/osk.h"
@@ -19,6 +20,7 @@
 #include "screens/streams.h"
 #include "core/anime_page.h"
 #include "core/app.h"
+#include "core/kidsgate.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -902,11 +904,14 @@ void cwmenu_show(const Item *it) {
     return; /* a collection card is no title: nothing to play, save or mark */
   float fx, fy, fw, fh, fr;
   int held = hold_trace_rect(&fx, &fy, &fw, &fh, &fr);
+  int kids = kids_active();
+  if (kids && !kg_state(it->type, it->id))
+    return; /* (nothing of a title that is not for this profile: a video, a channel without Live TV) */
   if (it->ep && it->video) { /* a channel's video: its sources, with Mark as watched */
     streams_show(it->type, it->id, it->videoId, it->name, it->epName);
     return;
   }
-  if (it->ep) {
+  if (it->ep && !kids) {
     revpanel_show(it, 0, held ? fx : 0, held ? fy : 0, held ? fw : 0, held ? fh : 0, held ? fr : 0);
     return;
   } /* an episode held: its reviews, with the menu's options among them */
@@ -957,7 +962,7 @@ void cwmenu_show(const Item *it) {
     }
   }
   if (it->ep)
-    add(A_STREAMS, "play", T("Streams"));
+    add(A_STREAMS, "play", T(kids ? "Play" : "Streams"));
   else if (plays && page)
     add(A_WATCH, "play", T("Watch live"));
   else if (!it->up && !plays && (it->video != VID_CHANNEL || it->cw))
@@ -977,7 +982,7 @@ void cwmenu_show(const Item *it) {
   /* a title with a page and sources: also one of a type its addon made up ("anime", "Arabic movie") */
   int titled =
       !strcmp(it->type, "movie") || !strcmp(it->type, "series") || (!plays && !it->video && !sb_is_channel(it));
-  if (!it->ep && !it->airs && titled)
+  if (!kids && !it->ep && !it->airs && titled)
     add(A_REFRESH, "refresh", T("Refresh sources"));
   int canMark = !it->airs && it->video != VID_CHANNEL &&
                 ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
@@ -985,11 +990,11 @@ void cwmenu_show(const Item *it) {
     int w = M.saidSeen = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));
   }
-  if (trailer_available(sb_meta_cached(it->type, it->id), it->id))
+  if (!kids && trailer_available(sb_meta_cached(it->type, it->id), it->id))
     add(A_TRAILER, "trailer", T("Trailer"));
   if (!it->ep && !it->video && !plays)
     add(A_SIMILAR, "similar", T("Watch something similar"));
-  if (!it->ep && sb_is_imdb(it->id))
+  if (!kids && !it->ep && sb_is_imdb(it->id))
     add(A_REVIEWS, "reviews", T("Reviews"));
   int inL = M.saidIn = lib_has(it->id);
   if (live)
@@ -997,7 +1002,7 @@ void cwmenu_show(const Item *it) {
         T(live_favourite(it->id) ? "Remove from favorites" : "Add to favorites"));
   else
     add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
-  if (!it->ep && (titled || it->anime))
+  if (!kids && !it->ep && (titled || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);

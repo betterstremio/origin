@@ -3,6 +3,7 @@
    A tap resumes or opens a title, a long press opens its card. The data is the TV Library's (lib.c). */
 #include "screens/phone.h"
 #include "screens/lib.h"
+#include "screens/profiles.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "core/downloads.h"
@@ -23,6 +24,9 @@ static struct {
   double refreshAt;
   int downloads;
 } B;
+static int downloads_here(void) { /* (a Kids profile has none) */
+  return downloads_enabled() && !kids_active();
+}
 static void downloads_act(int a, int b) {
   (void)a;
   (void)b;
@@ -69,6 +73,8 @@ static void enter(const void *p) {
   lib_ph_refresh();
 }
 static void tick(float dt) {
+  if (B.downloads && !downloads_here())
+    B.downloads = 0;
   if (B.downloads) {
     phone_downloads_tick(dt);
     return;
@@ -91,7 +97,7 @@ static void draw_page(void) {
   float top = phone_content_top();
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   float heading = top + PH_TOPBAR / 2 - text_line_height(22) / 2.0f;
-  if (B.downloads) {
+  if (B.downloads && downloads_here()) {
     float width = SB_W - 2 * PH_M;
     if (width > 720)
       width = 720;
@@ -104,7 +110,7 @@ static void draw_page(void) {
     return;
   }
   text_draw(T("My List"), PH_M, heading, 22, 800, PH_TXT, -0.4f, SB_W / 2, ALIGN_LEFT);
-  int downloadToolbar = downloads_enabled() && phone_is_tablet();
+  int downloadToolbar = downloads_here() && phone_is_tablet();
   {
     const char *sl = lib_ph_sort_label();
     float w = text_width(sl, PH_TX_SMALL + 1, 600, 0) + 40;
@@ -133,7 +139,7 @@ static void draw_page(void) {
     }
   }
   float y = top + PH_TOPBAR + 2;
-  if (downloads_enabled() && !downloadToolbar) {
+  if (downloads_here() && !downloadToolbar) {
     phone_button(T("Downloads"), NULL, PH_M, y, SB_W - 2 * PH_M, 44, 0, downloads_act, 0, 0);
     y += 53;
   }

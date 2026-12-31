@@ -1,6 +1,7 @@
 /* Catgrid: a paged grid of one addon catalog (a row's See All). The first page comes the same way as the others
    (skip=0, not sb_catalog): that one keeps 16 items of what the addon sent and its skip passes over the rest. */
 #include "screens/catgrid.h"
+#include "core/kidsgate.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -21,7 +22,7 @@
 static struct {
   CatParams p;
   ItemList items;
-  int idx, loading, empty, paging, more, skipAt;
+  int idx, loading, empty, paging, more, skipAt, dry; /* dry: pages in a row with nothing to show */
   double loadT0, pageAt;
   struct {
     float x, y;
@@ -34,6 +35,7 @@ static struct {
   unsigned gen;
 } G;
 #define MAXITEMS 1000
+static void page_ask(void);
 static void on_page(ItemList *l, int more, void *ud) {
   if ((unsigned)(uintptr_t)ud != G.gen) {
     itemlist_free(l);
@@ -77,6 +79,13 @@ static void on_page(ItemList *l, int more, void *ud) {
   }
   (void)more;
   G.skipAt += l->total;
+  G.dry = add ? 0 : G.dry + 1;
+  if (!G.p.tmdbCol && l->total && !add && kg_on() &&
+      G.dry <= 3) { /* (a Kids profile: a page can have nothing for it) */
+    itemlist_free(l);
+    page_ask();
+    return;
+  }
   if (G.p.tmdbCol || !l->total || !add || G.items.n >= MAXITEMS)
     G.more = 0; /* the end: nothing new. hasMore is not believed: Cinemeta says false on any page it filtered to 49,
                    then has hundreds more */
@@ -114,7 +123,7 @@ static void load(void) {
   G.gen++;
   itemlist_clear(&G.items);
   G.idx = 0;
-  G.skipAt = 0;
+  G.skipAt = G.dry = 0;
   G.more = 1;
   G.paging = 0;
   G.pageAt = 0;

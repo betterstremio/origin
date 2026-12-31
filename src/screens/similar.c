@@ -5,6 +5,7 @@
 #include "screens/faces.h"
 #include "screens/detail.h"
 #include "core/keys.h"
+#include "core/kidsgate.h"
 #include "core/i18n.h"
 #include "core/json.h"
 #include "ui/gfx.h"
@@ -74,26 +75,36 @@ static void person_lost(void) {
   G.loading = 0;
   G.failed = 1;
 }
-static void person_show(const PersonMem *m) {
-  itemlist_clear(&G.items);
-  G.items.items = calloc((size_t)m->n + 1, sizeof(Item));
-  G.items.n = 0;
-  if (!G.items.items) {
-    person_lost();
+static void person_in(ItemList *l, void *ud) {
+  if ((unsigned)(uintptr_t)ud != G.gen || !sim_active()) {
+    itemlist_free(l);
     return;
   }
-  for (int i = 0; i < m->n; i++) {
-    Item *it = &G.items.items[G.items.n++];
-    snprintf(it->id, sizeof it->id, "%s", m->t[i].id);
-    snprintf(it->type, sizeof it->type, "%s", m->t[i].type);
-    snprintf(it->name, sizeof it->name, "%s", m->t[i].name);
-    snprintf(it->poster, sizeof it->poster, "https://images.metahub.space/poster/small/%s/img", m->t[i].id);
-  }
+  itemlist_clear(&G.items);
+  G.items = *l;
+  free(l);
   G.loading = 0;
   G.empty = G.items.n == 0;
   timer_start(&G.fade, 0.3f);
   G.idx = 0;
   G.ring.shown = 0;
+}
+static void person_show(const PersonMem *m) {
+  ItemList *l = calloc(1, sizeof *l);
+  if (!l || !(l->items = calloc((size_t)m->n + 1, sizeof(Item)))) {
+    free(l);
+    person_lost();
+    return;
+  }
+  for (int i = 0; i < m->n; i++) {
+    Item *it = &l->items[l->n++];
+    snprintf(it->id, sizeof it->id, "%s", m->t[i].id);
+    snprintf(it->type, sizeof it->type, "%s", m->t[i].type);
+    snprintf(it->name, sizeof it->name, "%s", m->t[i].name);
+    snprintf(it->poster, sizeof it->poster, "https://images.metahub.space/poster/small/%s/img", m->t[i].id);
+  }
+  l->total = l->n;
+  kg_list(l, 48, person_in, (void *)(uintptr_t)G.gen); /* (in Kids so many are enough: each is asked for) */
 }
 static void on_person(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
@@ -425,7 +436,8 @@ static void fb_start(void) {
       snprintf(u, sizeof u, CINEMETA "/catalog/%s/top/genre=%s.json", G.p.it.type, FB.ge[s]);
     else
       snprintf(u, sizeof u, CINEMETA "/catalog/%s/top.json", G.p.it.type);
-    sb_catalog_url(u, G.p.it.type, 31, on_fb, (void *)(((uintptr_t)(G.gen & 0x3fffffffu) << 2) | (uintptr_t)s));
+    sb_catalog_url(u, G.p.it.type, SIM_MAX + 1, on_fb,
+                   (void *)(((uintptr_t)(G.gen & 0x3fffffffu) << 2) | (uintptr_t)s));
   }
 }
 /* -- TMDB -- */
@@ -748,7 +760,8 @@ static void tm_start(void) {
   TM.kind = !strcmp(G.p.it.type, "series") ? 't' : 'm';
   char p[96];
   snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", G.p.it.id);
-  if (strncmp(G.p.it.id, "tt", 2) || !tmdb_has_key() || !(TM.ask = tmdb_request(p, on_find, (void *)(uintptr_t)TM.gen)))
+  if (kg_on() || strncmp(G.p.it.id, "tt", 2) || !tmdb_has_key() || /* (a Kids profile: only the genre lists) */
+      !(TM.ask = tmdb_request(p, on_find, (void *)(uintptr_t)TM.gen)))
     tm_fail();
 }
 static void on_meta(cJSON *m, void *ud) {
@@ -814,7 +827,7 @@ static void start(const void *pp, const cJSON *meta) {
   }
   snprintf(G.title, sizeof G.title, "%s", T("Similar"));
   sim_dis_load();
-  if (tm_load_saved())
+  if (!kg_on() && tm_load_saved())
     TM.done = 1; /* kept from the last 3 days */
   if (meta)
     on_meta((cJSON *)meta, (void *)(uintptr_t)G.gen);

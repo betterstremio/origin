@@ -14,6 +14,7 @@
 #include "core/i18n.h"
 #include "core/nuvio.h"
 #include "core/tmdb.h"
+#include "core/kidsgate.h"
 #include "ui/glass.h"
 #include "ui/icon.h"
 #include "ui/gfx.h"
@@ -108,6 +109,7 @@ typedef struct {
   int lazyHome;
   uintptr_t homeRequest;
   double pageAt;
+  int dry; /* pages in a row that brought nothing to show (a Kids profile's gate can empty one) */
   /* a collection's row: tiles, not titles (no Item, so no details, trailer or hold menu come near them) */
   const ColFolder *tiles;
   int ntiles;
@@ -143,6 +145,7 @@ typedef struct {
   unsigned gen, libVer, animeLibVer, kindsSeen;
   int cwStale;
   int errOn; /* the focus is on the offline card's Try again */
+  int retryWhy; /* what the card said when it was pressed */
   double retryAt; /* when Try again was last pressed (the card says so for a few seconds) */
   /* Discover's spotlight: this year's films and the trending series, alternating; it moves on every 4 s */
   Item feat[NFEAT];
@@ -421,6 +424,8 @@ int board_channel_step(const char *id, int step, Item *out) {
   int at = -1;
   for (int o = 0; o < no; o++) {
     Board *b = &boards[order[o]];
+    if (b->other)
+      continue; /* (another profile's rows) */
     for (int k = -1; k < b->n; k++) { /* (the focused row first: a favourite is in its category too) */
       int ri = k < 0 ? b->rowIdx : k;
       if (ri < 0 || ri >= b->n)
@@ -875,8 +880,10 @@ static void live_favourites(Board *b) {
   }
   int j = 0;
   cJSON_ArrayForEach(item, library)
-    if (favourite(item))
-      sb_fill_item(&items[j++], item, js_str(item, "type", ""));
+    if (favourite(item)) {
+      sb_fill_item(&items[j], item, js_str(item, "type", ""));
+      j += kg_item(&items[j]);
+    }
   r->items = (ItemList){ .items = items, .n = j, .total = j };
   r->hidden = !j;
   r->asked = 1;
@@ -900,9 +907,11 @@ static int live_fav_sync(Board *b) {
 /* a collection's row; 0 when the board is full */
 static int col_row(Board *b, const ColRow *c) {
   ItemList items = { 0 };
-  if (c->hidden)
+  if (c->hidden || (kg_on() && !c->saved)) /* (a Kids profile: tiles cannot be looked at) */
     return 1;
-  if (c->saved && !saved_collection_items(c->saved, &items)) {
+  int any = !c->saved || saved_collection_items(c->saved, &items);
+  kg_now(&items);
+  if (c->saved && (!any || !items.n)) {
     itemlist_clear(&items);
     return 1;
   }
@@ -923,9 +932,67 @@ static int col_row(Board *b, const ColRow *c) {
 }
 /* a For You page's rows (recs.c): only their titles and counts here; the cards are loaded near the focus (rows_window).
    pg 0 is Home's page, RECS_PG_SHOWS / RECS_PG_MOVIES the tabs' */
+/* "Because you watched ..." may name a title a Kids profile must not hear of (the profile was a grown-up's before) */
+static int recs_title_ok(const char *t) {
+  const char *pat = T("Because you watched %s"), *at = strstr(pat, "%s");
+  size_t n = strlen(t), pre = at ? (size_t)(at - pat) : 0, post = at ? strlen(at + 2) : 0;
+  char nm[160];
+  if (!at || n < pre + post || strncmp(t, pat, pre) || strcmp(t + n - post, at + 2))
+    return 1;
+  snprintf(nm, sizeof nm, "%.*s", (int)(n - pre - post), t + pre);
+  return kg_known_name(nm);
+}
+#define KIDS_RECS 12
+#define RECS_URL "recs:" /* a Kids profile's For You row is asked as a catalogue is: its titles are looked at first */
+static int recs_url(const Row *r) {
+  return r->hasDef && !strncmp(r->def.url, RECS_URL, sizeof RECS_URL - 1);
+}
+static void kids_recs_rows(Board *b, int pg) {
+  char t[160];
+  int rk, cnt, m = 0;
+  for (int i = 0, n = recs_rows_k(pg); i < n && m < KIDS_RECS; i++) {
+    if (!recs_row_info_k(pg, i, t, sizeof t, &rk, &cnt) || cnt <= 0 || !recs_title_ok(t))
+      continue;
+    Row *r = row_add(b, t, 0, 0);
+    if (!r)
+      return;
+    m++;
+    r->hasDef = 1;
+    r->lazyHome = !form_touch();
+    snprintf(r->def.url, sizeof r->def.url, RECS_URL "%d:%d", pg, i);
+  }
+}
+typedef struct {
+  void (*cb)(ItemList *, int, void *);
+  void *ud;
+} RecsAsk;
+static void recs_gated(ItemList *l, void *ud) {
+  RecsAsk a = *(RecsAsk *)ud;
+  free(ud);
+  a.cb(l, 0, a.ud);
+}
+static void recs_ask(const char *url, void (*cb)(ItemList *, int, void *), void *ud) {
+  int pg = 0, i = 0;
+  ItemList *l = calloc(1, sizeof *l);
+  RecsAsk *a = malloc(sizeof *a);
+  if (!l || !a || sscanf(url, RECS_URL "%d:%d", &pg, &i) != 2) {
+    free(a);
+    if (l)
+      itemlist_free(l);
+    cb(NULL, 0, ud);
+    return;
+  }
+  *a = (RecsAsk){ cb, ud };
+  recs_row_items_k(pg, i, l);
+  kg_list(l, 0, recs_gated, a);
+}
 static void recs_page_rows(Board *b, int pg) {
   char t[160];
   int rk, cnt;
+  if (kg_on()) {
+    kids_recs_rows(b, pg);
+    return;
+  }
   for (int i = 0, n = recs_rows_k(pg); i < n; i++) {
     if (!recs_row_info_k(pg, i, t, sizeof t, &rk, &cnt) || cnt <= 0)
       continue;
@@ -967,10 +1034,8 @@ static void my_list_items(ItemList *out, int series, int movies, int anime, int 
   }
   if (n) {
     qsort(pk, (size_t)n, sizeof pk[0], cw_cmp);
-    if (n > max)
-      n = max;
-    ItemList l = { calloc((size_t)n, sizeof(Item)), 0, 0 };
-    for (int i = 0; i < n && l.items; i++) {
+    ItemList l = { calloc((size_t)(n < max ? n : max), sizeof(Item)), 0, 0 };
+    for (int i = 0; i < n && l.n < max && l.items; i++) {
       Item *o = &l.items[l.n++];
       const cJSON *e = pk[i].it;
       snprintf(o->id, sizeof o->id, "%s", js_str(e, "_id", ""));
@@ -980,6 +1045,10 @@ static void my_list_items(ItemList *out, int series, int movies, int anime, int 
       snprintf(o->background, sizeof o->background, "%s", js_str(e, "background", ""));
       snprintf(o->logo, sizeof o->logo, "%s", js_str(e, "logo", ""));
       snprintf(o->videoId, sizeof o->videoId, "%s", o->id);
+      if (!kg_item(o)) {
+        memset(o, 0, sizeof *o);
+        l.n--;
+      }
     }
     *out = l;
   }
@@ -1013,8 +1082,8 @@ static void board_ml_fill(Board *b, Row *r) {
   tween_set(&r->pos, (float)r->col);
 }
 static void board_ml_row(Board *b) {
-  if (strcmp(store_get("homeMyList", "false"), "true"))
-    return;
+  if (!kg_on() && strcmp(store_get("homeMyList", "false"), "true"))
+    return; /* (a Kids profile has it always: a child cannot switch it on) */
   Row *r = row_add(b, "My List", 0, 0);
   if (r)
     board_ml_fill(b, r);
@@ -1076,7 +1145,10 @@ static void row_load(Row *r) {
   if (r->col >= r->items.n)
     r->col = r->items.n ? r->items.n - 1 : 0;
 }
-#define KIND_ASK 4 /* Shows / Movies: a row asks its catalogue within this many rows of the focus (6 at entry) */
+/* Shows / Movies: a row asks its catalogue within this many rows of the focus (6 at entry); fewer in a Kids profile,
+   whose titles have to be looked at one by one */
+#define KIND_ASK (kg_on() ? 2 : 4)
+#define KIND_FIRST (kg_on() ? 3 : 6)
 /* A row can be loaded again without rebuilding Home. Discard replies for an earlier load of that row. */
 static void *home_request(Row *r, int ri) {
   static uintptr_t sequence;
@@ -1109,6 +1181,10 @@ static void kind_ask(Board *b, int ri) {
   int n = b->kind == 0 ? 16 : 20; /* (Home's rows keep the 16 cards they had when every row was asked at once) */
   void (*cb)(ItemList *, int, void *) = r->lazyHome ? on_home_catalog : on_catalog;
   void *ud = r->lazyHome ? home_request(r, ri) : tok(b, ri);
+  if (recs_url(r)) {
+    recs_ask(r->def.url, cb, ud);
+    return;
+  }
   if (r->def.noAnime)
     sb_catalog_url_no_anime(r->def.url, r->def.type, n, cb, ud);
   else
@@ -1144,7 +1220,7 @@ static int kindb(const Board *b) {
 }
 /* Shows / Movies with For You on, a TMDB key and the kind's page built: its rows come from that page */
 static int fy_ok(const Board *b) {
-  return (b->dtype == 1 || b->dtype == 2) && recs_on() && tmdb_has_key() &&
+  return (b->dtype == 1 || b->dtype == 2) && !kg_on() && recs_on() && tmdb_has_key() &&
          recs_page_ready(b->dtype == 1 ? RECS_PG_SHOWS : RECS_PG_MOVIES);
 }
 void board_kinds_stale(void) {
@@ -1152,9 +1228,10 @@ void board_kinds_stale(void) {
 }
 /* a Shows / Movies board whose page has changed (or just become ready) since it was built */
 static int kind_stale(const Board *b) {
-  return kindb(b) && (b->libVer != lib_version() || (b->recsVer != recs_version() && (b->fy || fy_ok(b))) ||
-                      (b->animeLibVer != lib_anime_version() && app_anime_on()) ||
-                      ((b->dtype == 1 || b->dtype == 2 || b->dtype == 5) && b->kindsSeen != kindsAsk));
+  return (kindb(b) || (b->kind == 1 && b->dtype == 3 && kg_on())) &&
+         (b->libVer != lib_version() || (b->recsVer != recs_version() && (b->fy || fy_ok(b))) ||
+          (b->animeLibVer != lib_anime_version() && app_anime_on()) ||
+          ((b->dtype == 1 || b->dtype == 2 || b->dtype == 5) && b->kindsSeen != kindsAsk));
 }
 static void rows_window(Board *b) {
   int anchor = b->rowIdx;
@@ -1258,6 +1335,9 @@ static void on_hero_cat(ItemList *l, int cached, void *ud) {
 static int hero_cat_fill(Board *b) {
   const char *id = store_get("heroSource", "");
   CatalogDef *def;
+  int kids = !*id && kg_on(); /* (nothing chosen: family films, the Top picks being a grown-up's) */
+  if (kids)
+    id = "kids";
   if (!*id)
     return 0;
   if (strcmp(id, heroCatId)) {
@@ -1268,7 +1348,7 @@ static int hero_cat_fill(Board *b) {
   }
   /* looked for at every build: the addons can come in after Home (a new sign-in), or change by a sync */
   if (heroCatState != 1 && (def = malloc(sizeof *def))) {
-    int on = sb_catalog_pick_def(id, def);
+    int on = kids ? sb_kids_defs(def, 1) : sb_catalog_pick_def(id, def);
     if (on && (heroCatState == 0 || heroCatState == 3)) {
       heroCatState = 1;
       sb_catalog(def, on_hero_cat, (void *)(uintptr_t)heroCatGen);
@@ -1292,6 +1372,10 @@ void board_hero_changed(void) {
 static void bill_fill(Board *b, int first, int pg) {
   ItemList l = { 0 };
   int cat = !pg && hero_cat_fill(b), n = cat || (!pg && !sb_films_wanted()) ? 0 : recs_billboard_k(pg, &l);
+  if (n > 0) {
+    kg_now(&l);
+    n = l.n;
+  }
   if (pg && n <= 0) { /* a tab's page with no billboard: the Cinemeta spotlight stays */
     itemlist_clear(&l);
     if (b->recsFeat && b->nfeat) { /* its picks were up and are all seen now: the spotlight's titles instead */
@@ -1413,6 +1497,18 @@ static void ani_rows(Board *b) {
       kind_ask(b, ri);
   }
 }
+/* a Kids profile's Home starts with what is made for children: the addons' own rows may have little left to show */
+static void kids_rows(Board *b) {
+  CatalogDef d[4];
+  int n = kg_on() ? sb_kids_defs(d, 4) : 0;
+  for (int i = 0; i < n; i++) {
+    Row *r = row_add(b, d[i].title, 0, 0);
+    if (!r)
+      return;
+    row_set_def(r, &d[i]);
+    r->lazyHome = !form_touch();
+  }
+}
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
 static int catHid; /* (and that there are catalogues, every one of them hidden in Settings > Catalogue rows) */
 const char *board_catalogue_hidden(void) {
@@ -1450,6 +1546,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     bill_fill(b, !keep, 0);
     board_cw_row(b);
     board_ml_row(b);
+    kids_rows(b);
     home_recs_rows(b);
   }
   if (!disc && !was)
@@ -1556,7 +1653,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     if (!kb && !live && !phCat && !lazyHome) {
       r->asked = 1;
       sb_catalog(&defs[d], on_catalog, tok(b, ri));
-    } else if (!lazyHome && ri < 6)
+    } else if (!lazyHome && ri < KIND_FIRST)
       kind_ask(b, ri);
   }
   if (keep) {
@@ -1650,7 +1747,9 @@ static void row_restore(Row *r, WasRow *w) {
     pages_keep(r, &w->items, w->page1, w->skipAt, w->more);
 }
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
+static int row_rank(void (*cb)(ItemList *, int, void *), void *ud);
 static void load_catalog_rows(Board *b, int disc, int keep) {
+  sb_row_rank = row_rank;
   static WasRow was[MAXROWS]; /* (the main thread only) */
   if (b->other) {
     board_empty(b);
@@ -1874,11 +1973,15 @@ static void feat_fill(Board *b) {
   localtime_r(&t, &tm);
   char u[200];
   snprintf(u, sizeof u, CINEMETA "/catalog/movie/year/genre=%d.json", tm.tm_year + 1900);
+  int kids = kg_on();
+  if (kids)
+    snprintf(u, sizeof u, CINEMETA "/catalog/movie/top/genre=Family.json");
   uintptr_t token = ((uintptr_t)(b->featGen & 0xfffffff) << 4) | ((uintptr_t)(b - boards) << 1);
   void (*ask)(const char *, const char *, int, void (*)(ItemList *, int, void *), void *) =
       b->dtype && app_anime_on() ? sb_catalog_url_no_anime : sb_catalog_url;
   ask(u, "movie", 20, on_feat, (void *)token);
-  ask(CINEMETA "/catalog/series/top.json", "series", 20, on_feat, (void *)(token | 1));
+  ask(kids ? CINEMETA "/catalog/series/top/genre=Family.json" : CINEMETA "/catalog/series/top.json", "series", 20,
+      on_feat, (void *)(token | 1));
 }
 static void feat_arm(Board *b) {
   if (spotk(b))
@@ -2983,7 +3086,9 @@ static void on_page(ItemList *l, int more, void *ud) {
     }
   }
   r->skipAt += l->total;
-  if (!l->total || !add || more == 0 || r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
+  r->dry = add ? 0 : r->dry + 1;
+  if (!l->total || r->dry > (kg_on() ? 3 : 0) || more == 0 ||
+      r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
     r->more = 0;
   static int slowLog = -1;
   if (slowLog < 0)
@@ -3010,6 +3115,20 @@ static void row_more(Board *b, int ri) {
     col = (int)b->rows[ri].pos.v;
 #endif
   row_more_at(b, ri, col);
+}
+/* sb_row_rank: the rows of the page on screen before those of any other, from the one in focus outwards */
+static int row_rank(void (*cb)(ItemList *, int, void *), void *ud) {
+  if (cb == on_home_catalog || cb == on_home_page) {
+    if (!(ud = home_reply(ud)))
+      return -1;
+  } else if (cb != on_catalog && cb != on_page)
+    return 0; /* (another page's: it is on screen) */
+  uintptr_t t = (uintptr_t)ud;
+  const Board *b = &boards[(t >> 28) & 7];
+  int row = t & 63;
+  if ((b->gen & 0x3fffff) != ((t >> 6) & 0x3fffff) || row >= b->n)
+    return -1;
+  return (b == cur() ? 0 : MAXROWS) + abs(row - b->rowIdx);
 }
 static void row_more_at(Board *b, int ri, int col) {
   Row *r = &b->rows[ri];
@@ -3095,7 +3214,9 @@ void board_home_keyboard(void) {
 /* ---- no connection ---- */
 /* Home, Shows or Movies when the network is what is missing: every catalogue came back empty, nothing but the local
    rows (Continue Watching, My List) is there, and the last requests all failed to connect. Returns why (NET_WHY_*),
-   else 0; *retrying: Try again was pressed a moment ago and the answers have not come yet */
+   else 0; in a Kids profile WHY_AGES when it is TMDB that does not say the ages. *retrying: Try again was pressed a
+   moment ago and the answers have not come yet */
+enum { WHY_AGES = 100 }; /* (beside NET_WHY_*) */
 static int board_offline(const Board *b, int *retrying) {
   if (retrying)
     *retrying = 0;
@@ -3118,12 +3239,15 @@ static int board_offline(const Board *b, int *retrying) {
     return 0;
   if (b->retryAt > 0 && app_now() - b->retryAt < 5 && retrying && pending) {
     *retrying = 1;
-    return NET_WHY_CONNECT;
+    return b->retryWhy ? b->retryWhy : NET_WHY_CONNECT;
   }
-  return pending ? 0 : net_link_down();
+  int why = pending ? 0 : net_link_down();
+  return why || pending || !kg_down() ? why : WHY_AGES;
 }
 static void retry_mark(Board *b) { /* (the TV and the phones: the rows asked again, Trying again… for a moment) */
+  b->retryWhy = board_offline(b, NULL);
   net_link_reset();
+  kg_again();
   b->retryAt = app_now();
   b->built = 0;
 }
@@ -3146,8 +3270,12 @@ static void offline_click(int a, int c) {
     board_retry(b);
 }
 /* what the card says under its title: the reason, in words the owner can act on (the TV's, a computer's, a phone's) */
+const char *board_offline_title(int why) {
+  return why == WHY_AGES ? T("The ages can't be checked") : T("No connection");
+}
 const char *board_offline_reason(int why) {
-  return why == NET_WHY_NAME
+  return why == WHY_AGES ? T("TMDB, which says what age each title is for, does not answer. Try again in a moment.")
+         : why == NET_WHY_NAME
              ? FORM_SAYS(T("The TV cannot find the servers. Check the network and its DNS settings."),
                          T("This computer cannot find the servers. Check the network and its DNS settings."),
                          T("This device cannot find the servers. Check the network and its DNS settings."))
@@ -3172,7 +3300,7 @@ static void offline_draw(Board *b, float y) {
   float cy = y + 70 < SB_H * 0.36f ? SB_H * 0.36f : y + 70;
   if (cy > SB_H - 330)
     cy = SB_H - 330;
-  text_draw(T("No connection"), SB_W / 2, cy, 44, 700, WHITE_A(235), 0, SB_W - 96, ALIGN_CENTER);
+  text_draw(board_offline_title(why), SB_W / 2, cy, 44, 700, WHITE_A(235), 0, SB_W - 96, ALIGN_CENTER);
   text_draw_wrapped(retrying ? "" : board_offline_reason(why), SB_W / 2, cy + 74, 960, 3, 28, 400, WHITE_A(160), 0,
                     ALIGN_CENTER, 40);
   const char *lbl = retrying ? T("Trying again…") : T("Try again");
@@ -3767,6 +3895,7 @@ static void board_tick(float dt) {
       int onBoard = 0;
       for (int i = 0; i < b->n; i++) {
         Row *r = &b->rows[i];
+        onBoard += recs_url(r);
         if (r->recsIdx < 0)
           continue;
         onBoard++;
@@ -3780,6 +3909,8 @@ static void board_tick(float dt) {
         char t[160];
         for (int i = 0, n = recs_rows_k(pg); i < n; i++)
           ready += recs_row_info_k(pg, i, t, sizeof t, &rk, &cnt) && cnt > 0;
+        if (kg_on() && ready > KIDS_RECS)
+          ready = KIDS_RECS;
         if (ready > onBoard) {
           if (took[si] != recs_version())
             tookN[si] = 0;
@@ -4910,6 +5041,21 @@ static void home_pin(Board *b) {
     }
   }
 }
+/* a Kids profile's page with no title on it: why (NULL: it has some, or a page that says it itself) */
+static const char *kids_empty(Board *b) {
+  if (!kg_on() || b->kind == 2 || b->dtype == 5 || b->nfeat || first_visible_row(b, 0, 1) >= 0 ||
+      board_offline(b, NULL))
+    return NULL;
+  if (kg_no_key())
+    return T("A parent needs to add a TMDB key in Settings \xe2\x80\xba Keys to check ratings.");
+  for (int i = 0; i < b->n; i++)
+    if (b->rows[i].hasDef && !b->rows[i].resolved)
+      return T("Checking ratings\xe2\x80\xa6");
+  return T("No titles for this age yet");
+}
+const char *board_ph_kids_empty(int kind) {
+  return kids_empty(&boards[kind == 1 ? discBoard : kind == 2 ? 2 : 0]);
+}
 static void board_draw(void) {
   Board *b = cur();
   if (!b)
@@ -4971,7 +5117,10 @@ static void board_draw(void) {
                         SB_W / 2, SB_H / 2 + 24, 960, 3, 28, 400, WHITE_A(150), 0, ALIGN_CENTER, 40);
     }
   }
-  if (b->kind == 1 && b->dtype == 3) {
+  const char *why = kids_empty(b);
+  if (why)
+    text_draw_wrapped(why, SB_W / 2, SB_H / 2 - 20, 1100, 3, 34, 600, WHITE_A(204), 0, ALIGN_CENTER, 48);
+  if (b->kind == 1 && b->dtype == 3 && !kg_on()) {
     int any = 0;
     for (int i = 0; i < b->n && !any; i++)
       any = !b->rows[i].hidden;
@@ -5253,28 +5402,29 @@ void board_from_bar(void) {
   }
   hero_soon(b, 150);
 }
-/* the titles of the moment for the screensaver: the spotlight, then the first rows of Home and Discover (6 of each) */
+/* the titles of the moment for the screensaver: the spotlight, then the first rows of Home and Discover (6 of each).
+   A tab not opened since the profile or its age limit changed still has the last one's titles: it is left out */
 int board_saver_items(Item *out, int max) {
   int n = 0;
   Board *d = &boards[1];
-#define TAKE(it)                                    \
-  do {                                              \
-    const Item *x_ = (it);                          \
-    char bu_[512];                                  \
-    int dup_ = 0;                                   \
-    if (!x_->id[0] || n >= max)                     \
-      break;                                        \
-    for (int q_ = 0; q_ < n; q_++)                  \
-      if (!strcmp(out[q_].id, x_->id))              \
-        dup_ = 1;                                   \
-    if (!dup_ && sb_bg_mid(x_, bu_, sizeof bu_)[0]) \
-      out[n++] = *x_;                               \
+#define TAKE(it)                                                   \
+  do {                                                             \
+    const Item *x_ = (it);                                         \
+    char bu_[512];                                                 \
+    int dup_ = 0;                                                  \
+    if (!x_->id[0] || n >= max || kg_state(x_->type, x_->id) != 1) \
+      break;                                                       \
+    for (int q_ = 0; q_ < n; q_++)                                 \
+      if (!strcmp(out[q_].id, x_->id))                             \
+        dup_ = 1;                                                  \
+    if (!dup_ && sb_bg_mid(x_, bu_, sizeof bu_)[0])                \
+      out[n++] = *x_;                                              \
   } while (0)
-  for (int j = 0; j < d->nfeat && j < 6; j++)
+  for (int j = 0; !d->other && j < d->nfeat && j < 6; j++)
     TAKE(&d->feat[j]);
   for (int bi = 0; bi < 2; bi++) {
     Board *b = &boards[bi];
-    for (int r = 0, took = 0; r < b->n && took < 4; r++) {
+    for (int r = 0, took = 0; !b->other && r < b->n && took < 4; r++) {
       if (!b->rows[r].items.n)
         continue; /* (Discover's collections: tiles, no titles) */
       took++;
@@ -5436,9 +5586,7 @@ void board_ph_enter(int kind) {
    answers now, a network that came back) */
 void board_ph_refresh(int kind) {
   Board *b = phb(kind);
-  net_link_reset();
-  b->retryAt = app_now();
-  b->built = 0;
+  retry_mark(b);
   board_ph_enter(kind);
 }
 int board_ph_loading(int kind) {
@@ -5573,7 +5721,7 @@ int board_ph_empty(int kind) {
   Board *b = phb(kind);
   if (b->kind == 1 && b->dtype == 5)
     return live_nothing(b);
-  if (b->kind != 1 || b->dtype != 3)
+  if (b->kind != 1 || b->dtype != 3 || kg_on())
     return 0;
   int eligible = 0;
   for (int i = 0; i < b->n; i++) {

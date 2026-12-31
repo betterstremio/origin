@@ -4,6 +4,8 @@
 #define SB_WINDOWED 0 /* target.h: 1 on a desktop window */
 #endif
 #include "core/form.h"
+#include "screens/player.h"
+#include "screens/profiles.h"
 #include "core/store.h"
 #include "screens/streams.h"
 #include <SDL2/SDL.h>
@@ -588,6 +590,10 @@ static void ask(void) {
   sb_streams(S.type, S.vid, on_part, on_done, (void *)(uintptr_t)S.tok);
 }
 void streams_show(const char *type, const char *id, const char *vid, const char *title, const char *epLabel) {
+  if (kids_active()) { /* no list of sources in a Kids profile: its best one plays, the title looked at again */
+    player_choose_best(type, id, vid);
+    return;
+  }
   emptyNote[0] = 0;
   char k[160];
   snprintf(k, sizeof k, "%s|%s", type, vid);

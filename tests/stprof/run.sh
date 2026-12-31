@@ -11,19 +11,14 @@ $CC $F $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/stprof
 $CC $F $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/rating_test.c" "$ROOT/src/core/rating.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$O/rating" || exit 1
 rc=0
 ASAN_OPTIONS=detect_leaks=0 "$O/rating" || rc=1
-mkdir -p "$O/restart" "$O/nuvio"
-for phase in nv-lock nv-unlock verify; do
-  ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/nuvio" "$phase" || rc=1
-done
-for phase in lock unlock verify; do
-  ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/restart" "$phase" || rc=1
-done
-mkdir -p "$O/guess"
-for phase in guess guess-restart guess-end; do
-  ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/guess" "$phase" || rc=1
-done
-mkdir -p "$O/failed"
-ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/failed" failed || rc=1
+# each phase is a start of the app over what the last one left on disk
+run() { d="$1"; shift; mkdir -p "$O/$d"; for p in "$@"; do ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/$d" "$p" || rc=1; done; }
+run nuvio nv-mark nv-hold nv-switch verify
+run stremio st-mark st-hold verify
+run old old-lock old-restart
+run guess guess guess-restart guess-end verify
+run failed failed
+run failed-old failed-old verify
 chmod -R u+rwx "$O" 2>/dev/null
 ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/data" || rc=1
 rm -rf "$O"; [ $rc = 0 ] && echo "ALL PASSED" || echo "FAILED"; exit $rc

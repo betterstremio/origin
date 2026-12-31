@@ -4,6 +4,7 @@
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
+#include "core/kidsgate.h"
 #include "core/loadwatch.h"
 #include "core/noticeclip.h"
 #include "core/creditprompt.h"
@@ -7490,16 +7491,21 @@ void player_key(int k, int down) {
 }
 
 /* ---- open / start / close ---- */
-/* Kids mode: the one title shown is the one that was rated, under the name of the service that rated it. What an addon
-   says about it (its name, pictures, genre, year, episode names and summaries) is dropped, so the loading card, the
-   controls and the next-episode card carry nothing of the addon's (Live TV, when the parent allows it, excepted) */
-static char kidsTitle[256];
+/* A Kids profile: the title is shown under TMDB's name and pictures, whatever a library entry or an addon calls it (its
+   details are Cinemeta's then, core/kidsgate.h). Live TV, when the parent allows it, keeps its channel names */
 static void restrict_to_rated(void) {
-  if (!kids_active() || !strcmp(P.type, "tv"))
-    return; /* (the opt-in Live TV keeps its channel names and logos) */
-  snprintf(P.name, sizeof P.name, "%s", kidsTitle);
-  P.logo[0] = P.poster[0] = P.bg[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
-  P.next.title[0] = P.next.thumb[0] = P.next.ov[0] = 0;
+  if (!kids_restricted())
+    return;
+  Item it;
+  memset(&it, 0, sizeof it);
+  snprintf(it.type, sizeof it.type, "%s", P.type);
+  snprintf(it.id, sizeof it.id, "%s", P.id);
+  if (!kg_item(&it))
+    it.name[0] = it.poster[0] = it.background[0] = 0;
+  snprintf(P.name, sizeof P.name, "%s", it.name);
+  snprintf(P.poster, sizeof P.poster, "%s", it.poster);
+  snprintf(P.bg, sizeof P.bg, "%s", it.background);
+  P.logo[0] = 0;
 }
 static void fill_from_addon_meta(void) {
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
@@ -8448,7 +8454,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
     return;
   bestTok = 0;
   if (!s) {
-    if (r && r->sum[0]) {
+    if (r && r->sum[0] && !kids_active()) {
       /* "Show the list": no stream in the wanted language: straight to the sources of this title / episode (as after
          a stale link), with the line (r->sum, already translated) as a toast there */
       toast(r->sum, 6000, NULL);
@@ -8745,24 +8751,22 @@ static void choose_prepared(const char *vid, int fromStart) {
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
                            (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
-void player_choose_best(const char *type, const char *id, const char *vid) {
+void player_choose_from(const char *type, const char *id, const char *vid, int fromStart) {
   if (!kids_playable(type, id, vid))
     return;
   Stream r;
   if (sb_live_play(type, id, vid))
     best_pass_clear(); /* a channel picked again is tried again, with Channel + / - too: it often has one source */
   else if (!strcmp(id, vid) && !kids_active() && sb_resume_stream(id, vid, &r) && r.picked && !best_skipped(&r)) {
-    app_play_auto(&r, type, id, vid, 0); /* a film's source picked by hand: that one again, however little of it was
-                                            watched */
+    app_play_auto(&r, type, id, vid, fromStart); /* a film's source picked by hand: that one again, however little of it
+                                            was watched */
     return;
   }
   open_title(type, id, 0);
-  choose_prepared(vid, 0);
+  choose_prepared(vid, fromStart);
 }
-/* Kids mode's way in: the title as the service that rated it names it (kids_playable has the rest) */
-void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title) {
-  snprintf(kidsTitle, sizeof kidsTitle, "%s", title ? title : "");
-  player_choose_best(type, id, vid);
+void player_choose_best(const char *type, const char *id, const char *vid) {
+  player_choose_from(type, id, vid, 0);
 }
 static int compare_episode_ids(const void *a, const void *b) {
   return strcmp(a, b);
@@ -9170,8 +9174,8 @@ void player_party_local(PartyLocal *l) {
 }
 int player_party_open(const PartyMedia *m) {
   /* Resolve through this viewer's addons. Never play a URL from a room. */
-  if (kids_restricted())
-    return 0; /* (Kids mode plays only titles its own browser rated) */
+  if (kids_active())
+    return 0; /* (no company picks for a Kids profile) */
   char vid[80];
   if (!party_video_id(m, vid, sizeof vid))
     return 0;
@@ -9290,8 +9294,7 @@ static void close_step(void) {
       memset(&p, 0, sizeof p);
       p.it = lib_item();
       snprintf(p.it.videoId, sizeof p.it.videoId, "%s", closeVid);
-      p.openStreams = 1;
-      p.reopenStreams = 1;
+      p.openStreams = p.reopenStreams = !kids_active(); /* (a Kids profile has no list: the title's page) */
       closeVid[0] = 0;
       app_go(SCR_DETAIL, &p, 0);
     } else if (closeSim) {
@@ -10363,7 +10366,9 @@ void player_tick(float dt) {
         /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
          * the link is forgotten (Resume would play it again) and the title's page opens the sources of that episode or
          * film */
-        toast(T("That link played only a short clip. Pick another source"), 6000, NULL);
+        toast(T(kids_active() ? "No playable source for this title"
+                              : "That link played only a short clip. Pick another source"),
+              6000, NULL);
         sb_forget_stream(P.id, P.vid);
         streams_invalidate_cache();
         snprintf(closeVid, sizeof closeVid, "%s", P.vid);
@@ -10587,7 +10592,8 @@ static struct {
   int n, down;
 } PS;
 static int ps_wanted(int *ids) {
-  int n = 0, src = !P.isTrailer && strcmp(P.type, "other") && !one_source();
+  int n = 0, src = !P.isTrailer && strcmp(P.type, "other") && !one_source() &&
+                   !kids_active(); /* (a Kids profile has no list) */
   if (P.failed) {
     if (P.autoNextAt)
       return 0; /* the app is already trying the next one */
@@ -13494,7 +13500,7 @@ static void ph_geo(void) {
   if (live && P.lw.behind > 0)
     ids[n++] = "live";
   ids[n++] = "lock";
-  if (!trailer && episodic() && P.videos && cJSON_GetArraySize(P.videos))
+  if (!trailer && !kids_restricted() && episodic() && P.videos && cJSON_GetArraySize(P.videos))
     ids[n++] = "eps";
   if (trailer) {
     if (trSubsN)
@@ -13504,7 +13510,7 @@ static void ph_geo(void) {
   if (!trailer && ph_audio_n() > 0)
     ids[n++] = "aud";
   ids[n++] = "asp";
-  if (!trailer && !one_source())
+  if (!trailer && (P.next.has || !kids_restricted()) && !one_source()) /* (Kids: the lists stay shut, as on the TV) */
     ids[n++] = P.next.has ? "nxt" : "src";
   /* does it fit? no: Sources goes into the menu, then Speed, then the picture size; still no: icons alone */
   static const char *const moveOrder[3] = { "src", "spd", "asp" };

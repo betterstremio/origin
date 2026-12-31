@@ -83,6 +83,9 @@ int acct_is_nuvio(void) {
 int device_kids_active(void) {
   return 0;
 }
+void device_kids_forget(const char *scope) {
+  (void)scope;
+}
 void lib_invalidate(void) {}
 void recs_account_changed(void) {}
 void sb_account_moved(void) {}
