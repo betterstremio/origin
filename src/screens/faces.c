@@ -55,10 +55,12 @@ static int lower_cp(int c) {
     return c + 32;
   if (c >= 0xc0 && c <= 0xde && c != 0xd7)
     return c + 32;
-  if (c >= 0x100 && c <= 0x17f && !(c >= 0x138 && c <= 0x148) && c != 0x178)
-    return (c & 1) ? c : c + 1;
-  if (c >= 0x139 && c <= 0x148)
+  if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17e)) /* (here the capitals are the odd ones) */
     return (c & 1) ? c + 1 : c;
+  if (c >= 0x100 && c < 0x178 && c != 0x138)
+    return (c & 1) ? c : c + 1;
+  if (c >= 0x218 && c <= 0x21b) /* Romanian */
+    return c | 1;
   if (c == 0x178)
     return 0xff;
   return c;
@@ -67,13 +69,15 @@ static const char *FOLD[] = { "a\xc3\xa0\xc3\xa1\xc3\xa2\xc3\xa3\xc3\xa4\xc3\xa5
                               "c\xc3\xa7\xc4\x87\xc4\x8d",
                               "d\xc4\x8f\xc4\x91",
                               "e\xc3\xa8\xc3\xa9\xc3\xaa\xc3\xab\xc4\x93\xc4\x97\xc4\x99\xc4\x9b",
+                              "g\xc4\x9d\xc4\x9f\xc4\xa1\xc4\xa3",
                               "i\xc3\xac\xc3\xad\xc3\xae\xc3\xaf\xc4\xab\xc4\xaf\xc4\xb1",
-                              "l\xc5\x82\xc4\xbe\xc4\xba",
-                              "n\xc3\xb1\xc5\x84\xc5\x88",
+                              "k\xc4\xb7",
+                              "l\xc5\x82\xc4\xbe\xc4\xba\xc4\xbc",
+                              "n\xc3\xb1\xc5\x84\xc5\x88\xc5\x86",
                               "o\xc3\xb2\xc3\xb3\xc3\xb4\xc3\xb5\xc3\xb6\xc3\xb8\xc5\x8d\xc5\x91",
                               "r\xc5\x95\xc5\x99",
-                              "s\xc5\x9b\xc5\xa1\xc5\x9f",
-                              "t\xc5\xa5\xc5\xa3",
+                              "s\xc5\x9b\xc5\xa1\xc5\x9f\xc8\x99",
+                              "t\xc5\xa5\xc5\xa3\xc8\x9b",
                               "u\xc3\xb9\xc3\xba\xc3\xbb\xc3\xbc\xc5\xab\xc5\xaf\xc5\xb1",
                               "y\xc3\xbd\xc3\xbf",
                               "z\xc5\xba\xc5\xbc\xc5\xbe" };

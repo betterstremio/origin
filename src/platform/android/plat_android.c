@@ -170,6 +170,7 @@ void plat_window_size(int *w, int *h, Uint32 *flags) {
   *flags = SDL_WINDOW_OPENGL |
            (getenv("SB_FORM") && strcmp(getenv("SB_FORM"), "tv") ? SDL_WINDOW_RESIZABLE : SDL_WINDOW_FULLSCREEN);
 }
+extern int android_typed; /* a real keyboard has typed (bridge_android.c) */
 int plat_map_key(const SDL_KeyboardEvent *e) {
   switch (e->keysym.scancode) {
   case SDL_SCANCODE_AC_BACK:
@@ -214,8 +215,8 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     static int ph = -1;
     if (ph < 0)
       ph = getenv("SB_FORM") && strcmp(getenv("SB_FORM"), "tv");
-    return ph || SDL_IsTextInputActive() ? K_ERASE : K_BACK;
-  } /* a phone's keyboard deletes */
+    return ph || SDL_IsTextInputActive() || __atomic_load_n(&android_typed, __ATOMIC_RELAXED) ? K_ERASE : K_BACK;
+  } /* a phone's keyboard deletes, and a real one that has typed; a remote's key goes back */
   case SDLK_AUDIOPLAY:
   case SDLK_SPACE:
     return K_PLAYPAUSE;
@@ -376,5 +377,16 @@ int plat_random(void *buf, int n) {
    window taking the focus, an input method that closes itself on Done). Read on the app's thread, which is SDL's */
 int plat_keyboard_shown(void) {
   SDL_Window *w = SDL_GetKeyboardFocus();
-  return w ? (SDL_IsScreenKeyboardShown(w) ? 1 : 0) : -1;
+  if (!w)
+    return -1;
+  int up = SDL_IsScreenKeyboardShown(w) ? 1 : 0;
+  JNIEnv *e = SDL_AndroidGetJNIEnv(); /* SDL does not look for an exception there, and the next use of a Java class
+                                         with one waiting ends the app (SIGABRT) */
+  if (e && (*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionDescribe(e);
+    (*e)->ExceptionClear(e);
+    fprintf(stderr, "[android] the input method's state could not be read\n");
+    return -1;
+  }
+  return up;
 }
