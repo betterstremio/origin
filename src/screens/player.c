@@ -5203,11 +5203,13 @@ static void swatch_draw(int which, int v, float cx, float cy, float r) {
 }
 /* a phone's trays: the film's canvas is as wide on a small phone, or on one held upright, as on a large one lying down,
    so their words came out 5 to 8 dp high there. Below this size (a unit of a tray in dp: 24 units are 13 dp) they are
-   drawn larger than the canvas, as far as the screen has room */
+   drawn larger than the canvas, as far as the screen has room. A tablet is held further away and has the room: its rows
+   are 44 dp high, where they were as low as 33 */
 #define TRAY_DP 0.54f
+#define TRAY_DP_TABLET 0.72f
 static float tdp(void);
 static float tray_want(void) {
-  float z = form_touch() ? TRAY_DP * tdp() : 1;
+  float z = form_touch() ? (form_tablet() ? TRAY_DP_TABLET : TRAY_DP) * tdp() : 1;
   return z < 1.1f ? 1 : z;
 }
 /* the room a tray has on a phone, clear of the edges and the cutouts: x, y, w, h */
