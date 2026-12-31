@@ -35,7 +35,7 @@ SubSync *subsync_start(const Cue *X, int nx, const SyncLine *R, int nr, double c
    is known of it). alone: the app checks by itself: a subtitle made for this file is
    only moved by one that is so more surely, and one of just any release moves nothing unless a second agrees. */
 typedef struct {
-  char url[1024], lang[24], rel[96], from[64];
+  char url[SB_URL_MAX], lang[24], rel[96], from[64];
   int hm, own;
   double fps;
 } SyncRef; /* own: the stream carried it; fps: what it was timed for (0 unknown) */

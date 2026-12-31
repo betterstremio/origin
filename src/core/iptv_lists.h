@@ -20,8 +20,9 @@ typedef struct {
   int refreshing;
   int state; /* IPTV_OK, or why the last fetch failed */
   int truncated; /* more channels than are kept */
+  int skipped; /* channels left out: their address is not http or https (udp, rtp, rtsp...) */
 } IptvInfo;
-enum { IPTV_OK = 0, IPTV_NEW, IPTV_NO_ANSWER, IPTV_NOT_A_LIST };
+enum { IPTV_OK = 0, IPTV_NEW, IPTV_NO_ANSWER, IPTV_NOT_A_LIST, IPTV_NO_ADDRESS };
 
 int iptv_count(void);
 int iptv_info(int i, IptvInfo *out); /* 1 when there is a playlist i */
@@ -40,6 +41,8 @@ unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the 
    after 12 hours; Live TV on, nothing playing: busy 0). Returns a number that changes when the channels, or the
    playlists themselves, changed: the Live TV tab's rows are made again */
 unsigned iptv_tick(int busy);
+void iptv_only_when_asked(int on); /* 1 = a playlist and its guide are fetched again only once channels are asked for */
+void iptv_looked(void); /* Live TV is open: that asks for them */
 unsigned iptv_generation(void);
 unsigned iptv_clock_generation(void); /* the part of it that is only what is on: the minute moving on, a guide read */
 
