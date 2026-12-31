@@ -18,6 +18,7 @@
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
+#include "core/net.h"
 #include "core/audiolang.h"
 #include "core/best.h"
 #include "core/iptv.h"
@@ -134,6 +135,9 @@ static struct {
   int posterLate, logoLate, posterPh;
   Timer1 posterIn, logoIn;
   int posterSeen, logoSeen;
+  int failed; /* the details did not come (detail_miss_why): 0 they did, or are on their way */
+  int asking; /* Try again was pressed: asked once more */
+  MissAgain again; /* ... or it is asked by itself */
   const cJSON *src;
   double epRestAt;
   int epRestKey; /* the episode the focus rests on, since when (the "all streams" hint after 3 s) */
@@ -485,7 +489,20 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, B_SOURCES, NB_KIND };
+enum {
+  B_PLAY,
+  B_TRAILER,
+  B_SIMILAR,
+  B_LIB,
+  B_EYE,
+  B_REVIEWS,
+  B_RESTART,
+  B_SYNOPSIS,
+  B_SHUFFLE,
+  B_SOURCES,
+  B_RETRY,
+  NB_KIND
+};
 static const char *desc_text(void);
 static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
@@ -505,6 +522,10 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   case B_SOURCES:
     *icon = "p_src";
     snprintf(out, cap, "%s", T("Sources"));
+    break;
+  case B_RETRY:
+    *icon = "restart";
+    snprintf(out, cap, "%s", T(D.asking ? "Trying again…" : "Try again"));
     break;
   case B_SHUFFLE:
     *icon = "shuffle";
@@ -602,7 +623,12 @@ static void make_btns(void) {
       kinds[n++] = B_SYNOPSIS;
     goto made;
   }
-  kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
+  /* the best stream on, it plays it (held: all of them); off, it opens the list. Always there, but for a series whose
+     episodes are not known: nothing to play */
+  if (!D.failed || play_target(rv, sizeof rv))
+    kinds[n++] = B_PLAY;
+  if (D.failed)
+    kinds[n++] = B_RETRY;
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
   if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
@@ -704,6 +730,7 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
   *w = text_width(*lbl, 26, 600, 0);
   return 1;
 }
+static void on_meta(cJSON *m, void *ud);
 static void btn_act(int kind) {
   if (kind == B_PLAY) {
     if (best_on() || is_live())
@@ -712,6 +739,12 @@ static void btn_act(int kind) {
       char vid[80];
       if (play_target(vid, sizeof vid))
         detail_open_streams(vid);
+    }
+  } else if (kind == B_RETRY) {
+    if (!D.asking) {
+      D.asking = 1;
+      D.ver++;
+      sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
     }
   } else if (kind == B_SOURCES) {
     detail_open_streams(film_vid());
@@ -1454,6 +1487,30 @@ static void render(void) {
       detail_open_streams(vid);
   }
 }
+/* why a title's details did not come, inside the callback that was told so, and its words under "Could not load title"
+ */
+enum { MISS_NONE = 1, MISS_SILENT, MISS_OFFLINE };
+int detail_miss_why(void) {
+  return !sb_meta_unanswered() ? MISS_NONE : net_link_down() ? MISS_OFFLINE : MISS_SILENT;
+}
+const char *detail_miss_text(int why) {
+  return T(why == MISS_OFFLINE  ? "No internet connection"
+           : why == MISS_SILENT ? "The addon did not answer"
+                                : "None of your addons has details for this title.");
+}
+int detail_miss_again(MissAgain *m, int why) {
+  double now = app_now();
+  if (why != MISS_OFFLINE || m->busy)
+    return 0;
+  if (!m->at)
+    m->at = now + (m->tries < 3 ? 5 << m->tries : 30);
+  if (now < m->at)
+    return 0;
+  m->at = 0;
+  m->tries++;
+  m->busy = 1;
+  return 1;
+}
 /* the details as they come: held back while their translation is on its way (1.5 s at most) */
 static void adopt(void) {
   if (D.meta)
@@ -1472,14 +1529,24 @@ static void adopt(void) {
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
     return;
+  int quiet = D.again.busy && !D.asking;
+  D.again.busy = 0;
   if (!m) {
-    if (!D.meta && D.p.openStreams && D.p.reopenStreams && !is_series()) { /* a film's streams need no details */
+    if (D.meta)
+      return;
+    if (D.asking || (live_page() && !quiet)) /* (else the page says so) */
+      toast(T("Could not load title"), 2000, NULL);
+    D.failed = detail_miss_why();
+    D.asking = 0;
+    D.ver++;
+    make_btns();
+    if (D.p.openStreams && D.p.reopenStreams && !is_series()) { /* a film's streams need no details */
       D.p.openStreams = 0;
       detail_open_streams(film_vid());
-    } else if (!D.meta)
-      toast(T("Could not load title"), 2000, NULL);
+    }
     return;
   }
+  D.failed = D.asking = 0;
   if (m == D.src && (D.meta || D.pend))
     return; /* the copy on the page is this one */
   D.src = m;
@@ -1502,6 +1569,8 @@ static void enter(const void *pp) {
   } /* (the viewer notice's data, ahead of Play) */
   D.gen++;
   D.ver++;
+  D.failed = D.asking = 0;
+  memset(&D.again, 0, sizeof D.again);
   D.openAt = app_now();
   livepage_open(ID());
   board_live_settled(); /* (a switch in the player before this page is not its own) */
@@ -1905,6 +1974,8 @@ static void tick(float dt) {
     if (D.zone == Z_LIVE && !livepage_in())
       D.zone = 0;
   }
+  if (!D.meta && !D.asking && detail_miss_again(&D.again, D.failed))
+    sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */
   nudge_tick(&D.nudge, dt);
@@ -2781,6 +2852,10 @@ static void draw(void) {
     gfx_offset_pop();
     gfx_opacity_pop();
     gfx_clip_pop();
+  } else if (D.failed) { /* where the seasons would be */
+    float fy = BD + 34;
+    text_draw(T("Could not load title"), lx, fy, 30, 700, WHITE_A(235), 0, W, al);
+    text_draw(detail_miss_text(D.failed), lx, fy + text_line_height(30) + 8, 26, 400, WHITE_A(180), 0, W, al);
   }
   gfx_offset_pop();
   film_hint();

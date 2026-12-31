@@ -47,7 +47,9 @@ static struct {
   const cJSON *const *vids;
   int nvids;
   Scroller page, seasons;
-  int descOpen, locDone, failed;
+  int descOpen, locDone;
+  int failed; /* the details did not come, and why (detail_miss_why) */
+  MissAgain again;
   int seasonDownload, unwatchedOnly, downloadQuality;
   TmdbWait tw;
   Scroller castRow, related;
@@ -226,9 +228,10 @@ static void loc_apply(void) {
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
     return;
+  D.again.busy = 0;
   if (!m) { /* the details did not come: a card says so, with Retry (what the page holds already stays) */
     if (!D.meta)
-      D.failed = 1;
+      D.failed = detail_miss_why();
     return;
   }
   D.failed = 0;
@@ -368,6 +371,15 @@ static int play_target(char *vid, size_t cap) {
   }
   return 0;
 }
+/* the same for the page as it is: without its details a film still plays, and a series the episode it was left on */
+static int play_ready(char *vid, size_t cap) {
+  if (D.meta)
+    return play_target(vid, cap);
+  if (!D.failed)
+    return 0;
+  snprintf(vid, cap, "%s", is_series() ? js_str(js_obj(lib_get(ID()), "state"), "video_id", "") : film_vid());
+  return vid[0] != 0;
+}
 /* "Watch from the beginning", as on the TV's page: there is a place to go on from, and the stream it was playing is
    remembered (that one plays, from 0) */
 static int restart_target(char *vid, size_t cap, Stream *st) {
@@ -409,14 +421,14 @@ static void play_act(int a, int b) {
   (void)a;
   (void)b;
   char vid[80];
-  if (D.meta && play_target(vid, sizeof vid))
+  if (play_ready(vid, sizeof vid))
     play_vid(vid);
 }
 static void list_streams_act(int a, int b) {
   (void)a;
   (void)b;
   char vid[80];
-  if (D.meta && play_target(vid, sizeof vid))
+  if (play_ready(vid, sizeof vid))
     open_list(vid);
 }
 static void mylist_act(int a, int b) {
@@ -433,8 +445,11 @@ static void trailer_act(int a, int b) {
 static void watched_act(int a, int b) {
   (void)a;
   (void)b;
-  if (!D.meta)
+  if (!D.meta) {
+    if (D.failed)
+      toast(T("Could not load title"), 2000, NULL);
     return;
+  }
   if (is_series()) { /* the whole series: every aired episode, as the TV's title page does */
     cJSON *l = lib_get(ID());
     const cJSON *vs = js_arr(D.meta, "videos");
@@ -508,6 +523,7 @@ static void enter(const void *pp) {
   scroller_set(&D.related, 0);
   D.descOpen = 0;
   D.failed = 0;
+  memset(&D.again, 0, sizeof D.again);
   D.locDone = 0;
   memset(&D.tw, 0, sizeof D.tw);
   D.seasonDownload = D.unwatchedOnly = D.downloadQuality = 0;
@@ -539,7 +555,9 @@ static void tick(float dt) {
   sim_row_tick();
   watched_check();
   loc_apply();
-  if (D.p.openStreams == 2 && D.meta) {
+  if (!D.meta && detail_miss_again(&D.again, D.failed))
+    sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
+  if (D.p.openStreams == 2 && (D.meta || D.failed)) {
     D.p.openStreams = 0;
     play_act(0, 0);
   } /* the hero's Play: as Play here */
@@ -895,22 +913,16 @@ static void draw_page(void) {
     }
   }
   y += 6;
-  if (D.failed && !D.meta) { /* the details did not come */
-    gfx_rrect(CL, y, CW, 132, 12, PH_SURF);
-    text_draw(T("Could not load title"), CL + CW / 2, y + 26, PH_TX_ROW, 700, PH_TXT, 0, CW - 32, ALIGN_CENTER);
-    text_draw(T("No internet connection"), CL + CW / 2, y + 54, PH_TX_BODY, 400, PH_TXT2, 0, CW - 32, ALIGN_CENTER);
-    phone_button(T("Retry"), NULL, CL + CW / 2 - 70, y + 80, 140, 44, 1, retry_act, 0, 0);
-    y += 132 + 16;
-  } else {
+  char vid[80] = "";
+  int has = play_ready(vid, sizeof vid), miss = D.failed && !D.meta;
+  if (!miss || has) {
     /* Play, then the four actions */
-    char vid[80] = "";
-    int has = D.meta && play_target(vid, sizeof vid);
     char pl[160];
     const cJSON *st = resume_state();
     int resume =
         st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
-    if (is_series() && has) {
-      const cJSON *v = video_of(vid);
+    const cJSON *v = is_series() && has ? video_of(vid) : NULL;
+    if (v) {
       snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),
                (int)js_num(v, "episode", js_num(v, "number", 0)));
     } else
@@ -928,6 +940,14 @@ static void draw_page(void) {
       action_tile("shuffle", T("Shuffle episodes"), CL, y, CW, 0, shuffle_act);
       y += 56 + 18;
     }
+  }
+  if (miss) { /* the details did not come */
+    gfx_rrect(CL, y, CW, 132, 12, PH_SURF);
+    text_draw(T("Could not load title"), CL + CW / 2, y + 26, PH_TX_ROW, 700, PH_TXT, 0, CW - 32, ALIGN_CENTER);
+    text_draw(detail_miss_text(D.failed), CL + CW / 2, y + 54, PH_TX_BODY, 400, PH_TXT2, 0, CW - 32, ALIGN_CENTER);
+    phone_button(T("Retry"), NULL, CL + CW / 2 - 70, y + 80, 140, 44, !has, retry_act, 0, 0);
+    y += 132 + 16;
+  } else {
     /* the story (tap for all of it) */
     int txt = D.meta && (D.locDone || tmdb_wait(&D.tw, D.p.it.type, ID(), 0, TMDB_WAIT_PAGE));
     const char *desc = D.meta ? js_str(D.meta, "description", D.it.description) : D.it.description;

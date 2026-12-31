@@ -166,6 +166,9 @@ void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 /* ---- metadata ---- */
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud),
              void *ud); /* meta belongs to the cache (do not free) */
+/* inside that callback, when it was given NULL: 1 when none of the addons asked answered at all, 0 when they did and
+   have no details of the title (or there was none to ask) */
+int sb_meta_unanswered(void);
 /* The tree belongs to the cache and is valid only until the next answer for a title is stored (the next net_pump):
    use it at once, on the main thread, or cJSON_Duplicate it. A kept pointer may only be compared (as detail.c's D.src
    is), never read. */
