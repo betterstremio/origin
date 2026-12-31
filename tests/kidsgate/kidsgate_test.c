@@ -372,6 +372,24 @@ int main(void) {
         "lines that say nothing readable");
   CHECK(kg_state("movie", "tt908") != 1, "one without a name is not shown");
 
+  /* TMDB answers nothing: said, and Try again asks at once */
+  CHECK(!kg_down(), "titles were answered");
+  kg_list(list("311 312 313 314 315"), 0, took, NULL);
+  run(10);
+  CHECK(kg_down() && !*got, "none answered: said");
+  before = asked;
+  kg_list(list("311 312"), 0, took, NULL);
+  run(5);
+  CHECK(asked == before, "not asked again by itself so soon");
+  kg_again();
+  CHECK(!kg_down(), "tried again: not said until it fails again");
+  kg_list(list("311 312"), 0, took, NULL);
+  run(5);
+  CHECK(asked == before + 2 && kg_down(), "asked again at once");
+  kg_list(list("316 5"), 0, took, NULL);
+  run(5);
+  CHECK(!kg_down() && !strcmp(got, "tt5"), "one is answered: no longer said");
+
   /* no key */
   key = 0;
   before = asked;

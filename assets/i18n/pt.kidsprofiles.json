@@ -25,5 +25,7 @@
   "Checking ratings…": "A verificar classificações…",
   "A parent needs to set a TMDB key to check ratings.": "Um adulto tem de configurar uma chave TMDB para verificar as classificações etárias.",
   "Remove the TMDB key?": "Remover a chave TMDB?",
-  "Kids profiles show nothing without one: the age ratings come from TMDB": "Os perfis infantis não mostram nada sem ela: as classificações etárias vêm do TMDB"
+  "Kids profiles show nothing without one: the age ratings come from TMDB": "Os perfis infantis não mostram nada sem ela: as classificações etárias vêm do TMDB",
+  "The ages can't be checked": "Não é possível verificar as idades",
+  "TMDB, which says what age each title is for, does not answer. Try again in a moment.": "O TMDB, que indica a idade adequada a cada título, não responde. Tente novamente dentro de momentos."
 }

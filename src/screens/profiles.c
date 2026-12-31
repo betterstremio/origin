@@ -349,11 +349,31 @@ static int key(int k) {
   }
   return 1;
 }
+/* the parent chose "Switch profile" or a new PIN, and went away: a minute with nothing moved or typed closes the page,
+   and with it the parent's turn (as the panel does) */
+static void parent_away(void) {
+  static unsigned was;
+  static double moved;
+  unsigned now = 1;
+  for (const char *t = P.addMode ? P.addName : P.pin; *t; t++)
+    now = now * 31 + (unsigned char)*t;
+  now = now * 31 + (unsigned)(P.idx * 64 + P.pad * 4 + P.pinMode * 2 + P.addMode);
+  if (now != was || P.busy || !P.open || !device_kids_parent()) {
+    was = now;
+    moved = app_now();
+  } else if (app_now() - moved > 60) {
+    osk_close(&P.osk);
+    if (P.addMode && osk_system())
+      nkb_close();
+    close_now();
+  }
+}
 static void tick(float dt) {
   osk_tick(&P.osk, dt);
   float a = dt * 14 > 1 ? 1 : dt * 14;
   for (int i = 0; i < MAXP; i++)
     P.foc[i] += ((i == P.idx && !P.pinMode ? 1.0f : 0.0f) - P.foc[i]) * a;
+  parent_away();
 }
 static void h_foc(int i, int b) {
   (void)b;
@@ -530,7 +550,14 @@ static void draw(void) {
     static const char *const L[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK" };
     int ph = form_touch();
     float K = ph ? 0.6f : 1; /* a phone: the same pad, smaller, and no highlight (a finger presses the key itself) */
+    float st = 0, sb = 0, sl, sr, tall = 650; /* (from the title's top to the last key's end) */
+    if (ph) {
+      form_safe(&st, &sb, &sl, &sr);
+      K = fminf(K, (SB_H - st - sb - 16) / tall); /* on its side: all of it fits, the title and the last keys too */
+    }
     float KW = 130 * K, KH = 92 * K, G = 14 * K, pw = 3 * KW + 2 * G, x0 = SB_W / 2 - pw / 2, y0 = SB_H / 2 - 110 * K;
+    if (K < 0.6f)
+      y0 = st + 8 + 240 * K;
     text_draw(P.setPin ? T(P.pinFirst[0] ? "Enter it again" : "Choose a PIN") : T("Enter PIN"), SB_W / 2, y0 - 240 * K, (int)(52 * K), 700, WHITE_A(255),
               -0.5f, 0, ALIGN_CENTER);
     text_draw(P.pinFor.name, SB_W / 2, y0 - 240 * K + text_line_height((int)(52 * K)) + 4, (int)(30 * K), 500,
@@ -540,8 +567,9 @@ static void draw(void) {
     for (size_t i = 0; i < n; i++)
       gfx_rrect(SB_W / 2 - dw / 2 + i * (DS + DG), y0 - 66 * K, DS, DS, DS / 2, WHITE_A(P.busy ? 110 : 240));
     if (P.err[0] || (P.busy && n)) {
-      float st = (float)(app_now() - P.shakeAt), sx = st < 0.3f ? 14 * sinf(st * 63) * (1 - st / 0.3f) : 0;
-      text_draw(P.err[0] ? P.err : T("Checking…"), SB_W / 2 + sx, y0 - (30 + 36) * K + (P.err[0] ? 0 : 44 * K),
+      float t = (float)(app_now() - P.shakeAt), sx = t < 0.3f ? 14 * sinf(t * 63) * (1 - t / 0.3f) : 0;
+      text_draw(P.err[0] ? P.err : T("Checking…"), SB_W / 2 + sx,
+                y0 - (n ? 34 : 66) * K, /* (under the dots while there are some) */
                 (int)(26 * K), 500, P.err[0] ? RGB(0xff, 0x9a, 0x9a) : WHITE_A(170), 0, SB_W - 32, ALIGN_CENTER);
     } /* a wrong PIN shakes once (3 swings, 0.3 s); while it is checked, the dots dim and say so */
     for (int i = 0; i < 12; i++) {

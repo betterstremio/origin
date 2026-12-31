@@ -13,6 +13,7 @@
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/widgets.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -141,13 +142,32 @@ static void draw(void) {
   float op = (float)(app_now() - K.at) / 0.2f, W = ph ? SB_W - 32 : 980, RH = ph ? 56 : 92, G = ph ? 8 : 12;
   if (W > 980)
     W = 980;
+  float st = 0, sb = 0, sl = 0, sr = 0;
+  if (ph) {
+    form_safe(&st, &sb, &sl, &sr);
+    W = fminf(W, SB_W - 2 * fmaxf(sl, sr) - 16);
+  }
+  int low =
+      ph && SB_H - st - sb < 110 + NROWS * (RH + G); /* a phone on its side: smaller rows, the names on one line */
+  if (low) {
+    G = 4;
+    RH = clampf((SB_H - st - sb - 48) / NROWS - G, 30, 48);
+  }
   float H = NROWS * (RH + G), x = SB_W / 2 - W / 2, y = SB_H / 2 - H / 2 + (ph ? 24 : 50), pad = ph ? 18 : 36;
+  if (low)
+    y = st + (SB_H - st - sb - H - 40) / 2 + 40;
   int px = ph ? 17 : 32;
   gfx_opacity_push(op > 1 ? 1 : op);
   gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u);
   hit_shield(0, 0, SB_W, SB_H);
-  text_draw(prof_name(), SB_W / 2, y - (ph ? 92 : 168), ph ? 26 : 52, 700, WHITE_A(255), -0.4f, W, ALIGN_CENTER);
-  text_draw(T("Kids profile"), SB_W / 2, y - (ph ? 54 : 92), ph ? 15 : 28, 500, WHITE_A(180), 0, W, ALIGN_CENTER);
+  if (low) {
+    char head[160];
+    snprintf(head, sizeof head, "%s%s%s", prof_name(), *prof_name() ? " \xc2\xb7 " : "", T("Kids profile"));
+    text_draw(head, SB_W / 2, y - 34, 19, 700, WHITE_A(255), -0.2f, W, ALIGN_CENTER);
+  } else {
+    text_draw(prof_name(), SB_W / 2, y - (ph ? 92 : 168), ph ? 26 : 52, 700, WHITE_A(255), -0.4f, W, ALIGN_CENTER);
+    text_draw(T("Kids profile"), SB_W / 2, y - (ph ? 54 : 92), ph ? 15 : 28, 500, WHITE_A(180), 0, W, ALIGN_CENTER);
+  }
   char age[8];
   snprintf(age, sizeof age, "%d+", K.age);
   const char *lb[NROWS] = { T("Switch profile"),

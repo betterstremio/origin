@@ -64,6 +64,7 @@ static unsigned tokenN;
 static int newly; /* something wanted may be shown now: the lists are made again */
 static unsigned told; /* bumps with every answer: a list is looked at again only then */
 static double againAt;
+static int silent, heard; /* questions with no answer since the last one that had one; whether any had */
 static int misses; /* how often that came with nothing answered since */
 
 typedef struct Job {
@@ -233,7 +234,7 @@ static void follow(void) {
   was.key = key;
   if (turned) {
     era++;
-    nwant = wantLost = wantN = newly = misses = 0;
+    nwant = wantLost = wantN = newly = misses = silent = heard = 0;
     memset(fly, 0, sizeof fly);
     if (on)
       load();
@@ -251,6 +252,17 @@ int kg_on(void) {
 }
 int kg_no_key(void) {
   return kg_on() && !was.key;
+}
+int kg_down(void) { /* (one title that fails among others that are answered is only that) */
+  return kg_on() && was.key && silent >= (heard ? PARALLEL : 1);
+}
+void kg_again(void) {
+  if (!kg_on())
+    return;
+  for (int i = 0; i < nrec; i++)
+    if (recs[i].age == FAILED)
+      recs[i].at = 0;
+  silent = heard = misses = 0;
 }
 unsigned kg_version(void) {
   return version;
@@ -312,6 +324,11 @@ static void answer(int i, const Rating *a) {
   int wanted = fly[i].wanted;
   fly[i].token = 0;
   told++;
+  if (a && a->answered) {
+    silent = 0;
+    heard = 1;
+  } else
+    silent++;
   Rec *r = recs ? slot(w.id, w.series) : NULL;
   if (!r)
     return;

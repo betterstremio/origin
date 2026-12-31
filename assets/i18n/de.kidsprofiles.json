@@ -25,5 +25,7 @@
   "Checking ratings…": "Altersfreigaben werden geprüft…",
   "A parent needs to set a TMDB key to check ratings.": "Ein Elternteil muss einen TMDB-Schlüssel einrichten, um Altersfreigaben zu prüfen.",
   "Remove the TMDB key?": "TMDB-Schlüssel entfernen?",
-  "Kids profiles show nothing without one: the age ratings come from TMDB": "Kinderprofile zeigen ohne ihn nichts an: Die Altersfreigaben kommen von TMDB"
+  "Kids profiles show nothing without one: the age ratings come from TMDB": "Kinderprofile zeigen ohne ihn nichts an: Die Altersfreigaben kommen von TMDB",
+  "The ages can't be checked": "Altersfreigaben nicht prüfbar",
+  "TMDB, which says what age each title is for, does not answer. Try again in a moment.": "TMDB liefert die Altersfreigabe jedes Titels und antwortet gerade nicht. Versuche es gleich noch einmal."
 }

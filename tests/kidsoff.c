@@ -7,6 +7,10 @@ int kg_on(void) {
 int kg_no_key(void) {
   return 0;
 }
+int kg_down(void) {
+  return 0;
+}
+void kg_again(void) {}
 int kg_state(const char *type, const char *id) {
   (void)type;
   (void)id;

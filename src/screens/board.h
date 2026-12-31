@@ -90,6 +90,7 @@ int board_ph_waiting(int kind); /* Live TV has no row to show yet, but its catal
 /* Home, Shows or Movies with the network missing: why (NET_WHY_*), else 0; *retrying: Try again was just pressed */
 int board_ph_offline(int kind, int *retrying);
 void board_ph_retry(int kind);
+const char *board_offline_title(int why); /* the card's first line: what is missing */
 const char *board_offline_reason(int why); /* the "No connection" card's line, in the device's words */
 void board_ph_seen(int kind, int row, int col); /* the furthest card of a row drawn so far */
 void board_ph_near_end(int kind, int row, int col);

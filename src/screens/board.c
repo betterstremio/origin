@@ -141,6 +141,7 @@ typedef struct {
   unsigned gen, libVer, animeLibVer, kindsSeen;
   int cwStale;
   int errOn; /* the focus is on the offline card's Try again */
+  int retryWhy; /* what the card said when it was pressed */
   double retryAt; /* when Try again was last pressed (the card says so for a few seconds) */
   /* Discover's spotlight: this year's films and the trending series, alternating; it moves on every 4 s */
   Item feat[NFEAT];
@@ -3099,7 +3100,9 @@ void board_home_keyboard(void) {
 /* ---- no connection ---- */
 /* Home, Shows or Movies when the network is what is missing: every catalogue came back empty, nothing but the local
    rows (Continue Watching, My List) is there, and the last requests all failed to connect. Returns why (NET_WHY_*),
-   else 0; *retrying: Try again was pressed a moment ago and the answers have not come yet */
+   else 0; in a Kids profile WHY_AGES when it is TMDB that does not say the ages. *retrying: Try again was pressed a
+   moment ago and the answers have not come yet */
+enum { WHY_AGES = 100 }; /* (beside NET_WHY_*) */
 static int board_offline(const Board *b, int *retrying) {
   if (retrying)
     *retrying = 0;
@@ -3122,12 +3125,15 @@ static int board_offline(const Board *b, int *retrying) {
     return 0;
   if (b->retryAt > 0 && app_now() - b->retryAt < 5 && retrying && pending) {
     *retrying = 1;
-    return NET_WHY_CONNECT;
+    return b->retryWhy ? b->retryWhy : NET_WHY_CONNECT;
   }
-  return pending ? 0 : net_link_down();
+  int why = pending ? 0 : net_link_down();
+  return why || pending || !kg_down() ? why : WHY_AGES;
 }
 static void retry_mark(Board *b) { /* (the TV and the phones: the rows asked again, Trying again… for a moment) */
+  b->retryWhy = board_offline(b, NULL);
   net_link_reset();
+  kg_again();
   b->retryAt = app_now();
   b->built = 0;
 }
@@ -3150,8 +3156,12 @@ static void offline_click(int a, int c) {
     board_retry(b);
 }
 /* what the card says under its title: the reason, in words the owner can act on (the TV's, a computer's, a phone's) */
+const char *board_offline_title(int why) {
+  return why == WHY_AGES ? T("The ages can't be checked") : T("No connection");
+}
 const char *board_offline_reason(int why) {
-  return why == NET_WHY_NAME
+  return why == WHY_AGES ? T("TMDB, which says what age each title is for, does not answer. Try again in a moment.")
+         : why == NET_WHY_NAME
              ? FORM_SAYS(T("The TV cannot find the servers. Check the network and its DNS settings."),
                          T("This computer cannot find the servers. Check the network and its DNS settings."),
                          T("This device cannot find the servers. Check the network and its DNS settings."))
@@ -3176,7 +3186,7 @@ static void offline_draw(Board *b, float y) {
   float cy = y + 70 < SB_H * 0.36f ? SB_H * 0.36f : y + 70;
   if (cy > SB_H - 330)
     cy = SB_H - 330;
-  text_draw(T("No connection"), SB_W / 2, cy, 44, 700, WHITE_A(235), 0, SB_W - 96, ALIGN_CENTER);
+  text_draw(board_offline_title(why), SB_W / 2, cy, 44, 700, WHITE_A(235), 0, SB_W - 96, ALIGN_CENTER);
   text_draw_wrapped(retrying ? "" : board_offline_reason(why), SB_W / 2, cy + 74, 960, 3, 28, 400, WHITE_A(160), 0,
                     ALIGN_CENTER, 40);
   const char *lbl = retrying ? T("Trying again…") : T("Try again");
@@ -5422,9 +5432,7 @@ void board_ph_enter(int kind) {
    answers now, a network that came back) */
 void board_ph_refresh(int kind) {
   Board *b = phb(kind);
-  net_link_reset();
-  b->retryAt = app_now();
-  b->built = 0;
+  retry_mark(b);
   board_ph_enter(kind);
 }
 int board_ph_loading(int kind) {

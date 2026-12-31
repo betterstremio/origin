@@ -25,5 +25,7 @@
   "Checking ratings…": "Leeftijdskeuringen controleren…",
   "A parent needs to set a TMDB key to check ratings.": "Een ouder moet een TMDB-sleutel instellen om leeftijdskeuringen te controleren.",
   "Remove the TMDB key?": "TMDB-sleutel verwijderen?",
-  "Kids profiles show nothing without one: the age ratings come from TMDB": "Kinderprofielen tonen niets zonder: de leeftijdskeuringen komen van TMDB"
+  "Kids profiles show nothing without one: the age ratings come from TMDB": "Kinderprofielen tonen niets zonder: de leeftijdskeuringen komen van TMDB",
+  "The ages can't be checked": "Leeftijden kunnen niet worden gecontroleerd",
+  "TMDB, which says what age each title is for, does not answer. Try again in a moment.": "TMDB, dat aangeeft voor welke leeftijd elke titel is, antwoordt niet. Probeer het zo opnieuw."
 }

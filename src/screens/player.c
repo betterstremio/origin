@@ -12938,7 +12938,7 @@ static void ph_geo(void) {
   if (live && P.lw.behind > 0)
     ids[n++] = "live";
   ids[n++] = "lock";
-  if (!trailer && episodic() && P.videos && cJSON_GetArraySize(P.videos))
+  if (!trailer && !kids_restricted() && episodic() && P.videos && cJSON_GetArraySize(P.videos))
     ids[n++] = "eps";
   if (trailer) {
     if (trSubsN)
@@ -12948,7 +12948,7 @@ static void ph_geo(void) {
   if (!trailer && ph_audio_n() > 0)
     ids[n++] = "aud";
   ids[n++] = "asp";
-  if (!trailer && !one_source())
+  if (!trailer && (P.next.has || !kids_restricted()) && !one_source()) /* (Kids: the lists stay shut, as on the TV) */
     ids[n++] = P.next.has ? "nxt" : "src";
   /* does it fit? no: Sources goes into the menu, then Speed, then the picture size; still no: icons alone */
   static const char *const moveOrder[3] = { "src", "spd", "asp" };

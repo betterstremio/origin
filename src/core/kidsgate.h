@@ -10,6 +10,8 @@
 
 int kg_on(void); /* a Kids profile is in use */
 int kg_no_key(void); /* one is, and there is no TMDB key to ask with: nothing can be shown but Live TV */
+int kg_down(void); /* one is, and TMDB answers nothing: what is empty may not be so for the age */
+void kg_again(void); /* the titles nobody answered for may be asked about now, not in a minute (Try again) */
 /* 1: may be shown, 0: not, -1: not known yet (nothing is asked) */
 int kg_state(const char *type, const char *id);
 void kg_want(const char *type, const char *id); /* asked ahead of the rest; kg_version moves when it may be shown */
