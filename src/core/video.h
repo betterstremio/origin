@@ -12,6 +12,14 @@ int video_init(const char *appId);
 void video_load(const char *url); /* starts loading and playing */
 /* how far the next loads read ahead, in seconds (0: the player's standard); only a desktop's player takes it (#44) */
 void video_buffer_ahead(int secs);
+#if SB_APPLE_MEM_WARNING
+/* the system is about to end the app: this film keeps less of itself in memory. now: what is read of it goes at once
+   too, at the price of a short wait (of a paused one it always goes) */
+void video_memory_short(int now);
+/* the app in the back with the film paused (1): its decoder, its pictures and its buffer go, since the system ends the
+   largest apps first; 0: back, the picture again at its place */
+void video_rest(int on);
+#endif
 int video_load_at(const char *url,
                   double sec); /* the same, asking to begin at sec; 0: this platform cannot ask (it begins at 0) */
 double video_reported_time(void); /* the position the player last reported for this load, -1 before its first report */
@@ -51,6 +59,9 @@ unsigned video_load_generation(void); /* changes whenever the stream is loaded a
 #define SB_HAS_VOICES 0
 #endif
 #if SB_AUDIO_DELAY
+/* the languages to hear, best first ("spa,eng", "" for the file's own choice), for the next load only: a track changed
+   once the film runs is a moment of the wrong language and then of silence, as long as the server takes to answer */
+void video_audio_langs(const char *csv);
 /* the sound this much after the picture (before it: negative), for speakers that play late: kept for every load */
 void video_set_audio_delay(int ms);
 #endif
@@ -74,6 +85,17 @@ int video_text_tracks(VidTrack *out, int max);
 int video_text_selected(int idx); /* confirmed by the backend's track list */
 #endif
 void video_select_text(int idx); /* -1 = off */
+#if SB_TEXT_LOOK
+/* the viewer's choices for a text track the player draws itself (mpv; an MP4's or an HLS stream's own): given every
+   frame while one is on, sent on when they change. delay in seconds, later when positive; size and lift in percent
+   (lift: of the picture's height); colours AARRGGBB, box: the one behind the letters */
+typedef struct {
+  double delay;
+  int size, lift;
+  unsigned color, box;
+} VidTextLook;
+void video_text_look(const VidTextLook *look);
+#endif
 /* where the picture goes, in layout units; it is kept inside the screen (a TV's video plane goes black
    for a rectangle that leaves it) */
 void video_set_window(float x, float y, float w, float h);

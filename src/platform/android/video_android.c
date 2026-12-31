@@ -21,7 +21,7 @@ static jmethodID mLoad, mUnload, mPlay, mPause, mSeek, mVol, mPoll, mWin, mCrop,
 static jmethodID mMatch; /* (optional: Settings > Playback > Match the film's frame rate) */
 static jmethodID mStereo; /* (optional: Settings > Audio > Stereo sound and Clearer voices) */
 static struct {
-  double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur, loadId, rejected;
+  double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur, loadId, rejected, asIs;
 } S;
 static char err[256], hdr[32];
 static VidTrack aT[24], tT[24];
@@ -312,10 +312,18 @@ void video_set_volume(int pct, int easeMs) {
   (*e)->CallStaticVoidMethod(e, cls, mVol, pct, easeMs);
   clear_exc(e, "volume");
 }
+/* Dolby or DTS sent to the TV or receiver as it is plays at its own speed, and the film goes with its sound: ExoPlayer
+   takes another speed and nothing changes. So it is refused, and the player says so */
 int video_set_rate(float rate) {
+  static float asked = 1; /* (kept on the Java side from film to film) */
+  if (rate != 1 && S.asIs)
+    return 0;
   JNIEnv *e = env();
   if (!cls || !e)
     return 0;
+  if (rate == asked)
+    return 1;
+  asked = rate;
   (*e)->CallStaticVoidMethod(e, cls, mRate, (jfloat)rate);
   clear_exc(e, "rate");
   return 1;
@@ -484,14 +492,14 @@ void video_pump(void) {
     return;
   static jdoubleArray arr;
   if (!arr) {
-    jdoubleArray a = (*e)->NewDoubleArray(e, 14);
+    jdoubleArray a = (*e)->NewDoubleArray(e, 15);
     arr = (*e)->NewGlobalRef(e, a);
     (*e)->DeleteLocalRef(e, a);
   }
   jint flags = (*e)->CallStaticIntMethod(e, cls, mPoll, arr);
   clear_exc(e, "poll");
-  double snap[14];
-  (*e)->GetDoubleArrayRegion(e, arr, 0, 14, snap);
+  double snap[15];
+  (*e)->GetDoubleArrayRegion(e, arr, 0, 15, snap);
   int current = (int)snap[12] == requestedLoadId;
   if (current) {
     memcpy(&S, snap, sizeof S);
