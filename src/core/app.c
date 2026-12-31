@@ -637,7 +637,6 @@ static void toast_draw(void) {
   int keyG = !strcmp(toastKey, "\001back"); /* the remote's Back key, drawn */
   if (toastKey[0])
     keyW = keyG ? 38 + 14 - 6 : 24 + text_width(toastKey, 21, 600, 0) + 14 - 6;
-  float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2, y = SB_H - 64 - h + 36 * (1 - a);
   if (form_touch() &&
       !player_open()) { /* a phone: a smaller pill above the tab bar, up to three lines on a narrow screen */
     float full = SB_W - 32, tw14 = text_width(toastMsg, 14, 600, 0), lh = text_line_height(14);
@@ -654,6 +653,12 @@ static void toast_draw(void) {
     gfx_opacity_pop();
     return;
   }
+  /* over a phone's film the page is narrow: two lines when one does not fit */
+  float room = SB_W - 32 - 56 - kindW - keyW, lh = text_line_height(26);
+  int lines = tw > room ? text_wrap_count(toastMsg, room, 2, 26, 600, -0.1f) : 1;
+  if (tw > room)
+    tw = room;
+  float w = 56 + kindW + keyW + tw, h = 72 + (lines - 1) * lh, x = SB_W / 2 - w / 2, y = SB_H - 64 - h + 36 * (1 - a);
   gfx_opacity_push(a);
   notice_card(x, y, w, h);
   float cx = rtl ? x + w - 28 : x + 28; /* the pen: left to right, or right to left */
@@ -689,8 +694,11 @@ static void toast_draw(void) {
   float na = toastNew.on ? ease_apply(EASE_CSS_EASE, timer_x(&toastNew)) : 1;
   if (na < 1)
     gfx_opacity_push(na); /* a new message over an old one: the words fade in, the card stays */
-  text_draw(toastMsg, cx, y + h / 2 - text_line_height(26) / 2.0f, 26, 600, WHITE_A(240), -0.1f, 0,
-            rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  if (lines > 1)
+    text_draw_wrapped(toastMsg, cx, y + 36 - lh / 2, room, 2, 26, 600, WHITE_A(240), -0.1f,
+                      rtl ? ALIGN_RIGHT : ALIGN_LEFT, lh);
+  else
+    text_draw(toastMsg, cx, y + h / 2 - lh / 2, 26, 600, WHITE_A(240), -0.1f, tw + 1, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   if (na < 1)
     gfx_opacity_pop();
   gfx_opacity_pop();
