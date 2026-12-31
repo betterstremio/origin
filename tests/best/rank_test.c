@@ -103,6 +103,12 @@ int main(void) {
                    mk("B", "Movie 1080p WEB-DL Dublado Portuguese", 8, 0) };
   want("picture: 4K English beats 1080p Portuguese (the web app's rule)", pick("picture", "", "pob", lg, 2), 0);
   want("picture: the same with the setting unknown", pick("", "", "pob", lg, 2), 0);
+  /* YouTube gives most videos to no other app: any other stream goes first, and it alone is still picked */
+  Stream yt[2] = { mk("Y", "Video 2160p WEB-DL HDR10 English", 20, 0), mk("F", "Video 360p", 0.1, 0) };
+  snprintf(yt[0].url, sizeof yt[0].url, "ytid:aqz-KE-bpKQ");
+  want("a file before YouTube's player", pick("picture", "", "", yt, 2), 1);
+  want("a file before YouTube's player, by language", pick("lang", "", "eng", yt, 2), 1);
+  want("YouTube's player when there is nothing else", pick("picture", "", "", yt, 1), 0);
   want("lang: 1080p Portuguese beats 4K English", pick("lang", "", "pob", lg, 2), 1);
   want("custom lang first: 1080p Portuguese beats 4K English", pick("custom", "lang,res", "pob", lg, 2), 1);
   want("custom res first: 4K English wins", pick("custom", "res,lang", "pob", lg, 2), 0);

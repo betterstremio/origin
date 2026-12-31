@@ -171,6 +171,7 @@ const Stream *best_pick_o(const Stream *const *list, int n, double durMin, const
 typedef struct {
   Stream pick, avoided; /* avoided: the first one with a word to avoid */
   int have, at, haveAvoided, avoidedAt;
+  int yt; /* it is YouTube's own player, which plays few videos here: any other stream goes before it */
   unsigned char ans[BEST_FIRST_ADDONS]; /* the addons that have answered (with streams or without) */
 } BestFirst;
 void best_first_reset(BestFirst *f);
