@@ -53,6 +53,7 @@
 #include "core/castlink.h"
 #include <SDL2/SDL.h>
 #include "core/form.h"
+#include "core/gamepad.h"
 #include "core/a11y.h"
 #include "core/touch.h"
 #include "screens/phone.h"
@@ -2210,8 +2211,8 @@ int app_ptr_hold(void) {
   return PTR.hold;
 } /* the focus came from hovering, on any screen with a pointer (a TV's Magic Remote too) */
 int app_ptr_pressing(void) {
-  return PTR.down == 1;
-} /* the OK being handled is the pointer's button */
+  return PTR.down == 1 || (gamepad_ok() && osk_up());
+} /* the OK being handled is the pointer's button, or a controller's A on a drawn key: neither is a keyboard's Enter */
 int app_ptr_over(float x, float y, float w, float h) {
   return PTR.on && PTR.x >= x && PTR.x < x + w && PTR.y >= y && PTR.y < y + h;
 }
@@ -2741,6 +2742,11 @@ void app_pointer_system(int show) {
 static int text_taker(void) {
   return (app_overlay && app_overlay->text) || (!app_overlay && screens[SCR] && screens[SCR]->text);
 }
+/* a text field has the focus: not a result beside it, nor the bar over it */
+int app_typing(void) {
+  return !player_open() && !topNav.active && text_taker() &&
+         (app_overlay || !screens[SCR]->focused || !screens[SCR]->focused());
+}
 /* Ignore the immediate cursor-show echo until the remote actually moves. */
 void app_pointer_rest(void) {
   ptr_hide();
@@ -2887,8 +2893,17 @@ int app_key_held(void) {
   return keyHeld;
 }
 static int okDown; /* OK is down (a key or the pointer's button) */
+static int okLost; /* the last one went without having been let go */
 int app_ok_down(void) {
   return okDown;
+}
+int app_ok_lost(void) {
+  return okLost;
+}
+void app_ok_forget(void) { /* nobody let OK go, it is just gone: what it was held on neither opens nor plays */
+  memset(&okHold, 0, sizeof okHold);
+  okLost = okDown;
+  okDown = 0;
 }
 float app_hold_k(double at) {
   float x = (float)((NOW - at) * 1000 - 220) / (HOLD_MS - 220);
@@ -2900,8 +2915,11 @@ static void key_core(int k, int down, int repeat) {
     if (k != K_CURSOR_SHOW && k != K_CURSOR_HIDE)
       PTR.hold = 0;
   } /* a key moves the focus: the page follows it again */
-  if (k == K_OK)
+  if (k == K_OK) {
     okDown = down;
+    if (down)
+      okLost = 0;
+  }
   if (player_open()) {
     if (!(k == K_OK && repeat && down))
       player_key(k, down);

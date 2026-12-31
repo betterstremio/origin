@@ -1108,7 +1108,8 @@ static void tick(float dt) {
       info_open();
     } else if (!app_ok_down()) {
       S.holding = 0;
-      play(S.idx);
+      if (!app_ok_lost())
+        play(S.idx);
     } else if (app_hold_k(S.holdAt) > 0 && !S.swelled) {
       S.swelled = 1;
       sound_play(SND_HOLD);
