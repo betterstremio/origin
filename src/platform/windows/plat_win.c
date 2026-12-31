@@ -267,12 +267,17 @@ void plat_pre_init(const char *appId) {
     if (m && GetLastError() == ERROR_ALREADY_EXISTS) {
       HWND o = NULL; /* (its title is "Origin", or "<film> — Origin" while one is open) */
       EnumWindows(origin_window, (LPARAM)&o);
-      if (o) {
-        ShowWindow(o, IsIconic(o) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(o);
+      /* no window to be seen: it was just closed and still sends what was watched (main.c, leave_film). Once it is gone
+         this start goes on in its place */
+      DWORD w = o && IsWindowVisible(o) ? WAIT_TIMEOUT : WaitForSingleObject(m, 5000);
+      if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
+        if (o) {
+          ShowWindow(o, IsIconic(o) ? SW_RESTORE : SW_SHOW);
+          SetForegroundWindow(o);
+        }
+        fprintf(stderr, "[start] already running for %s: brought to the front\n", dataDir);
+        exit(0);
       }
-      fprintf(stderr, "[start] already running for %s: brought to the front\n", dataDir);
-      exit(0);
     }
   }
   applog_start(dataDir);

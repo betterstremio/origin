@@ -644,6 +644,7 @@ static struct {
   int audioFileListed, audioNativeCount, audioFilePick;
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film */
   double lastSave;
+  double sentAt; /* the last place that went to the account from here */
   int marked;
   char aspect[8];
   const char *res;
@@ -1356,6 +1357,10 @@ static void save_progress(int push) {
   double at = P.r81.on ? video_reported_time() : video_time();
   if (P.r81.on && !(at >= 0))
     return; /* (buffering: no clock this moment) */
+  if (app_quitting() && fabs(at - P.sentAt) < 1)
+    return; /* (a film left paused was sent then: somebody may have gone on with it on another device since) */
+  if (push)
+    P.sentAt = at;
   if (P.downloadKey) {
     downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
   } else {

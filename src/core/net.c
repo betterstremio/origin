@@ -235,6 +235,7 @@ static void req_release(Req *r) {
   pthread_mutex_unlock(&mu);
 }
 static int npending;
+static int nsending; /* of them, those that send something and are not in the previews' lane */
 #define WORKERS 16
 #define SLOW0 5 /* 0-4: quick requests; 5-7: blocking fallback for the slow lane */
 #define BG0                                                                                                          \
@@ -1405,6 +1406,7 @@ static unsigned submit_req(Req *r) {
   } else
     push_req(r);
   npending++;
+  nsending += r->post && !r->bg;
   pthread_mutex_unlock(&mu);
   return id;
 }
@@ -1561,6 +1563,12 @@ int net_pending(void) {
   pthread_mutex_unlock(&mu);
   return n;
 }
+int net_sending(void) {
+  pthread_mutex_lock(&mu);
+  int n = nsending;
+  pthread_mutex_unlock(&mu);
+  return n;
+}
 /* parsed answers are freed on a thread of their own: deleting a catalog's tree (thousands of small blocks, made by a
    worker) took 10-25 ms of a frame on the TV */
 typedef struct JF {
@@ -1665,6 +1673,7 @@ void net_pump(void) {
       net_json_free(curJson);
     curJson = NULL;
     curBody = NULL; /* the callback did not want the tree */
+    int sent = r->post && !r->bg;
     free(r->url);
     free(r->hdr);
     free(r->post);
@@ -1675,6 +1684,7 @@ void net_pump(void) {
     delivered++;
     pthread_mutex_lock(&mu);
     npending--;
+    nsending -= sent;
     if (SDL_GetTicks() - t0 >= PUMP_MS)
       break; /* (still in finished: a cancel reaches them there) */
   }
