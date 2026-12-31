@@ -27,18 +27,12 @@
 #include <string.h>
 #include <time.h>
 
-#define MAXS 40
-typedef struct {
-  int n;
-  const cJSON **eps;
-  int neps;
-} Season;
 static struct {
   DetailParams p;
   cJSON *meta;
   unsigned gen;
   Item it;
-  Season s[MAXS];
+  Season *s;
   int ns, si;
   int siToView; /* the season's pill is to be brought into view */
   int *watched;
@@ -87,54 +81,15 @@ static const char *film_vid(void) {
   const char *dv = js_str(js_obj(D.meta, "behaviorHints"), "defaultVideoId", NULL);
   return dv && *dv ? dv : ID();
 }
-static int cmp_ep(const void *a, const void *b) {
-  const cJSON *x = *(const cJSON **)a, *y = *(const cJSON **)b;
-  double ex = js_num(x, "episode", js_num(x, "number", 0)), ey = js_num(y, "episode", js_num(y, "number", 0));
-  return ex < ey ? -1 : ex > ey;
-}
 static void seasons_free(void) {
-  for (int i = 0; i < D.ns; i++)
-    free(D.s[i].eps);
+  sb_seasons_free(D.s, D.ns);
+  D.s = NULL;
   D.ns = 0;
   D.si = 0;
 }
 static void build_seasons(void) {
   seasons_free();
-  const cJSON *v;
-  cJSON_ArrayForEach(v, js_arr(D.meta, "videos")) {
-    int sn = (int)js_num(v, "season", 0), k = -1;
-    for (int i = 0; i < D.ns; i++)
-      if (D.s[i].n == sn) {
-        k = i;
-        break;
-      }
-    if (k < 0) {
-      if (D.ns >= MAXS)
-        continue;
-      k = D.ns++;
-      D.s[k].n = sn;
-      D.s[k].eps = NULL;
-      D.s[k].neps = 0;
-    }
-    Season *s = &D.s[k];
-    const cJSON **g = realloc(s->eps, (size_t)(s->neps + 1) * sizeof *g);
-    if (!g)
-      continue;
-    s->eps = g;
-    s->eps[s->neps++] = v;
-  }
-  for (int i = 1; i < D.ns; i++)
-    for (int j = i; j > 0; j--) {
-      int a = D.s[j - 1].n, b = D.s[j].n;
-      if ((a == 0 && b != 0) || (a != 0 && b != 0 && a > b)) {
-        Season t = D.s[j];
-        D.s[j] = D.s[j - 1];
-        D.s[j - 1] = t;
-      } else
-        break;
-    }
-  for (int i = 0; i < D.ns; i++)
-    qsort(D.s[i].eps, (size_t)D.s[i].neps, sizeof *D.s[i].eps, cmp_ep);
+  D.ns = sb_seasons_make(js_arr(D.meta, "videos"), &D.s);
   /* the season being watched */
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
   for (int i = 0; i < D.ns && *cur; i++)
@@ -254,7 +209,8 @@ static void ep_label(const cJSON *v, char *out, size_t cap) {
     snprintf(out, cap, "%s", js_str(D.meta, "releaseInfo", ""));
     return;
   }
-  int s = (int)js_num(v, "season", 0), e = (int)js_num(v, "episode", js_num(v, "number", 0));
+  int s, e;
+  sb_episode_numbers(js_arr(D.meta, "videos"), v, &s, &e);
   const char *n = js_str(v, "name", js_str(v, "title", ""));
   snprintf(out, cap, "S%d · E%d%s%s", s, e, *n ? "  ·  " : "", n);
 }
@@ -269,8 +225,10 @@ static void open_list(const char *vid) {
   const cJSON *v = is_series() ? video_of(vid) : NULL;
   char lb[300];
   ep_label(v, lb, sizeof lb);
-  phone_streams_show(D.p.it.type, ID(), vid, D.it.name[0] ? D.it.name : D.p.it.name, lb,
-                     v ? (int)js_num(v, "season", 0) : -1, v ? (int)js_num(v, "episode", js_num(v, "number", 0)) : 0);
+  int s = -1, e = 0;
+  if (v)
+    sb_episode_numbers(js_arr(D.meta, "videos"), v, &s, &e);
+  phone_streams_show(D.p.it.type, ID(), vid, D.it.name[0] ? D.it.name : D.p.it.name, lb, s, e);
 }
 static const int qualities[] = { 0, 1080, 720 };
 static void download_season_act(int a, int b) {
@@ -910,9 +868,9 @@ static void draw_page(void) {
     int resume =
         st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
     if (is_series() && has) {
-      const cJSON *v = video_of(vid);
-      snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),
-               (int)js_num(v, "episode", js_num(v, "number", 0)));
+      int s, e;
+      sb_episode_numbers(js_arr(D.meta, "videos"), video_of(vid), &s, &e);
+      snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), s, e);
     } else
       snprintf(pl, sizeof pl, "%s", T(resume ? "Resume" : "Play"));
     gfx_opacity_push(has || !D.meta ? 1 : 0.4f);

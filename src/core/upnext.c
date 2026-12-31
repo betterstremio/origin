@@ -148,6 +148,81 @@ int *sb_video_order(const cJSON *videos, int *count) {
   *count = nu;
   return pos;
 }
+
+int sb_list_no_seasons(const cJSON *videos) {
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos)
+    if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "season")))
+      return 0;
+  return cJSON_GetArraySize(videos) > 0;
+}
+static double ep_num(const cJSON *v) {
+  return js_num(v, "episode", js_num(v, "number", 0));
+}
+void sb_episode_numbers(const cJSON *videos, const cJSON *v, int *season, int *episode) {
+  int none = sb_list_no_seasons(videos), at = 1;
+  *season = (int)js_num(v, "season", none);
+  const cJSON *x;
+  cJSON_ArrayForEach(x, videos) {
+    if (x == v)
+      break;
+    at += (int)js_num(x, "season", none) == *season;
+  }
+  *episode = (int)js_num(v, "episode", js_num(v, "number", at));
+}
+typedef struct {
+  const cJSON *v;
+  double s, e;
+  int i;
+} Listed;
+static int cmp_listed(const void *a, const void *b) {
+  const Listed *x = a, *y = b;
+  if (x->s != y->s)
+    return x->s < y->s ? -1 : 1;
+  if (x->e != y->e)
+    return x->e < y->e ? -1 : 1;
+  return x->i - y->i; /* (qsort moves equal ones about on some systems) */
+}
+int sb_seasons_make(const cJSON *videos, Season **out) {
+  int nv = cJSON_GetArraySize(videos), n = 0, ns = 0, none = sb_list_no_seasons(videos);
+  *out = NULL;
+  Listed *l = nv ? malloc(sizeof *l * (size_t)nv) : NULL;
+  if (!l)
+    return 0;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos) {
+    int s = (int)js_num(v, "season", none);
+    l[n] = (Listed){ .v = v, .s = s ? s : UINT_MAX, .e = ep_num(v), .i = n };
+    n++;
+  }
+  qsort(l, (size_t)n, sizeof *l, cmp_listed);
+  for (int i = 0; i < n; i++)
+    ns += !i || l[i].s != l[i - 1].s;
+  Season *r = calloc((size_t)ns, sizeof *r);
+  const cJSON **eps = malloc(sizeof *eps * (size_t)n); /* one block for them all: the first season's */
+  if (!r || !eps) {
+    free(r);
+    free(eps);
+    free(l);
+    return 0;
+  }
+  for (int i = 0, k = -1; i < n; i++) {
+    if (!i || l[i].s != l[i - 1].s) {
+      r[++k].n = l[i].s == UINT_MAX ? 0 : (int)l[i].s;
+      r[k].eps = eps + i;
+    }
+    eps[i] = l[i].v;
+    r[k].neps++;
+  }
+  free(l);
+  *out = r;
+  return ns;
+}
+void sb_seasons_free(Season *list, int n) {
+  if (n)
+    free(list[0].eps);
+  free(list);
+}
 static int b64dec(const char *s, unsigned char *out, int cap) {
   static const char *A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   int val = 0, bits = -8, o = 0;
