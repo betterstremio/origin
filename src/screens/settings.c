@@ -1102,7 +1102,7 @@ static int recs_opts(void) {
   set_s(
       &recsS[n++], "bgPreview", "Preview on focus",
       "Short clips and trailers come from IMDb and work with any addons. The title itself needs a self-hosted AIOStreams or another provider with no rate limit",
-      PREV, 4, strcmp(store_get("bgTrailer", bgt_default_on()), "false") ? "imdb" : "off");
+      PREV, 4, "imdb");
   set_s(&recsS[n++], "recsHideCinema", "Hide films still in cinemas", "Leaves out films out less than 30 days ago", OO,
         2, "false");
   set_s(&recsS[n++], "recsPaused", "Pause history", "What you watch from now on is not used for picks", OO, 2, "false");
@@ -1776,7 +1776,7 @@ static int rank_refresh(void) {
 }
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
-  int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
+  int on = bgt_on(), n = 0;
   char held[sizeof playS[0].k] = ""; /* (the row the focus is on, kept when a row above it goes or comes back) */
   if (ncat > 0 && S.cat >= 0 && S.cat < ncat && (cats[S.cat].opts == playS || cats[S.cat].opts == autoS) && S.idx >= 0 &&
       S.idx < cats[S.cat].n)
@@ -2336,6 +2336,10 @@ static const char *cur_val(const Setting *o) {
     return "";
   if (!strcmp(o->k, "autoAddonOrder"))
     return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
+  if (!strcmp(o->k, "bgTrailer"))
+    return bgt_on() ? "true" : "false"; /* (this and the next: two rows for one thing, never one On and one Off) */
+  if (!strcmp(o->k, "bgPreview") && !bgt_on())
+    return "off";
   if (!strcmp(o->k, "autoBest"))
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   if (!strcmp(o->k, "posterShine") && motion_reduced())
@@ -2352,6 +2356,9 @@ static const char *cur_val(const Setting *o) {
     return sys;
   }
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
+}
+static int preview_row(const Setting *o) {
+  return !strcmp(o->k, "bgTrailer") || !strcmp(o->k, "bgPreview");
 }
 static int is_switch(const Setting *o) {
   return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false");
@@ -2727,6 +2734,7 @@ int settings_apply_pref(const char *k, const char *v) {
     return 1;
   }
   store_set(k, v);
+  bgt_chosen(k, v);
   S.dirty = 1;
   if (!strcmp(k, "uiScale"))
     settings_ui_size_apply(atoi(v));
@@ -2846,7 +2854,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   }
   if (!strcmp(o->k, "autoBest") && !strcmp(v, cur_val(o)))
     return; /* already so (Right on a switch on by default): nothing stored, so the line is still measured later */
-  if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) {
+  if (strcmp(preview_row(o) ? cur_val(o) : store_get(o->k, o->d ? o->d : ""), v)) {
     sound_play(SND_TOGGLE);
   } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "__profcolor")) {
@@ -2922,8 +2930,10 @@ static void set_val(Setting *o, const char *v, int dir) {
       !strcmp(o->k, "enableDefaultAudioTrack") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
       !strcmp(o->k, "prefStreamType"))
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
-  if (!strcmp(o->k, "bgTrailer"))
-    play_layout(); /* its volume row comes and goes with it, right under it */
+  if (preview_row(o)) {
+    bgt_chosen(o->k, v);
+    play_layout(); /* the volume row comes and goes with them, right under the switch */
+  }
   if (!strcmp(o->k, "addonMeta"))
     sb_meta_addons_changed();
   if (!strcmp(o->k, "heroSource"))
