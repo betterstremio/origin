@@ -474,7 +474,9 @@ static void load_as_list(void) {
   Uint32 la = loadAt;
   fprintf(stderr, "[video] a playlist, though its address does not say so: loaded again as one\n");
   again.never = 1;
+  double vol = V.to; /* (the player gives the viewer's level once, when the media first comes) */
   start_load(u, again.at);
+  video_set_volume((int)vol, 0);
   again.never = 0;
   loadAt = la;
 }
