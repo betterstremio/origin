@@ -58,27 +58,69 @@ static void lower(const char *s, char *out, size_t cap) {
   }
   out[i] = 0;
 }
+static int sand(const char *s) { /* U+231B, but not as the mark of a film's length ("⌛ 2h 10m") */
+  for (const char *p = s; (p = strstr(p, "\xe2\x8c\x9b")); p += 3) {
+    const char *q = p + 3;
+    if (!strncmp(q, "\xef\xb8\x8f", 3))
+      q += 3;
+    if (!isdigit((unsigned char)q[strspn(q, " ")]))
+      return 1;
+  }
+  return 0;
+}
+/* "[RD] Torz", "[RD] Jackettio", "Torz (RD) (2160p)": these mark the ready files ("⚡️ [RD]", "[RD+]", "(Instant RD)") and
+   leave the others bare. Other addons may write a bare "[RD]" on a ready one, so it says nothing there */
+static int bare_debrid(const char *name) {
+  static const char *const D[] = { "rd", "ad", "pm", "dl", "tb", "ed", "oc", "dr", "pp", "st" };
+  int known = has_word(name, "torz") || has_word(name, "jackettio");
+  for (const char *p = name; (p = strpbrk(p, "[(")); p++)
+    for (size_t i = 0; i < sizeof D / sizeof *D; i++)
+      if (!strncmp(p + 1, D[i], 2)) {
+        if (*p == '[' && p[3] == ']' && known)
+          return 1;
+        size_t n = *p == '(' && !strncmp(p + 3, ") (", 3) ? strspn(p + 6, "0123456789") : 0;
+        if (n > 2 && p[6 + n] == 'p' && p[7 + n] == ')')
+          return 1;
+      }
+  return 0;
+}
+static int
+to_download(const char *s) { /* "[RD download]", but not a link that is named "[Download]" or "[Fast Download]" */
+  for (const char *p = s; (p = strstr(p, "download]")); p++)
+    if ((p - s >= 4 && p[-1] == ' ' && p[-4] == '[') || (p - s >= 7 && !strncmp(p - 7, "[putio ", 7)))
+      return 1;
+  return 0;
+}
 StreamCache best_stream_cache_label(const char *name, const char *description) {
   char raw[sizeof((Stream *)0)->name + sizeof((Stream *)0)->title], label[sizeof raw];
   snprintf(raw, sizeof raw, "%s %s", name, description);
   lower(raw, label, sizeof label);
-  if (has_word(label, "uncached") || strstr(label, "not cached") || strstr(label, "needs to download") ||
-      strstr(label, "download]") || strstr(label, "\xe2\x8f\xb3") || strstr(label, "\xe2\x8c\x9b"))
+  if (has_word(label, "uncached") || strstr(label, "not cached") || strstr(label, "not ready") ||
+      strstr(label, "needs to download") || to_download(label) || strstr(label, "\xe2\x8f\xb3") || sand(label))
     return STREAM_CACHE_PENDING;
-  int ready = has_word(label, "cached") || strstr(label, "\xe2\x9a\xa1");
+  int ready = has_word(label, "cached") || strstr(label, "\xe2\x9a\xa1") || strstr(label, "(instant") ||
+              strstr(label, "(your media)") || strstr(label, "\xf0\x9f\x8e\xab"); /* (the last: a ticket, U+1F3AB) */
   for (const char *p = label; (p = strchr(p, '[')); p++) {
     int n = 0;
     while (p[1 + n] >= 'a' && p[1 + n] <= 'z')
       n++;
-    if (n < 2 || n > 3)
+    if (n < 2 || n > 5) /* ("[Putio+]") */
       continue;
+    if (n == 2 &&
+        (!strncmp(p + 1, "hs", 2) || !strncmp(p + 1, "en", 2) || !strncmp(p + 1, "un", 2) || !strncmp(p + 1, "hm", 2)))
+      continue; /* (Sootio's web links and Easynews: no debrid service) */
     const char *tag = p + 1 + n;
     if (!strncmp(tag, "\xe2\xac\x87]", 4) || !strncmp(tag, "\xe2\xac\x87\xef\xb8\x8f]", 7))
       return STREAM_CACHE_PENDING;
     if (tag[0] == '+' && tag[1] == ']')
       ready = 1;
   }
-  return ready ? STREAM_CACHE_READY : STREAM_CACHE_UNKNOWN;
+  if (ready)
+    return STREAM_CACHE_READY;
+  lower(name, label, sizeof label);
+  if (strstr(label, "\xf0\x9f\x8e\x9f") || bare_debrid(label)) /* (U+1F39F, the ticket still to be had) */
+    return STREAM_CACHE_PENDING;
+  return STREAM_CACHE_UNKNOWN;
 }
 static void blank(char *s, const char *set) {
   for (; *s; s++)
@@ -1017,14 +1059,11 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   for (size_t i = 0; i < sizeof CAM / sizeof CAM[0]; i++)
     if (has_word(l, CAM[i]))
       return 0;
-  if (!p2p) {
-    char nt[1100], raw[1100];
-    snprintf(raw, sizeof raw, "%s %s", s->name, s->title);
-    lower(raw, nt, sizeof nt); /* debrid, not in the cloud yet */
-    if (strstr(nt, "download]") || strstr(nt, "uncached") || strstr(nt, "needs to download") ||
-        strstr(nt, "\xe2\x8f\xb3"))
-      return 0;
-  }
+  /* debrid, not in the cloud yet: the service would have to fetch it first */
+  int later =
+      !p2p &&
+      (s->cache == STREAM_CACHE_PENDING ||
+       (s->cache == STREAM_CACHE_UNKNOWN && best_stream_cache_label(s->name, s->title) == STREAM_CACHE_PENDING));
   int sd = p2p ? seeds_of(t) : -1;
   if (p2p && sd >= 0 && sd < 8 && !s->picked)
     return 0; /* a P2P stream needs a healthy swarm: a thin one stalls (one picked by hand is the viewer's choice) */
@@ -1039,8 +1078,11 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     if (sp)
       *sp = 0;
   }
-  if (r > ceiling_of(c, curOrd))
-    return 0; /* above the panel's resolution (or the ceiling the user set): left out */
+  if (r > ceiling_of(c, curOrd)) {
+    if (o)
+      o->above = 1;
+    return 0;
+  } /* above the panel's resolution (or the ceiling the user set): left out */
   double sc = by_res(rr, 400, 340, 300, 200, 80);
   if (!r)
     sc -= 40;
@@ -1103,8 +1145,9 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   sc +=
       p2p ? (sd < 0 ? -80 : fmin(45, 7 * log(sd + 1) / M_LN2) - 35) : 40; /* seeds unknown: its health can't be told */
   if (!o)
-    return 1;
+    return !later;
   o->s = s;
+  o->later = later;
   o->sc = sc;
   o->need = need;
   o->cap = cap;
@@ -1160,7 +1203,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->sum[0] = 0;
   for (int i = 0; i < np; i++)
     k += snprintf(o->sum + k, k < sizeof o->sum ? sizeof o->sum - k : 0, "%s%s", i ? "  \xc2\xb7  " : "", parts[i]);
-  return 1;
+  return !later;
 }
 static const TvCaps FALLBACK = { 1080, 0, 0, 0, 0, 0 };
 /* c NULL: the kept caps, else a 1080p panel (a caller asking only for the summary line); mbps < 0: the measured speed
@@ -2469,6 +2512,7 @@ static struct {
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
   BestOrder ord; /* the ranking order of this choice, fixed when it starts (the setting may change meanwhile) */
+  int notReady; /* a stream that would suit, was the debrid service done with it */
   int hasLang; /* a rated stream names the wanted language (tier 0, or 1 with a second language) */
   int noLangList; /* autoBestNoLang "list": no stream in the wanted language is not played, the list is shown */
   int *place, placeCap; /* each stream of all: its addon's place in the viewer's addon order */
@@ -2573,10 +2617,16 @@ static int order_allows_early(const BestOrder *o) {
   best_order_parse("lang,res,quality,size,direct,addon", &lang);
   return o->n == lang.n && !memcmp(o->c, lang.c, sizeof(int) * (size_t)lang.n);
 }
-/* A likely release match can be a different dub. Keep it unless a playable
-   alternative names the wanted language better. Exact torrent matches skip this check. */
+/* A likely release match can be a different dub, or a file the debrid service still has to fetch (Torrentio gives both
+   the same group). Keep it unless a playable alternative is ready, or names the wanted language better. Exact torrent
+   matches skip this check. */
 static int likely_kept(void) {
-  if (!F.langs.pri[0])
+  const Stream *p = &F.preferredStream;
+  int later =
+      !p->p2p &&
+      (p->cache == STREAM_CACHE_PENDING ||
+       (p->cache == STREAM_CACHE_UNKNOWN && best_stream_cache_label(p->name, p->title) == STREAM_CACHE_PENDING));
+  if (!F.langs.pri[0] && !later)
     return 1;
   const TvCaps *c = best_caps();
   if (!c)
@@ -2588,7 +2638,11 @@ static int likely_kept(void) {
   curOrd = &F.ord;
   BestRate mine, other;
   int keep = 1;
-  if (rate(&F.preferredStream, c, mbps, F.dur, &mine, NULL) && mine.tier > 0)
+  if (later) {
+    for (int i = 0; i < F.n && keep; i++)
+      if (F.all[i].url[0] && first_usable_and_fresh(&F.all[i]) && rate(&F.all[i], c, mbps, F.dur, &other, NULL))
+        keep = 0;
+  } else if (rate(&F.preferredStream, c, mbps, F.dur, &mine, NULL) && mine.tier > 0)
     for (int i = 0; i < F.n && keep; i++) {
       const Stream *s = &F.all[i];
       if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &other, NULL) &&
@@ -2611,7 +2665,9 @@ static void decide(int force) {
   if (usePreferred && F.preferred < 2 && !F.first) {
     usePreferred = likely_kept();
     if (!usePreferred)
-      fprintf(stderr, "[best] next episode: the same release names the wanted language worse: the normal pick\n");
+      fprintf(
+          stderr,
+          "[best] next episode: the same release is not ready, or names the wanted language worse: the normal pick\n");
   }
   if (usePreferred) {
     memset(&r, 0, sizeof r);
@@ -2667,14 +2723,19 @@ static void decide(int force) {
       F.rankMbps = mbps;
       F.skipRevision = nSkipped;
       F.winner = -1;
-      F.hasLang = 0;
+      F.hasLang = F.notReady = 0;
     }
     /* Reallocation can move the streams. The index survives and supplies the current pointer. */
     F.rank.s = F.winner >= 0 ? &F.all[F.winner] : NULL;
     for (; F.ranked < F.n; F.ranked++) {
       const Stream *s = &F.all[F.ranked];
       BestRate candidate;
-      if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &candidate, NULL)) {
+      candidate.s = NULL;
+      if (!s->url[0] || !first_usable_and_fresh(s))
+        continue;
+      if (!rate(s, c, mbps, F.dur, &candidate, NULL))
+        F.notReady |= candidate.s != NULL;
+      else {
         candidate.place = F.ranked < F.placeCap ? F.place[F.ranked] : 0;
         if (candidate.tier == 0 || candidate.tier == 1)
           F.hasLang = 1;
@@ -2700,10 +2761,15 @@ static void decide(int force) {
     F.fin = 1;
     BestDoneCb cb = F.cb;
     void *ud = F.ud;
-    fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n);
+    BestRate none;
+    memset(&none, 0, sizeof none);
+    none.later = F.notReady;
+    if (none.later)
+      snprintf(none.sum, sizeof none.sum, "%s", T("No stream is ready yet. Pick one from the list"));
+    fprintf(stderr, "[best] %s (%d streams)\n", none.later ? "nothing is ready yet" : "nothing suits this TV", F.n);
     flow_end();
     if (cb)
-      cb(NULL, NULL, ud);
+      cb(NULL, none.later ? &none : NULL, ud);
     return;
   }
   /* No stream names the wanted language and the user would rather choose (autoBestNoLang "list"): nothing is played.

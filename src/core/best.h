@@ -61,6 +61,8 @@ typedef struct {
   double sc, need, cap;
   int mute, res, weak, sized, tier, rank, place, noPicture;
   char sum[192];
+  int above; /* (left out) its picture is larger than the panel's, or than the ceiling set */
+  int later; /* (with no stream chosen) there are some, but the debrid service has none of them ready */
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
                Dolby Vision with no HDR fallback, on a TV lacking it); sized: its size is known (Stream.size, else its
@@ -68,7 +70,8 @@ typedef struct {
                best_lang_tier, -1 no wanted language); rank: the source (REMUX 4, BluRay 3, WEB 2, HDTV 1, none 0);
                place: the addon's place in the viewer's order (Settings > Autoplay > Addon priority), 0 when the caller
                has none; noPicture: AV1 on a device that cannot play it */
-/* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
+/* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel); out is filled for the
+   uncached file alone, its s set: chosen by hand it plays */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 StreamCache best_stream_cache_label(const char *name, const char *description);
 /* the pick among n streams: the panel's own resolution first, then lower ones, each only among streams the line
@@ -211,7 +214,8 @@ double best_size_mb(const Stream *s, double bytes);
    (30 s while nothing usable came). status(text) gets the quiet line for the player ("Choosing the best stream
    · 12 found · waiting for 2 addons") and, at the end, the pick's summary. done(s, r) gets the pick, or s NULL
    when nothing suits this TV ("No stream suits this TV. Pick one from the list"); s and r live only during
-   the call. With s NULL, r is NULL in that case; when autoBestNoLang is "list" and no stream names the wanted
+   the call. With s NULL, r is NULL in that case; when only streams that are not ready yet would suit, r is a BestRate
+   with later set, whose sum says so; when autoBestNoLang is "list" and no stream names the wanted
    language, r is a BestRate whose sum is the finished, translated line to show ("No stream in Portuguese. Pick one
    from the list"). Returns a token for best_choose_cancel. */
 typedef void (*BestStatusCb)(const char *text, void *ud);

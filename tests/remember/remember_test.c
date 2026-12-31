@@ -115,7 +115,7 @@ int main(void) {
   assert(is("tt3", "tt3:1:1", "p2p://0123456789012345678901234567890123456789/0", 1));
   best_set_order(NULL);
 
-  /* so is one with few seeds, which autoplay leaves out */
+  /* so is one with few seeds, which autoplay leaves out; the app's own choice too, once it was played */
   memset(&s, 0, sizeof s);
   snprintf(s.url, sizeof s.url, "%s", "p2p://0123456789012345678901234567890123456789/1");
   snprintf(s.addon, sizeof s.addon, "%s", "Addon");
@@ -125,7 +125,8 @@ int main(void) {
   assert(is("tt4", "tt4", "p2p://0123456789012345678901234567890123456789/1", 1));
   s.picked = 0;
   sb_remember_stream("tt4", "tt4", &s);
-  assert(!sb_resume_stream("tt4", "tt4", &s));
+  assert(is("tt4", "tt4", "p2p://0123456789012345678901234567890123456789/1",
+            0)); /* (only what the device cannot play is not) */
 
   cJSON_DeleteItemFromArray(store_node("addons"), 0); /* the addon is removed: nothing of it is offered again */
   assert(!sb_resume_stream("tt2", "tt2:1:1", &s));

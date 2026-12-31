@@ -42,6 +42,11 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud)
 int sb_stream_is_limit(const Stream *s) {
   return 0;
 }
+StreamCache best_stream_cache_label(const char *name, const char *description) {
+  (void)name;
+  (void)description;
+  return STREAM_CACHE_UNKNOWN;
+}
 const char *best_res_of(const char *label) {
   return strstr(label, "720p") ? "720p" : "";
 }

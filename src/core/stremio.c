@@ -4765,11 +4765,13 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
     return 0;
   }
   stream_from_saved(out, s);
-  /* a stream this device can't play (a 4K or AV1 file remembered from a choice made by hand, a device that changed) is
-     not resumed: the best stream for this device is chosen instead */
+  /* a stream this device can't play (a 4K file remembered from a choice made by hand, a device that changed) is not
+     resumed: the best stream for this device is chosen instead. What autoplay only would not choose by itself is: a
+     recording from a cinema, a small swarm, a file that was still downloading */
   {
     const TvCaps *c = best_caps();
-    if (out->url[0] && c && !best_rate(out, c, -1, 100, NULL)) {
+    BestRate r = { 0 };
+    if (out->url[0] && c && !best_rate(out, c, -1, 100, &r) && r.above) {
       fprintf(stderr, "[resume] %s: the remembered stream does not suit this device (%dp max): choosing again\n", k,
               c->maxRes);
       return 0;

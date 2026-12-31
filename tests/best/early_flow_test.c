@@ -153,6 +153,24 @@ static int prefer_episode(const Stream *s) {
   return strstr(s->title, "Same release") != NULL;
 }
 
+/* every stream that would suit is one the debrid service has not got yet: that is said, and not that none suits */
+static void not_ready_flow(void) {
+  start("100");
+  offer_as("Movie 1080p WEB-DL 4 GB (not cached)", 0);
+  offer_as("Movie CAM 1080p", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(!calls && !nothing && listed == 1 && strstr(lastSum, "ready yet"));
+  start("100");
+  offer_as("Movie CAM 1080p", 0);
+  on_done(1, (void *)(uintptr_t)1);
+  assert(!calls && nothing == 1 && !listed);
+  start("100");
+  offer_as("Movie 1080p WEB-DL 4 GB (not cached)", 0);
+  offer_as("Movie 720p WEB-DL 2 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "720p"));
+}
+
 static void next_episode_flow(void) {
   start("100");
   F.prefer = prefer_episode;
@@ -210,6 +228,18 @@ static void next_episode_flow(void) {
   offer_as("Same release 720p WEB-DL 2 GB Russian", 0);
   offer_as("Other 1080p WEB-DL 4 GB Dublado Portuguese", 1);
   on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Same release"));
+  /* the same group on a file the debrid service still has to fetch: the ready one plays. With no other, it stays */
+  start("100");
+  F.prefer = prefer_episode;
+  offer_as("Same release 1080p WEB-DL 4 GB [RD download]", 0);
+  offer_as("Other 1080p WEB-DL 4 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Other"));
+  start("100");
+  F.prefer = prefer_episode;
+  offer_as("Same release 1080p WEB-DL 4 GB [RD download]", 0);
+  on_done(1, (void *)(uintptr_t)1);
   assert(calls == 1 && strstr(lastTitle, "Same release"));
   /* the very same torrent (a season pack) is kept whatever its language */
   start("100");
@@ -363,6 +393,7 @@ static void addon_priority_flow(void) {
 
 int main(void) {
   addon_priority_flow();
+  not_ready_flow();
   next_episode_flow();
   next_source_flow();
   start("0");
