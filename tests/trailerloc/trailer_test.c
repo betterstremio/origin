@@ -69,7 +69,9 @@ unsigned net_post_hdr_t(const char *url, const char *b, const char *ct, const ch
   sscanf(b, "{\"videoId\":\"%11s", id);
   snprintf(out, sizeof out,
            "{\"streamingData\":{\"formats\":[{\"itag\":18,\"mimeType\":\"video/mp4\",\"url\":\"http://yt/%s\"}]}}", id);
-  return ask(cb, ud, *id && strstr(dead, id) ? "{}" : out);
+  return ask(cb, ud,
+             *id && strstr(dead, id) ? !strncmp(id, "shut", 4) ? "{\"playabilityStatus\":{\"status\":\"OK\"}}" : "{}"
+                                     : out);
 }
 void net_cancel(unsigned id) {}
 int tmdb_has_key(void) {
@@ -92,10 +94,12 @@ unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, const char *reg
           : "{\"results\":[]}");
 }
 
-static char got[128];
+static char got[128], there[20];
+static int thereLang;
 static int answers;
 static void on_trailer(const Trailer *t, const char *err, void *ud) {
   answers++;
+  snprintf(there, sizeof there, "%s", trailer_on_youtube(&thereLang));
   snprintf(got, sizeof got, "%s", t ? t->url : err);
 }
 static void run(double secs, int answering) {
@@ -224,6 +228,47 @@ int main(void) {
   find("{\"trailers\":[{\"source\":\"goneagonea1\"},{\"source\":\"gonecgonec1\"}]}", "tt1000009");
   run(3, 1);
   check("all of them: it says so", "unavailable");
+  wanted = "pob";
+  find(DIRECT(""), "tt1000020");
+  run(3, 1);
+  check("nothing found anywhere: the addon's English address", "http://a/en.mp4");
+  dead = "goneagonea1";
+  for (int i = 0; i < 2; i++) { /* (the second time it is known at once that the other one is gone) */
+    find(
+        "{\"trailers\":[{\"source\":\"goneagonea1\"}],\"trailerStreams\":[{\"url\":\"http://a/en.mp4\",\"lang\":\"en\"}]}",
+        "kitsu:2");
+    run(3, 1);
+    check("YouTube's is gone: the addon's English address", "http://a/en.mp4");
+  }
+
+  /* YouTube has it and gives no address: which one to open there */
+#define YOUTUBE(what, id, in)                                                   \
+  do {                                                                          \
+    int ok = !strcmp(there, id) && (!*there || thereLang == in);                \
+    fails += !ok;                                                               \
+    printf("%s %s: \"%s\" %d\n", ok ? "ok  " : "FAIL", what, there, thereLang); \
+  } while (0)
+  noImdb = 0;
+  dead = "goneagonea1 shutashuta1 shutbshutb1";
+  find("{\"trailers\":[{\"source\":\"goneagonea1\",\"lang\":\"pt\"},{\"source\":\"shutashuta1\",\"lang\":\"pt\"}]}",
+       "tt1000021");
+  run(3, 1);
+  check("the language's is shut: IMDb's", "http://imdb/en");
+  YOUTUBE("and the one that is there is named, not the one taken down", "shutashuta1", 1);
+  find("{\"trailers\":[{\"source\":\"shutashuta1\",\"lang\":\"pt\"},{\"source\":\"goodgoodgo1\",\"lang\":\"pt\"}]}",
+       "tt1000022");
+  run(3, 1);
+  check("its second one plays", "http://yt/goodgoodgo1");
+  YOUTUBE("so none is named", "", 0);
+  find("{\"trailers\":[{\"source\":\"shutashuta1\",\"lang\":\"pt\"},{\"source\":\"goodgoodgo1\",\"lang\":\"pt\"}]}",
+       "tt1000022");
+  run(3, 1);
+  YOUTUBE("nor the second time", "", 0);
+  noImdb = 1;
+  find("{\"trailers\":[{\"source\":\"goneagonea1\"},{\"source\":\"shutbshutb1\"}]}", "kitsu:3");
+  run(3, 1);
+  check("no other trailer at all", "unavailable");
+  YOUTUBE("the title's own", "shutbshutb1", 0);
   wanted = "pob";
   find(DIRECT(""), "tt1000020");
   run(3, 1);
