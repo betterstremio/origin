@@ -23,6 +23,7 @@
 #include "core/iptv.h"
 #include "core/tmdb.h"
 #include "core/trailer.h"
+#include "core/upnext.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -46,17 +47,11 @@
 
 #define EP_W 617.0f /* episode card 589 + gap */
 #define MAXBTN 9
-#define MAXSEASON 64
 #define MAXPPL 9
 #define PP_STEP 154.0f /* a face's column 140 + 14 */
 #define BD 76.0f /* a round button */
 #define BG 16.0f /* between them */
 #define DESC_LH 42.0f /* the synopsis: 28px at 1.5, at most 122px */
-typedef struct {
-  int n;
-  const cJSON **eps;
-  int neps;
-} Season;
 typedef struct {
   char name[128], id[16], img[600];
   int settled;
@@ -85,7 +80,7 @@ static struct {
   int btnIdx, nbtn;
   FPill pill;
   Nudge nudge;
-  Season seasons[MAXSEASON];
+  Season *seasons;
   int nseasons, seasonIdx, epIdx;
   const cJSON **eps;
   int neps;
@@ -260,11 +255,6 @@ static const char *first_unwatched(void) {
 }
 
 /* ---- seasons / episodes ---- */
-static int cmp_ep(const void *a, const void *b) {
-  const cJSON *x = *(const cJSON **)a, *y = *(const cJSON **)b;
-  double ex = js_num(x, "episode", js_num(x, "number", 0)), ey = js_num(y, "episode", js_num(y, "number", 0));
-  return ex < ey ? -1 : ex > ey;
-}
 static void build_eps(void) {
   D.ver++;
   Season *se = D.seasonIdx < D.nseasons ? &D.seasons[D.seasonIdx] : NULL;
@@ -276,46 +266,15 @@ static void build_eps(void) {
   tween_set(&D.epsX, 0);
   tween_set(&D.epRingX, 0);
 }
+static void seasons_free(void) {
+  sb_seasons_free(D.seasons, D.nseasons);
+  D.seasons = NULL;
+  D.nseasons = 0;
+}
 static void build_seasons(void) {
   D.ver++;
-  for (int i = 0; i < D.nseasons; i++)
-    free(D.seasons[i].eps);
-  D.nseasons = 0;
-  const cJSON *videos = js_arr(D.meta, "videos");
-  const cJSON *v;
-  cJSON_ArrayForEach(v, videos) {
-    int sn = (int)js_num(v, "season", 0);
-    int k = -1;
-    for (int i = 0; i < D.nseasons; i++)
-      if (D.seasons[i].n == sn) {
-        k = i;
-        break;
-      }
-    if (k < 0) {
-      if (D.nseasons >= MAXSEASON)
-        continue;
-      k = D.nseasons++;
-      D.seasons[k].n = sn;
-      D.seasons[k].eps = NULL;
-      D.seasons[k].neps = 0;
-    }
-    Season *s = &D.seasons[k];
-    s->eps = realloc(s->eps, (s->neps + 1) * sizeof *s->eps);
-    s->eps[s->neps++] = v;
-  }
-  /* seasons in order, specials (0) last */
-  for (int i = 1; i < D.nseasons; i++)
-    for (int j = i; j > 0; j--) {
-      int a = D.seasons[j - 1].n, b = D.seasons[j].n;
-      if ((a == 0 && b != 0) || (a != 0 && b != 0 && a > b)) {
-        Season t = D.seasons[j];
-        D.seasons[j] = D.seasons[j - 1];
-        D.seasons[j - 1] = t;
-      } else
-        break;
-    }
-  for (int i = 0; i < D.nseasons; i++)
-    qsort(D.seasons[i].eps, D.seasons[i].neps, sizeof *D.seasons[i].eps, cmp_ep);
+  seasons_free();
+  D.nseasons = sb_seasons_make(js_arr(D.meta, "videos"), &D.seasons);
   D.seasonIdx = 0;
   D.epIdx = 0;
   build_eps();
@@ -1052,8 +1011,12 @@ static struct {
   int nameN;
   float descH, namesH;
   MetaParts mp[2]; /* the meta line: without / with the translated name */
-  char sLbl[MAXSEASON][48];
-  float sW[MAXSEASON][2]; /* the seasons, at 600 and 700 */
+  struct {
+    char lbl[48];
+    float w[2]; /* at 600 and 700 */
+    float x, pw; /* its pill (draw) */
+  } *sea; /* the seasons */
+  int nsea;
   EpRec *ep;
   unsigned char *epOk;
   int nep;
@@ -1146,17 +1109,24 @@ static void dc_check(void) {
     meta_prep(&DC.mp[0], ml, gen, NULL, 27);
     meta_prep(&DC.mp[1], ml, gen, *ln && !*ll ? ln : NULL, 27);
   }
-  for (int i = 0; i < D.nseasons; i++) {
-    char *lbl = DC.sLbl[i];
+  if (DC.nsea < D.nseasons) {
+    void *more = realloc(DC.sea, (size_t)D.nseasons * sizeof *DC.sea);
+    if (more) {
+      DC.sea = more;
+      DC.nsea = D.nseasons;
+    }
+  }
+  for (int i = 0; i < D.nseasons && i < DC.nsea; i++) {
+    char *lbl = DC.sea[i].lbl;
     if (D.seasons[i].n == 0)
-      snprintf(lbl, sizeof DC.sLbl[i], "%s", T("Specials"));
+      snprintf(lbl, sizeof DC.sea[i].lbl, "%s", T("Specials"));
     else {
       char n[8];
       snprintf(n, sizeof n, "%d", D.seasons[i].n);
-      snprintf(lbl, sizeof DC.sLbl[i], "%s", T1("Season {n}", "n", n));
+      snprintf(lbl, sizeof DC.sea[i].lbl, "%s", T1("Season {n}", "n", n));
     }
-    DC.sW[i][0] = text_width(lbl, 27, 600, 0);
-    DC.sW[i][1] = text_width(lbl, 27, 700, 0);
+    DC.sea[i].w[0] = text_width(lbl, 27, 600, 0);
+    DC.sea[i].w[1] = text_width(lbl, 27, 700, 0);
   }
   DC.desc = desc_page();
   DC.descH = desc_h_now();
@@ -1525,9 +1495,7 @@ static void enter(const void *pp) {
   memset(&D.tw, 0, sizeof D.tw);
   D.tgen = tmdb_generation();
   D.locDone = 0;
-  for (int i = 0; i < D.nseasons; i++)
-    free(D.seasons[i].eps);
-  D.nseasons = 0;
+  seasons_free();
   D.eps = NULL;
   D.neps = 0;
   D.sPending = 0;
@@ -2660,19 +2628,19 @@ static void draw(void) {
     gfx_offset_pop();
     gfx_opacity_pop();
   } /* (risen from an episode: the row also in its place, coming back with the page) */
-  if (is_series() && D.nseasons) {
+  if (is_series() && D.nseasons && D.nseasons <= DC.nsea) {
     float h = 13 * 2 + text_line_height(27), sy = BD + 30, sh = fmaxf(60, h), sgap = 60 + 24;
-    float cx = 0, xs[MAXSEASON], ws[MAXSEASON], tot = 0;
+    float cx = 0, tot = 0;
     for (int i = 0; i < D.nseasons; i++) {
       int f = D.zone == 1 && i == D.seasonIdx;
-      ws[i] = DC.sW[i][f] + 60;
-      xs[i] = cx;
-      cx += ws[i] + 12;
+      DC.sea[i].pw = DC.sea[i].w[f] + 60;
+      DC.sea[i].x = cx;
+      cx += DC.sea[i].pw + 12;
     }
     tot = cx - 12;
     float vw = W < 1060 ? W : 1060, want = 0;
     if (tot > vw) {
-      float c = xs[D.seasonIdx] + ws[D.seasonIdx] / 2 - vw / 2;
+      float c = DC.sea[D.seasonIdx].x + DC.sea[D.seasonIdx].pw / 2 - vw / 2;
       want = c < 0 ? 0 : c > tot - vw ? tot - vw : c;
     }
     qt_to(&D.seasonsX, roundf(want), 0.24f);
@@ -2684,7 +2652,7 @@ static void draw(void) {
         fpill_snap(&D.sPill);
         D.sPillOn = 1;
       }
-      fpill_to(&D.sPill, xs[D.seasonIdx], 0, ws[D.seasonIdx], h, GLIDE_DUR);
+      fpill_to(&D.sPill, DC.sea[D.seasonIdx].x, 0, DC.sea[D.seasonIdx].pw, h, GLIDE_DUR);
     } else if (D.sPillOn) {
       D.sPillOn = 0;
       fpill_hide(&D.sPill);
@@ -2695,14 +2663,15 @@ static void draw(void) {
   ((more0 ? clampf(((x) + (w) - vx0) / 110.0f, 0, 1) : 1) * (more1 ? clampf((vx1 - (x)) / 110.0f, 0, 1) : 1))
     for (int i = 0; i < D.nseasons; i++) { /* the plates first */
       int cur = i == D.seasonIdx;
-      float x = rtl ? X1 - (xs[i] - D.seasonsX.v) - ws[i] : X0 + xs[i] - D.seasonsX.v, ea = EDGE_A(x, ws[i]);
+      float x = rtl ? X1 - (DC.sea[i].x - D.seasonsX.v) - DC.sea[i].pw : X0 + DC.sea[i].x - D.seasonsX.v,
+            ea = EDGE_A(x, DC.sea[i].pw);
       if (ea < 0.01f)
         continue;
-      hit_add(x, sy, ws[i], h, season_focus, season_act, i, 0);
+      hit_add(x, sy, DC.sea[i].pw, h, season_focus, season_act, i, 0);
       if (ea < 1)
         gfx_opacity_push(ea);
-      gfx_rrect(x, sy, ws[i], h, 30, cur && D.zone != 1 ? acc_a(0.38f) : WHITE_A(26));
-      gfx_ring(x, sy, ws[i], h, 30, 1, WHITE_A(23));
+      gfx_rrect(x, sy, DC.sea[i].pw, h, 30, cur && D.zone != 1 ? acc_a(0.38f) : WHITE_A(26));
+      gfx_ring(x, sy, DC.sea[i].pw, h, 30, 1, WHITE_A(23));
       if (ea < 1)
         gfx_opacity_pop();
     }
@@ -2715,14 +2684,15 @@ static void draw(void) {
       gfx_opacity_pop();
     }
     for (int i = 0; i < D.nseasons; i++) {
-      const char *lbl = DC.sLbl[i];
+      const char *lbl = DC.sea[i].lbl;
       int f = D.zone == 1 && i == D.seasonIdx, cur = i == D.seasonIdx;
-      float x = rtl ? X1 - (xs[i] - D.seasonsX.v) - ws[i] : X0 + xs[i] - D.seasonsX.v, ea = EDGE_A(x, ws[i]);
+      float x = rtl ? X1 - (DC.sea[i].x - D.seasonsX.v) - DC.sea[i].pw : X0 + DC.sea[i].x - D.seasonsX.v,
+            ea = EDGE_A(x, DC.sea[i].pw);
       if (ea < 0.01f)
         continue;
       if (ea < 1)
         gfx_opacity_push(ea);
-      text_draw(lbl, x + ws[i] / 2, sy + 13, 27, f ? 700 : 600,
+      text_draw(lbl, x + DC.sea[i].pw / 2, sy + 13, 27, f ? 700 : 600,
                 f     ? ACC_FG
                 : cur ? WHITE_A(255)
                       : WHITE_A(209),

@@ -202,6 +202,28 @@ static void long_series(void) {
   cJSON_Delete(videos);
 }
 
+/* a list of names alone (no seasons, no numbers): "Mark as watched" for the title is for all of it, but what is still
+   to come; next to numbered seasons a video without one counts for nothing, as a special */
+static void no_seasons(void) {
+  cJSON *videos = cJSON_Parse("[{\"id\":\"c:a\"},{\"id\":\"c:b\",\"released\":\"2020-01-01T00:00:00.000Z\"},"
+                              "{\"id\":\"c:c\",\"released\":\"2999-01-01T00:00:00.000Z\"}]");
+  cJSON *l = cJSON_Parse("{\"_id\":\"c\",\"type\":\"series\",\"state\":{}}");
+  int f[3];
+  assert(!lib_series_watched(l, videos));
+  lib_set_series_aired(l, videos, 1);
+  lib_ep_watched_map(l, videos, f);
+  assert(f[0] && f[1] && !f[2] && lib_series_watched(l, videos));
+  lib_set_series_aired(l, videos, 0);
+  assert(!lib_series_watched(l, videos));
+  cJSON_AddNumberToObject(cJSON_GetArrayItem(videos, 0), "season", 1);
+  cJSON_AddNumberToObject(cJSON_GetArrayItem(videos, 0), "episode", 1);
+  lib_set_series_aired(l, videos, 1);
+  lib_ep_watched_map(l, videos, f);
+  assert(f[0] && !f[1] && !f[2] && lib_series_watched(l, videos));
+  cJSON_Delete(l);
+  cJSON_Delete(videos);
+}
+
 /* a series with its first episode finished `ago` seconds ago and its second out at `next` */
 static void cw_series(const char *id, long ago, time_t next) {
   char when[40], seen[40], b[1024];
@@ -384,6 +406,7 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  no_seasons();
   upcoming();
   puts("library watched badge passed");
   return 0;
