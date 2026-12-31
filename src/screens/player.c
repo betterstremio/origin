@@ -5931,7 +5931,7 @@ static void tray_data(void) {
     x->tool = 1;
     snprintf(x->lb, 200, "%s", T("Position"));
     if (pos_idx() == SUBPOS_DEF)
-      snprintf(x->vl, 48, "%s", T("Default"));
+      snprintf(x->vl, 48, "0%%"); /* (the word leaves no room for "Position" in Spanish, for one) */
     else
       snprintf(x->vl, 48, "%+d%%", SUBPOS_PCT[pos_idx()]);
     snprintf(x->u, 1024, "pos");
