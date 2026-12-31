@@ -8705,19 +8705,22 @@ static void choose_prepared(const char *vid, int fromStart) {
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
                            (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
-void player_choose_best(const char *type, const char *id, const char *vid) {
+void player_choose_from(const char *type, const char *id, const char *vid, int fromStart) {
   if (!kids_playable(type, id, vid))
     return;
   Stream r;
   if (sb_live_play(type, id, vid))
     best_pass_clear(); /* a channel picked again is tried again, with Channel + / - too: it often has one source */
   else if (!strcmp(id, vid) && !kids_active() && sb_resume_stream(id, vid, &r) && r.picked && !best_skipped(&r)) {
-    app_play_auto(&r, type, id, vid, 0); /* a film's source picked by hand: that one again, however little of it was
-                                            watched */
+    app_play_auto(&r, type, id, vid, fromStart); /* a film's source picked by hand: that one again, however little of it
+                                            was watched */
     return;
   }
   open_title(type, id, 0);
-  choose_prepared(vid, 0);
+  choose_prepared(vid, fromStart);
+}
+void player_choose_best(const char *type, const char *id, const char *vid) {
+  player_choose_from(type, id, vid, 0);
 }
 static int compare_episode_ids(const void *a, const void *b) {
   return strcmp(a, b);

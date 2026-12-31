@@ -1759,7 +1759,9 @@ static void row_restore(Row *r, WasRow *w) {
     pages_keep(r, &w->items, w->page1, w->skipAt, w->more);
 }
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
+static int row_rank(void (*cb)(ItemList *, int, void *), void *ud);
 static void load_catalog_rows(Board *b, int disc, int keep) {
+  sb_row_rank = row_rank;
   static WasRow was[MAXROWS]; /* (the main thread only) */
   if (b->other) {
     board_empty(b);
@@ -3125,6 +3127,20 @@ static void row_more(Board *b, int ri) {
     col = (int)b->rows[ri].pos.v;
 #endif
   row_more_at(b, ri, col);
+}
+/* sb_row_rank: the rows of the page on screen before those of any other, from the one in focus outwards */
+static int row_rank(void (*cb)(ItemList *, int, void *), void *ud) {
+  if (cb == on_home_catalog || cb == on_home_page) {
+    if (!(ud = home_reply(ud)))
+      return -1;
+  } else if (cb != on_catalog && cb != on_page)
+    return 0; /* (another page's: it is on screen) */
+  uintptr_t t = (uintptr_t)ud;
+  const Board *b = &boards[(t >> 28) & 7];
+  int row = t & 63;
+  if ((b->gen & 0x3fffff) != ((t >> 6) & 0x3fffff) || row >= b->n)
+    return -1;
+  return (b == cur() ? 0 : MAXROWS) + abs(row - b->rowIdx);
 }
 static void row_more_at(Board *b, int ri, int col) {
   Row *r = &b->rows[ri];

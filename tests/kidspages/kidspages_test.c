@@ -4,6 +4,7 @@
 #include "core/kidsgate.h"
 #include "core/net.h"
 #include "core/stremio.h"
+#include <SDL2/SDL_timer.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,24 @@ cJSON *net_json(const unsigned char *b) {
 void net_json_free(cJSON *j) {
   cJSON_Delete(j);
 }
+long net_answer_age(void) {
+  return 0;
+}
+Uint32 SDL_GetTicks(void) {
+  return 0;
+}
+int cache_file(const char *key, long maxAge, char *out, size_t cap) {
+  (void)key, (void)maxAge, (void)out, (void)cap;
+  return 0;
+}
+unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
+  (void)key, (void)maxAge;
+  *len = 0;
+  return NULL;
+}
+void cache_write(const char *key, const unsigned char *data, size_t len) {
+  (void)key, (void)data, (void)len;
+}
 int iptv_is_def(const char *path) {
   (void)path;
   return 0;
@@ -72,6 +91,10 @@ void kg_list(ItemList *l, int enough, KgCb cb, void *ud) {
   l->n = n;
   cb(l, ud);
 }
+void kg_list_by(ItemList *l, int enough, KgCb cb, void *ud, int (*rank)(void *ud)) {
+  (void)rank;
+  kg_list(l, enough, cb, ud);
+}
 void kg_list_first(ItemList *l, int enough, KgCb cb, void *ud) {
   kg_list(l, enough, cb, ud);
 }
@@ -99,17 +122,37 @@ static void page(ItemList *l, int more, void *ud) {
     G.more = 0;
   itemlist_free(l);
 }
-static int see_all(const char *type) {
+static void first(ItemList *l, int cached, void *ud) { /* a row's first titles, as board.c takes them */
+  (void)cached;
+  *(int *)ud = l->n;
+  G.skip = l->total > l->n ? l->total : l->n;
+  for (int i = 0; i < l->n; i++)
+    snprintf(G.id[G.n++], sizeof G.id[0], "%s", l->items[i].id);
+  itemlist_free(l);
+}
+static int pages(const char *type, int row) {
   CatalogDef d = { 0 };
+  int got = 0;
   snprintf(d.type, sizeof d.type, "%s", type);
   snprintf(d.path, sizeof d.path, "http://a/catalog/%s/top", type);
   snprintf(d.url, sizeof d.url, "http://a/catalog/%s/top.json", type);
   memset(&G, 0, sizeof G);
   G.more = 1;
   asks = 0;
+  if (row)
+    sb_catalog_url(d.url, type, 60, first, &got);
   for (int i = 0; G.more && i < 100; i++)
     sb_catalog_page(&d, G.skip, page, NULL);
-  return G.n;
+  return got;
+}
+static int see_all(const char *type) {
+  return pages(type, 0);
+}
+static int in_order(int step) { /* none was passed over */
+  for (int i = 1; i < G.n; i++)
+    if (atoi(G.id[i] + strcspn(G.id[i], "0123456789")) - atoi(G.id[i - 1] + strcspn(G.id[i - 1], "0123456789")) != step)
+      return 0;
+  return G.n > 0;
 }
 static int bad;
 static void ok(const char *what, int yes) {
@@ -135,6 +178,14 @@ int main(void) {
       every = 1;
       see_all("tv");
       ok("channels", G.n == 300 && asks <= 4 && !G.dups);
+      every = 1;
+      ok("a row starts with a few", pages("movie", 1) == 12);
+      ok("and goes on where it was left", G.n == 300 && in_order(1));
+      every = 3;
+      pages("movie", 1);
+      ok("a third allowed in a row", G.n == 100 && in_order(3));
+      every = 1;
+      ok("a row of channels has all it asks for", pages("tv", 1) == 60);
     }
   whole = hasMore = 0;
   last = 30; /* one short page */

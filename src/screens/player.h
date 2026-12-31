@@ -29,6 +29,7 @@ int player_is(const char *id); /* that title's film is open (not on its way out)
 int player_is_episode(const char *vid); /* and it is that episode of it (or the film itself) */
 /* "Play the best stream automatically": the title art and the wait line at once, Back cancels, the pick plays */
 void player_choose_best(const char *type, const char *id, const char *vid);
+void player_choose_from(const char *type, const char *id, const char *vid, int fromStart); /* the same; 1: from 0:00 */
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
 int player_leaving(void); /* it has been closed and is fading off */

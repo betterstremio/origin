@@ -50,7 +50,7 @@ static unsigned version = 1;
 
 typedef struct {
   char id[16];
-  int series;
+  int series, first; /* first: the title just opened */
 } Want;
 static Want wants[WANTS];
 static int nwant, wantLost, wantN;
@@ -70,6 +70,8 @@ static int misses; /* how often that came with nothing answered since */
 typedef struct Job {
   ItemList *l;
   int enough, first;
+  int (*rankOf)(void *ud); /* NULL: 0 */
+  int rank;
   unsigned era, seen;
   double until; /* 0: not its turn yet */
   KgCb cb;
@@ -390,8 +392,10 @@ static void want(const char *type, const char *id, int first) {
     return;
   for (int i = 0; i < nwant; i++)
     if (wants[i].series == s && !strcmp(wants[i].id, id)) {
-      if (!first || !i)
+      if (!first || !i) {
+        wants[i].first |= first;
         return;
+      }
       memmove(&wants[i], &wants[i + 1], (size_t)(--nwant - i) * sizeof *wants);
       break;
     }
@@ -408,6 +412,7 @@ static void want(const char *type, const char *id, int first) {
   nwant++;
   snprintf(wants[at].id, sizeof wants[at].id, "%s", id);
   wants[at].series = s;
+  wants[at].first = first;
 }
 void kg_want(const char *type, const char *id) {
   Rec *r;
@@ -461,7 +466,7 @@ static int settled(Job *j, int *upTo) {
   *upTo = j->l->n;
   return 1;
 }
-static void add_job(ItemList *l, int enough, KgCb cb, void *ud, int first) {
+static void add_job(ItemList *l, int enough, KgCb cb, void *ud, int first, int (*rankOf)(void *ud)) {
   if (!l || !kg_on()) {
     cb(l, ud);
     return;
@@ -473,7 +478,8 @@ static void add_job(ItemList *l, int enough, KgCb cb, void *ud, int first) {
     cb(l, ud);
     return;
   }
-  *j = (Job){ .l = l, .enough = enough, .first = first, .era = era, .seen = told, .cb = cb, .ud = ud };
+  *j =
+      (Job){ .l = l, .enough = enough, .first = first, .rankOf = rankOf, .era = era, .seen = told, .cb = cb, .ud = ud };
   Job **at = &jobs;
   if (first)
     j->next = jobs;
@@ -483,10 +489,13 @@ static void add_job(ItemList *l, int enough, KgCb cb, void *ud, int first) {
   *at = j;
 }
 void kg_list(ItemList *l, int enough, KgCb cb, void *ud) {
-  add_job(l, enough, cb, ud, 0);
+  add_job(l, enough, cb, ud, 0, NULL);
+}
+void kg_list_by(ItemList *l, int enough, KgCb cb, void *ud, int (*rank)(void *ud)) {
+  add_job(l, enough, cb, ud, 0, rank);
 }
 void kg_list_first(ItemList *l, int enough, KgCb cb, void *ud) {
-  add_job(l, enough, cb, ud, 1);
+  add_job(l, enough, cb, ud, 1, NULL);
 }
 void kg_search_new(void) {
   for (Job *j = jobs; j; j = j->next)
@@ -557,6 +566,23 @@ static void hand_over(Job **at, int upTo) {
   j->cb(j->l, j->ud);
   free(j);
 }
+/* every list's place in the line is asked for again: the page on screen changes, and what is in focus on it */
+static void rank_all(void) {
+  for (Job *j = jobs; j; j = j->next)
+    j->rank = j->rankOf ? j->rankOf(j->ud) : 0;
+}
+/* the list served after this one (NULL: the first): the lowest rank, and of the same one the first that came */
+static Job *next_job(const Job *after) {
+  Job *best = NULL;
+  int past = 0;
+  for (Job *j = jobs; j; j = j->next) {
+    if (j == after)
+      past = 1;
+    else if ((!after || j->rank > after->rank || (j->rank == after->rank && past)) && (!best || j->rank < best->rank))
+      best = j;
+  }
+  return best;
+}
 void kg_tick(void) {
   int on = kg_on(), upTo = 0;
   double now = app_now();
@@ -564,9 +590,15 @@ void kg_tick(void) {
     if (fly[i].token && now > fly[i].until)
       answer(i, NULL);
   /* the lists that can go; the first in line has a time limit */
+  rank_all();
+  Job *front = next_job(NULL);
   for (Job **at = &jobs; *at;) {
     Job *j = *at;
-    if (j == jobs && !j->until)
+    if (j->rank < 0)
+      j->era = era - 1; /* (its page was left or made again) */
+    if (j != front)
+      j->until = 0;
+    else if (!j->until)
       j->until = now + LIST_S;
     int late = j->until && now > j->until;
     if (j->era == era && !late && (j->seen == told || !settled(j, &upTo))) {
@@ -576,16 +608,24 @@ void kg_tick(void) {
     }
     hand_over(at, late ? j->l->n : upTo);
     at = &jobs; /* (whoever took it may have asked for more) */
+    rank_all();
+    front = next_job(NULL);
   }
   if (!kg_on())
     return;
-  /* what a screen asked for by itself goes first, then the lists in their order */
-  while (nwant && ask(wants[0].id, wants[0].series, 1))
+  /* what a screen asked for by itself goes first, then the lists in their order. A long My List leaves them half of the
+     room: the rows would run out of time behind it */
+  int used = 0;
+  for (int i = 0; i < PARALLEL; i++)
+    used += fly[i].token && fly[i].wanted;
+  while (nwant && (!jobs || wants[0].first || used < PARALLEL / 2) && ask(wants[0].id, wants[0].series, 1)) {
     memmove(wants, wants + 1, (size_t)--nwant * sizeof *wants);
+    used++;
+  }
   int room = 0;
   for (int i = 0; i < PARALLEL; i++)
     room += !fly[i].token;
-  for (Job *j = jobs; j && room > 0 && was.key; j = j->next) {
+  for (Job *j = next_job(NULL); j && room > 0 && was.key; j = next_job(j)) {
     int have = 0;
     for (int i = 0; i < j->l->n && room > 0 && !(j->enough && have >= j->enough); i++) {
       const Item *it = &j->l->items[i];

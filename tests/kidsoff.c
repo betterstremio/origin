@@ -33,6 +33,10 @@ void kg_list(ItemList *l, int enough, KgCb cb, void *ud) {
   (void)enough;
   cb(l, ud);
 }
+void kg_list_by(ItemList *l, int enough, KgCb cb, void *ud, int (*rank)(void *ud)) {
+  (void)rank;
+  kg_list(l, enough, cb, ud);
+}
 void kg_list_first(ItemList *l, int enough, KgCb cb, void *ud) {
   (void)enough;
   cb(l, ud);

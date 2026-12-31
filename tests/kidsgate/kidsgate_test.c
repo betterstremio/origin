@@ -158,6 +158,13 @@ static void took(ItemList *l, void *ud) {
           "the name and the picture are TMDB's");
   drop(l);
 }
+static void took_quiet(ItemList *l, void *ud) {
+  (void)ud;
+  took(l, NULL);
+}
+static int place(void *ud) {
+  return *(int *)ud;
+}
 static void profile(int on) {
   kids = on;
   serial++;
@@ -279,6 +286,39 @@ int main(void) {
   hold = 0;
   run(5);
   CHECK(!strcmp(order, "cab"), "a search goes ahead of the rows");
+  /* the page on screen before one that was left, and nothing for one that is made again */
+  hold = 1;
+  static int far = 9, near = 2, gone = 3;
+  kg_list_by(list("13 14 15 16"), 0, took_quiet, &far, place);
+  kg_list_by(list("45 46"), 0, took_quiet, &gone, place);
+  kg_list_by(list("52 53"), 0, took_quiet, &near, place);
+  run(1);
+  CHECK(nq == 4 && !strcmp(q[0].id, "tt52") && !strcmp(q[1].id, "tt53") && !strcmp(q[2].id, "tt45") &&
+            !strcmp(q[3].id, "tt46"),
+        "the nearest row's titles first, then the next's");
+  gone = -1;
+  before = calls;
+  run(1);
+  CHECK(calls == before + 1 && !got[0], "a row nobody waits for is given back empty, and nothing is asked for it");
+  hold = 0;
+  run(8);
+  CHECK(calls == before + 3, "the others have their answer");
+  /* a long My List leaves room for the rows, but not for the title just opened */
+  l = list("83 84 85 86 87");
+  hold = 1;
+  kg_now(l);
+  drop(l);
+  kg_list(list("91 92 93"), 0, took, NULL);
+  run(1);
+  CHECK(nq == 4 && !strcmp(q[0].id, "tt83") && !strcmp(q[1].id, "tt84") && !strcmp(q[2].id, "tt91") &&
+            !strcmp(q[3].id, "tt92"),
+        "half of the questions are the rows'");
+  kg_want("movie", "tt95");
+  reply(3);
+  run(1);
+  CHECK(!strcmp(lastAsked, "tt95"), "the title just opened goes ahead of both");
+  hold = 0;
+  run(10);
   hold = 1;
   kg_list_first(list("74 1"), 0, took, NULL);
   run(1);

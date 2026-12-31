@@ -199,6 +199,9 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap);
    as an episode does). A catalogue of either type is one of Live TV's and its cards are channels' tiles; what plays
    live (no progress kept, Channel + and -, sources to choose from) is a "tv" one, or a "channel" played as itself */
 int sb_type_channel(const char *type);
+/* Which rows a Kids profile's titles are looked up for first (kg_list_by): set by the pages. For a request's callback:
+   0 the row in focus or no row at all, more the further it is, -1 nobody waits for it any more */
+extern int (*sb_row_rank)(void (*cb)(ItemList *, int, void *), void *ud);
 int sb_live_play(const char *type, const char *id, const char *vid); /* vid: the video playing (empty: id itself) */
 int sb_shape_crop(const Item *it, const char *shape); /* (Item.crop, from a posterShape) */
 int sb_is_channel(const Item *it); /* a channel's card: sb_type_channel, or a video site's channel */

@@ -1604,13 +1604,14 @@ typedef struct {
 static void gate_done(ItemList *l, void *ud) {
   Gated g = *(Gated *)ud;
   free(ud);
-  if (l && l->total < g.total) { /* cut */
-    if (!g.paged)
-      l->total = g.total; /* (a row: that there is more is all it needs to know) */
-    else if (!g.flag)
-      g.flag = -1; /* (the catalogue's last page, with some of it still to show) */
-  }
+  if (l && l->total < g.total && g.paged && !g.flag) /* cut: the next page starts where this one was left */
+    g.flag = -1; /* (the catalogue's last page, with some of it still to show) */
   g.cb(l, g.flag, g.ud);
+}
+int (*sb_row_rank)(void (*cb)(ItemList *, int, void *), void *ud);
+static int gate_rank(void *ud) {
+  const Gated *g = ud;
+  return sb_row_rank ? sb_row_rank(g->cb, g->ud) : 0;
 }
 /* enough: see kg_list. When a page was cut there, its total is how far it went */
 static void gated(ItemList *l, int flag, int enough, int first, int paged, void (*cb)(ItemList *, int, void *),
@@ -1623,7 +1624,10 @@ static void gated(ItemList *l, int flag, int enough, int first, int paged, void 
     return;
   }
   *g = (Gated){ cb, ud, flag, paged, l->total };
-  (first ? kg_list_first : kg_list)(l, enough, gate_done, g);
+  if (first)
+    kg_list_first(l, enough, gate_done, g);
+  else
+    kg_list_by(l, enough, gate_done, g, gate_rank);
 }
 static void hand_out(ItemList *l, int flag, int enough, int first, void (*cb)(ItemList *, int, void *), void *ud) {
   gated(l, flag, enough, first, 0, cb, ud);
@@ -1824,7 +1828,7 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
   r->show = n;
-  int kids = kg_on();
+  int kids = kg_on() && !sb_type_channel(type); /* (channels need no asking: all of them, as usual) */
   if (kids) {
     n = KIDS_ASK;
     if (r->show > KIDS_SHOW)

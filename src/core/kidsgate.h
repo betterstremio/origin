@@ -26,6 +26,8 @@ int kg_known_name(const char *name); /* some title known to be allowed has this 
    Straight away when everything is known already */
 typedef void (*KgCb)(ItemList *l, void *ud);
 void kg_list(ItemList *l, int enough, KgCb cb, void *ud);
+/* the same with a place in the line, asked for again and again: the lowest is served first, -1 is given back empty */
+void kg_list_by(ItemList *l, int enough, KgCb cb, void *ud, int (*rank)(void *ud));
 void kg_list_first(ItemList *l, int enough, KgCb cb, void *ud); /* a search's: ahead of the rows */
 void kg_search_new(void); /* another search: the lists of the last one are given back empty, nothing more asked */
 /* A list made on this device (Continue Watching, My List): only what is known to be allowed stays. The rest is asked

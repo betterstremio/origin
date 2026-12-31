@@ -23,6 +23,7 @@
 #include "ui/img.h"
 #include "ui/icon.h"
 #include "ui/palette.h"
+#include "screens/confirmcard.h"
 #include "screens/player.h"
 #include "screens/saver.h"
 #include "core/hit.h"
@@ -82,7 +83,7 @@ void (*app_play_hook)(const Stream *s, const char *type, const char *id, const c
 void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   if (kids_active()) { /* never the stream a card or an addon names: the title is checked, and its best one looked for
                         */
-    player_choose_best(type, id, vid);
+    player_choose_from(type, id, vid, fromStart);
     return;
   }
   if (!s->url[0]) {
@@ -112,6 +113,10 @@ static char fromStartOnce[160];
 void app_play_from_start(const Item *it) {
   CwInfo ci;
   const char *vid = it->videoId[0] ? it->videoId : (lib_cw_info(it, &ci) ? ci.vid : it->id);
+  if (kids_active()) { /* (no list of sources there) */
+    player_choose_from(it->type, it->id, vid, 1);
+    return;
+  }
   snprintf(fromStartOnce, sizeof fromStartOnce, "%s|%s", it->id, vid);
   Stream st;
   if (sb_resume_stream(it->id, vid, &st)) {
@@ -1761,6 +1766,8 @@ static void kids_frame(void) {
     syncAt = NOW;
     device_kids_sync();
   }
+  if (device_kids_parent() && app_overlay == &confirmCard && app_idle() > 60)
+    confirmCard.key(K_BACK); /* (No: back to the panel, which closes by itself, and nobody else confirms it) */
   if (device_kids_parent() && !app_overlay && SCR != SCR_LOGIN)
     kidspanel_end(0);
   int on = kids_active();
