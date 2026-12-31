@@ -1030,12 +1030,14 @@ static int iso2_index(const char *p) { /* of two letters in either case, else -1
    begin */
 static int release_word(const char *p, size_t n) { /* may stand between a dub's language and the year */
   static const char *const W[] = {
-    "ac3",        "ac3d",   "eac3",     "eac3d",   "dts",      "dtsd",  "dtshd",   "aac",      "ld",      "md",
-    "dl",         "ml",     "hd",       "hq",      "org",      "line",  "dub",     "dubbed",   "dvdrip",  "bdrip",
-    "brrip",      "webrip", "hdtv",     "bluray",  "dvd",      "uncut", "unrated", "extended", "remux",   "proper",
-    "remastered", "repack", "internal", "full",    "complete", "hdrip", "hdlight", "microhd",  "hdtvrip", "tvrip",
-    "satrip",     "web",    "webdl",    "hdtvmux", "webmux",   "dlmux", "bdmux",   "dvdmux",   "bdremux", "cam",
-    "xvid",       "divx",   "x264",     "x265",    "h264",     "h265",  "hevc"
+    "ac3",        "ac3d",   "eac3",     "eac3d",   "dts",      "dtsd",   "dtshd",   "aac",      "ld",      "md",
+    "dl",         "ml",     "hd",       "hq",      "org",      "line",   "dub",     "dubbed",   "dvdrip",  "bdrip",
+    "brrip",      "webrip", "hdtv",     "bluray",  "dvd",      "uncut",  "unrated", "extended", "remux",   "proper",
+    "remastered", "repack", "internal", "full",    "complete", "hdrip",  "hdlight", "microhd",  "hdtvrip", "tvrip",
+    "satrip",     "web",    "webdl",    "hdtvmux", "webmux",   "dlmux",  "bdmux",   "dvdmux",   "bdremux", "cam",
+    "xvid",       "divx",   "x264",     "x265",    "h264",     "h265",   "hevc",    "uhd",      "4k",      "ds4k",
+    "hdr",        "atmos",  "truehd",   "nf",      "amzn",     "camrip", "hdcam",   "hdts",     "hdtc",    "v2",
+    "predvd",     "dvdscr", "dvdr",     "pal",     "hc",       "true",   "series",  "nordic"
   };
   for (size_t i = 0; i < sizeof W / sizeof *W; i++)
     if (strlen(W[i]) == n && !strncasecmp(p, W[i], n))
