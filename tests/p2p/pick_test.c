@@ -203,6 +203,14 @@ static void server_away(void) {
   run_here();
   check("the player closed meanwhile: nothing plays", cancelled == 1 && !answers && !told && !R.on, 1);
   ask_for("true");
+  p2p_resolve("p2p://0123456789abcdef0123456789abcdef01234567/5?", on_any, NULL); /* (another source meanwhile) */
+  asked(-1, NULL, 0, NULL); /* the first question's end comes after the second was asked */
+  asked(0, NULL, 0, NULL);
+  run_here();
+  check("another source chosen while it is asked: that one plays",
+        cancelled == 1 && answers == 1 && told == 1 && !strcmp(gave, "here http://127.0.0.1:1/5"), 1);
+  p2p_player_closed();
+  ask_for("true");
   asked(0, NULL, 0, NULL);
   asked(0, NULL, 0, NULL); /* (a second word on the same question) */
   check("one question, one engine", told, 1);

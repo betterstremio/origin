@@ -719,10 +719,12 @@ static void on_server(int status, const unsigned char *body, size_t len, void *u
   (void)body;
   (void)len;
   (void)ud;
+  if (status < 0) /* cancelled: Q is empty, or holds a newer question by now */
+    return;
   P2pCb cb = Q.cb;
   Q.req = 0;
   Q.cb = NULL;
-  if (!cb || status < 0)
+  if (!cb)
     return;
   if (status) { /* (any answer: it is there) */
     cb(Q.ud, Q.remote, NULL, 0, P2P_LAN);
