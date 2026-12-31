@@ -3,19 +3,21 @@
    The thread: feeds libass the script header once and each event once (as the subtitle reader brings them), and renders
    only when what shows changes: at the next event start or end, after a seek, a new event that shows now, a new size;
    while an event with an animation (\t, \move, \k, \fad) shows, at the picture's rate, halved while a render takes over
-   20 ms (down to a quarter). Renders above 100 ms for 3 s straight give up, not counting the 5 s after opening or a
-   seek while libass's caches fill: the lines are drawn plain again (asssubs_too_slow). The blurs run in NEON on ARM
-   TVs (c/blur_template.h). A finished
+   20 ms (down to a quarter). Renders above 100 ms that come too late for 3 s straight give up, not counting the 5 s
+   after opening or a seek while libass's caches fill: the lines are drawn plain again (asssubs_too_slow). The blurs
+   run in NEON on ARM TVs (c/blur_template.h). A finished
    frame is handed over whole: its pieces copied tight (8-bit alpha, colour, place), or, when libass says only the
-   places moved, just the places.
+   places moved, just the places. One too large for the atlas goes as a single picture (ui/assflat.h).
 
    The main thread: puts a new frame's pieces in the atlas (pieces over 1000 px are cut in tiles), keeps them while the
    frame shows and draws one tinted quad each. Nothing runs while no styled track is open.
 
    Fonts: the file's own (its Matroska attachments, read once from the file, at most an eighth of the memory free and
    32 MB), else the bundled Inter (Noto Sans Arabic for Arabic, Persian and Urdu tracks) for every family the script
-   names. No system fonts are ever scanned. libass's caches are kept small (the weakest TVs have 512 MB). */
+   names. No system fonts are ever scanned. libass's caches are kept small on a TV with little memory (the
+   weakest have 512 MB). */
 #include "ui/asssubs.h"
+#include "ui/assflat.h"
 #include "ui/atlas.h"
 #include "ui/gfx.h"
 #include "core/net.h"
@@ -32,6 +34,7 @@
 #include <stdarg.h>
 
 #define TILE 1000
+#define FLAT_PX (4LL * ATLAS_W * ATLAS_H) /* more than this is a single picture: the atlas has 10 pages for everything */
 static volatile double assRenderMs; /* the renders' running average, for Stats for nerds */
 double asssubs_render_ms(void) {
   return assRenderMs;
@@ -46,6 +49,7 @@ typedef struct {
   Piece *p;
   int n, posOnly;
   int fw, fh;
+  unsigned char *flat; /* the whole frame as one picture, and no pieces */
 } Frame;
 typedef struct Inst {
   pthread_t th;
@@ -73,7 +77,10 @@ static struct {
   AtlasSlot *s;
   int *ns;
   int fw, fh;
+  int flat; /* it is the picture in flatTex */
 } shown; /* the frame on screen: its pieces and their atlas slots (several per tiled piece) */
+static GLuint flatTex; /* kept while the track is open: a large sign comes and goes */
+static int flatW, flatH;
 static int failSaid;
 
 static double wall(void) {
@@ -88,6 +95,7 @@ static void frame_free(Frame *f) {
     for (int i = 0; i < f->n; i++)
       free(f->p[i].bm);
   free(f->p);
+  free(f->flat);
   free(f);
 }
 
@@ -283,10 +291,17 @@ static void ass_log(int level, const char *fmt, va_list va, void *ud) {
   vsnprintf(b, sizeof b, fmt, va);
   fprintf(stderr, "[ass] libass: %s\n", b);
 } /* errors and warnings only */
+typedef struct {
+  ASS_Track *tr;
+  double t; /* the film's time */
+  int shows; /* one that came shows at t */
+} Feed;
 static void feed(void *ud, const char *ev, double s, double e) {
+  Feed *f = ud;
   if (getenv("SB_ASS_EVLOG"))
     fprintf(stderr, "[ass] event %.2f-%.2f %.60s\n", s, e, ev);
-  ass_process_chunk((ASS_Track *)ud, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
+  f->shows |= s <= f->t && f->t < e;
+  ass_process_chunk(f->tr, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
                     (long long)llround((e - s) * 1000));
 }
 /* the next moment what shows can change (an event starting or ending), and whether an animated one shows now */
@@ -353,12 +368,16 @@ static void *run(void *arg) {
     pthread_mutex_unlock(&A->mu);
     goto out;
   }
-  ass_set_cache_limits(rd, 800, 12);
+  /* A sign can be a picture of 3,800 drawn shapes that comes and goes, and drawing it takes 90 MB of them at once, kept
+     or not. Kept, it takes a TV a quarter of a second when it is back, not one and a half */
+  int mem = plat_mem_total_mb(), keep = mem >= 800 ? mem / 20 : 12;
+  ass_set_cache_limits(rd, mem >= 800 ? 10000 : 800, keep < 96 ? keep : 96);
   ass_set_hinting(rd, ASS_HINTING_NONE);
   ass_set_shaper(rd, ASS_SHAPING_COMPLEX);
   int fontsAsked = 0;
   long long attach = -1;
   unsigned cursor = 0, gen = ~0u;
+  Feed events = { .tr = tr };
   int haveHeader = 0, captions = 0, fw = 0, fh = 0, vw = 0, vh = 0;
   float scale = 0, lastX = 0, lastY = 0, lastW = 0, lastH = 0, lastRaise = 0;
   long long nextAt = -1, lastNow = -1;
@@ -393,8 +412,10 @@ static void *run(void *arg) {
       haveHeader = 1;
       attach = mkv_attachments_at(A->mkv);
     }
+    events.t = t;
+    events.shows = 0;
     if (haveHeader)
-      fed = mkv_events_since(A->mkv, A->track, &cursor, feed, tr); /* (under the reader's own lock, quick) */
+      fed = mkv_events_since(A->mkv, A->track, &cursor, feed, &events); /* (under the reader's own lock, quick) */
     pthread_mutex_unlock(&A->mu);
     if (!haveHeader || nfw <= 0) {
       pthread_mutex_lock(&A->mu);
@@ -459,8 +480,10 @@ static void *run(void *arg) {
     long long now = llround(t * 1000);
     int jumped = lastNow >= 0 && now < lastNow - 50; /* (seeks come as a new gen) */
     int force = g != gen || resized || jumped || lastNow < 0, need;
-    if (force || fed)
-      need = 1; /* (a new event may show now) */
+    if (fed && !force && !(nextAt >= 0 && now >= nextAt))
+      nextAt = next_change(tr, now, &anim); /* (one that came may be the next to start) */
+    if (force || events.shows)
+      need = 1;
     else if (!playing)
       need = 0;
     else if (anim)
@@ -489,11 +512,13 @@ static void *run(void *arg) {
       if (changed) {
         Frame *f = calloc(1, sizeof *f);
         int cnt = 0;
+        if (assflat_px(im) > FLAT_PX && (f->flat = assflat(im, fw, fh)))
+          im = NULL;
         for (ASS_Image *i = im; i; i = i->next)
           if (i->w > 0 && i->h > 0)
             cnt++;
         f->p = calloc(cnt ? cnt : 1, sizeof *f->p);
-        f->posOnly = changed == 1;
+        f->posOnly = changed == 1 && !f->flat;
         f->fw = fw;
         f->fh = fh;
         for (ASS_Image *i = im; i; i = i->next) {
@@ -560,11 +585,12 @@ static void *run(void *arg) {
         warmGen = g;
         warmAt = wall();
       } /* (a seek or a new size: its caches warm up again) */
-      if (ms > 100 && wall() - warmAt > 5) {
+      /* (a still one is slow only when it is over, or another has begun, by the time it is drawn) */
+      if (ms > 100 && (anim || (nextAt >= 0 && now + ms >= nextAt)) && wall() - warmAt > 5) {
         if (!slowSince)
           slowSince = wall();
         else if (wall() - slowSince > 3) {
-          fprintf(stderr, "[ass] renders over 100 ms for 3 s: plain lines from now on\n");
+          fprintf(stderr, "[ass] renders over 100 ms and too late for 3 s: plain lines from now on\n");
           pthread_mutex_lock(&A->mu);
           A->fail = 1;
           pthread_mutex_unlock(&A->mu);
@@ -697,6 +723,9 @@ void asssubs_open(MkvSession *mkv, int n, const char *url, const char *lang) {
 }
 void asssubs_close(void) {
   shown_clear();
+  if (flatTex)
+    gfx_tex_free(flatTex);
+  flatTex = 0;
   if (!cur)
     return;
   Inst *A = cur;
@@ -790,15 +819,27 @@ void asssubs_tick(double t, int playing, double fps, float vx, float vy, float v
   shown.p = f->p;
   shown.fw = f->fw;
   shown.fh = f->fh;
+  if (f->flat) {
+    if (flatTex && flatW == f->fw && flatH == f->fh)
+      gfx_tex_update(flatTex, f->flat, 0, 0, flatW, flatH, 4);
+    else {
+      if (flatTex)
+        gfx_tex_free(flatTex);
+      flatTex = gfx_tex_create(f->flat, flatW = f->fw, flatH = f->fh, 4, 1);
+    }
+    shown.flat = 1;
+  }
   f->p = NULL;
   f->n = 0;
-  free(f);
+  frame_free(f);
   shown.s = calloc(shown.n ? shown.n * 4 : 1, sizeof *shown.s);
   shown.ns = calloc(shown.n ? shown.n : 1, sizeof *shown.ns);
   for (int i = 0; i < shown.n; i++)
     upload(i);
 }
 void asssubs_draw(void) {
+  if (cur && shown.flat)
+    gfx_image(flatTex, 0, 0, SB_W, SB_H, 0, 0xFFFFFFFF, 0, 0, 1, 1);
   if (!cur || !shown.n || shown.fw <= 0)
     return;
   float kx = SB_W / shown.fw, ky = SB_H / shown.fh;
