@@ -47,6 +47,7 @@ typedef struct {
   Item it;
   int openStreams;
   int reopenStreams;
+  int fromStart; /* with openStreams: what is picked begins at 0, not at the saved place */
   int similar; /* a phone: the page opens at its Similar row (app_go) */
 } DetailParams;
 
@@ -106,7 +107,7 @@ void app_play(const Stream *s, const char *type, const char *id, const char *vid
 /* the same for a stream nobody picked from a list (Resume's remembered one): a failure moves on to the next by itself */
 void app_play_auto(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 /* and for a list's own best row: the app's pick too, but made now, not remembered */
-void app_play_best(const Stream *s, const char *type, const char *id, const char *vid);
+void app_play_best(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 extern int app_play_auto_pick; /* set while these two hand the stream to the player: 1 remembered, 2 a best row */
 void app_play_from_start(const Item *it);
 int app_opens_here(const char *url); /* a stremio:///detail link: a page of this app */

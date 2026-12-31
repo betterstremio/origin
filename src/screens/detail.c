@@ -569,15 +569,13 @@ static const char *imdb_of(char *buf, size_t cap) {
     }
   return buf;
 }
-/* "Watch from the beginning" (#28): what Play would resume, when there is a place to resume from and the stream it was
-   playing is remembered (it plays that one from 0; without it the choice of stream would resume again) */
-static int restart_target(char *vid, size_t cap, Stream *st) {
+/* "Watch from the beginning" (#28): what Play would resume, when there is a place to resume from. The stream it was
+   playing begins at 0; when none is remembered (begun on another device), the one picked from the list does */
+static int restart_target(char *vid, size_t cap) {
   const cJSON *ls = js_obj(lib_get(ID()), "state");
   if (!ls || js_num(ls, "timeOffset", 0) <= 60000 || !play_target(vid, cap))
     return 0;
-  if (is_series() && strcmp(js_str(ls, "video_id", ""), vid))
-    return 0;
-  return sb_resume_stream(ID(), vid, st);
+  return !is_series() || !strcmp(js_str(ls, "video_id", ""), vid);
 }
 static unsigned rsLib = ~0u;
 static int rsEp = -1;
@@ -587,7 +585,6 @@ static unsigned rsGen = ~0u; /* what the buttons were last worked out for: libra
 static void make_btns(void) {
   char im[32], rv[80];
   int kinds[MAXBTN], n = 0;
-  Stream rst;
   rsLib = lib_version();
   rsEp = D.epIdx;
   rsW = SB_W;
@@ -605,7 +602,7 @@ static void make_btns(void) {
     goto made;
   }
   kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
-  if (restart_target(rv, sizeof rv, &rst))
+  if (restart_target(rv, sizeof rv))
     kinds[n++] = B_RESTART;
   if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
     kinds[n++] = B_SHUFFLE;
@@ -730,10 +727,14 @@ static void btn_act(int kind) {
   } else if (kind == B_RESTART) {
     char vid[80];
     Stream st;
-    if (restart_target(vid, sizeof vid, &st))
-      app_play_auto(&st, D.p.it.type, ID(), vid, 1); /* the remembered stream, from 0 */
-    else
+    if (!restart_target(vid, sizeof vid))
       make_btns(); /* (nothing to restart any more: the button goes) */
+    else if (sb_resume_stream(ID(), vid, &st))
+      app_play_auto(&st, D.p.it.type, ID(), vid, 1); /* the remembered stream, from 0 */
+    else {
+      detail_open_streams(vid);
+      streams_from_start();
+    }
   } else if (kind == B_TRAILER)
     detail_trailer(D.p.it.type, ID(), mname());
   else if (kind == B_SIMILAR) {
@@ -1447,8 +1448,8 @@ static void render(void) {
     if (av)
       snprintf(avb, sizeof avb, "%s", av);
     av = avb[0] ? avb : NULL; /* av may point into the params cleared next */
-    int oe = D.p.openStreams;
-    D.p.openStreams = 0;
+    int oe = D.p.openStreams, fs = D.p.fromStart;
+    D.p.openStreams = D.p.fromStart = 0;
     D.p.it.videoId[0] = 0;
     /* landing on the episode list as the page opens: laid out that way from the first frame */
     /* the page opens on its words and buttons; the episode row already rests on where you left off (only a play
@@ -1465,6 +1466,8 @@ static void render(void) {
         paint();
         if (oe)
           detail_open_streams(vid);
+        if (oe && fs)
+          streams_from_start();
         return;
       }
     }
@@ -1472,13 +1475,15 @@ static void render(void) {
   } else {
     char vid[80];
     snprintf(vid, sizeof vid, "%s", D.p.it.videoId);
-    int oe = D.p.openStreams && D.p.reopenStreams;
+    int oe = D.p.openStreams && D.p.reopenStreams, fs = D.p.fromStart;
     if (!vid[0])
       snprintf(vid, sizeof vid, "%s", film_vid());
-    D.p.openStreams = 0;
+    D.p.openStreams = D.p.fromStart = 0;
     paint(); /* (Play is the way in, the best stream on or off) */
     if (oe)
       detail_open_streams(vid);
+    if (oe && fs)
+      streams_from_start();
   }
 }
 static void ppl_back(void) {
@@ -1511,8 +1516,11 @@ static void on_meta(cJSON *m, void *ud) {
     return;
   if (!m) {
     if (!D.meta && D.p.openStreams && D.p.reopenStreams && !is_series()) { /* a film's streams need no details */
-      D.p.openStreams = 0;
+      int fs = D.p.fromStart;
+      D.p.openStreams = D.p.fromStart = 0;
       detail_open_streams(film_vid());
+      if (fs)
+        streams_from_start();
     } else if (!D.meta)
       toast(T("Could not load title"), 2000, NULL);
     return;

@@ -321,6 +321,7 @@ static void mo_to(Mo *m, float to, float dur, const float *c, float delay) {
 static void mo_tick(Mo *m, float dt) {
   if (!m->on)
     return;
+  anim_moves++; /* (as a tween does: the frames keep their full rate) */
   m->t += dt;
   if (m->t < 0)
     return;
@@ -4884,6 +4885,10 @@ static void hide_osd(void) {
 int player_resting(void) {
   return player_paused() && P.pausedIdle && now_() >= P.hideAt + PAUSED_HIDE_EXTRA + 1 && P.seekT < 0 &&
          !video_settling();
+}
+int player_alone(void) {
+  return player_live() && video_state() == VID_PLAYING && !video_settling() && !P.mode && !P.menu && !P.prompt.k &&
+         P.seekT < 0 && now_() >= P.volUntil && !nerds_on() && !asssubs_on(); /* (a styled file's lines can move) */
 }
 static void toggle(void) {
   if (paused())

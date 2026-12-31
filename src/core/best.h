@@ -197,7 +197,18 @@ int best_hide_filter(Stream *items, int n, int (*keep)(const Stream *)); /* with
    first wanted audio language named (when one is set). Anything doubtful says 0: the wait goes on as before */
 int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs);
 int best_lang_known(const char *code); /* a 3-letter code the stream text is read for ("tam" 1, "xyz" 0) */
-/* the title's own running time in minutes, 0 when the metadata names none */
+/* A series' running time that cannot be that of one episode, as Cinemeta has for some: a minute or a few (Monster,
+   Berserk), or all of the episodes together (Cosmos, The Civil War). min: what is told, eps: its regular episodes.
+   0: not known */
+static inline int best_series_min(int min, int eps) {
+  if (eps < 2 || (min >= 6 && min <= 150))
+    return min;
+  if (min < 6)
+    return 0;
+  int one = (min + eps / 2) / eps;
+  return one < 15 ? min : one <= 150 ? one : 0; /* (a show of three hours every week is what it says) */
+}
+/* the title's own running time in minutes, for a series one episode's, 0 when the metadata names none */
 int best_runtime(const cJSON *meta);
 /* the running time used for bitrates: the title's own, else 45 min an episode, 110 a film */
 int best_dur(const cJSON *meta, const char *type);
