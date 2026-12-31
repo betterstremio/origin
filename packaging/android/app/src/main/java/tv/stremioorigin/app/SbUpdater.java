@@ -38,7 +38,10 @@ public final class SbUpdater {
     static BroadcastReceiver receiver;
     static volatile String otherPkg;   // the APK's package when it is not ours (the 2.1.12 bridge): opened once installed
 
+    static volatile boolean held;      // a film is open: the installer and its pages wait until it is closed
+
     public static String poll() { return state; }
+    public static void hold(boolean on) { held = on; }
 
     public static boolean start(String url, String sha, String version) {
         if (busy) return true;
@@ -83,6 +86,7 @@ public final class SbUpdater {
                 String got = sha256(f);
                 if (!got.equalsIgnoreCase(sha)) { f.delete(); fail("the download is damaged (checksum " + got.substring(0, 12) + "… instead of " + sha.substring(0, Math.min(12, sha.length())) + "…)"); return; }
                 Log.i(TAG, "update: " + f.length() + " bytes, checksum ok");
+                while (held) Thread.sleep(200);
                 install(a, f);   // here, not on the UI thread: it copies the whole APK into the installer's session, seconds on a TV's flash
             } catch (Exception e) { Log.w(TAG, "update download", e); f.delete(); fail(e.getMessage() != null ? e.getMessage() : e.toString()); }
         }, "sb-update").start();
@@ -167,8 +171,13 @@ public final class SbUpdater {
             Log.i(TAG, "update: installer status " + st + " " + msg);
             if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = in.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null) { confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); cx.startActivity(confirm); }
-                state = "1|Confirm the update on screen";
+                try {   // (an exception out of a receiver ends the app: a device without the system's installer screen)
+                    if (confirm != null) { confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); cx.startActivity(confirm); }
+                    state = "1|Confirm the update on screen";
+                } catch (Exception e) {
+                    Log.w(TAG, "update: no screen to confirm it", e);
+                    fail("this device has no installer screen");
+                }
             } else if (st == PackageInstaller.STATUS_SUCCESS) {
                 state = "1|Installed: open the app again"; busy = false;
                 if (otherPkg != null) openOther(cx, otherPkg);
