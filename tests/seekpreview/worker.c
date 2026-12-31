@@ -221,16 +221,54 @@ int main(int argc, char **argv) {
   assert(!seek_preview_wait(3, 0));
   seek_preview_clear();
   seek_preview_end();
+  /* an index that comes slowly: a seek does not wait for all of it, and it still serves the next one */
+  blocked = 1;
+  count = reads;
+  ticks = 5000;
+  assert(!seek_preview(url, 4));
+  ticks = 5600;
+  assert(!seek_preview(url, 4) && seek_preview_wait(4, 0));
+  for (int i = 0; i < 5000 && reads == count; ++i)
+    usleep(1000);
+  ticks += (int)(SP_WAIT_S * 1000);
+  assert(running() && !seek_preview_wait(4, 0));
+  blocked = 0;
+  wait_done();
+  assert(S.file);
+  seek_preview_clear();
+  seek_preview_end();
+  /* a server that does not answer is tried again, and then no more in this film */
+  refuse = 1;
+  for (int i = 0; i < 4; i++) {
+    count = reads;
+    ticks += 1000;
+    assert(!seek_preview(url, i));
+    ticks += 1000;
+    assert(!seek_preview(url, i));
+    wait_done();
+    assert(!S.file && (reads > count) == (i < SP_OPEN_TRIES) && !seek_preview_wait(i, 0));
+    seek_preview_clear();
+  }
+  refuse = 0;
+  seek_preview_end();
+  /* the memory runs out while the index is read */
+  memory = SP_LEAVE_MB - 1;
+  Request few = { .film = film, .opening = 1, .start = ticks };
+  S.r = &few;
+  assert(read_part(NULL, 0, &tmp, 1, &size) < 0 && few.limit == SP_LIM_MEMORY);
+  S.r = NULL;
+  memory = 512;
   /* not a film the library knows: asked once */
   movie = "OpenGL/gl.h"; /* (any text) */
   seek_preview_warm(url);
   wait_done();
   count = reads;
   assert(!S.file && count > 0 && !seek_preview(url, 2));
-  ticks = 6000;
+  ticks += 1000;
   assert(!seek_preview(url, 2) && !running() && reads == count && !seek_preview_wait(2, 0));
   seek_preview_clear();
   seek_preview_end();
-  puts("debounce, cancellation, low memory, one connection a film, reading ahead, the wait of a queued seek, texture "
-       "reuse and cleanup OK");
+  puts(
+      "debounce, cancellation, low memory, a slow, failing or too large index, one connection a film, reading ahead, the wait of a queued seek, texture "
+      "reuse and cleanup OK");
 }

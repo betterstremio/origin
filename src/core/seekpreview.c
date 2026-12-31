@@ -50,6 +50,10 @@ static struct {
   Request *r; /* whom the reads are for */
 } S;
 static unsigned hopeless; /* the film (its number) that has no index, or a picture the library does not know */
+static unsigned missed; /* the film whose index was not all read... */
+static int misses; /* ...and how many times */
+static int indexing; /* an index is being read... */
+static Uint32 indexAt; /* ...since then */
 static int warmed; /* the film's index was asked for ahead, whatever came of it */
 static char seen[10][16]; /* the log keys written in this play */
 
@@ -111,6 +115,8 @@ static int read_part(void *opaque, int64_t offset, unsigned char *dst, int n, in
     return -1;
   int limit = sp_limit(r->opening, elapsed, ++r->calls, r->bytes),
       left = (r->opening ? SP_OPEN_BYTES : SP_BUDGET_BYTES) - r->bytes;
+  if (!limit && r->opening && !sp_memory_ok(plat_mem_free_mb(), SP_LEAVE_MB))
+    limit = SP_LIM_MEMORY; /* (a long film's index takes 10 to 30 MB) */
   if (limit || n <= 0) {
     if (!r->limit)
       r->limit = limit;
@@ -127,6 +133,8 @@ static int read_part(void *opaque, int64_t offset, unsigned char *dst, int n, in
   int status = net_range_get(S.net, S.at[0] ? S.at : S.url, offset, n, &data, &got, &total, &http,
                              (r->opening ? SP_OPEN_MS : SP_BUDGET_MS) - elapsed);
   if (status != NR_OK || !data || got <= 0 || got > n || total <= 0 || (*size >= 0 && total != *size) || !current(r)) {
+    if (status != NR_OK && !r->limit && sp_limit(r->opening, SDL_GetTicks() - r->start, 0, 0))
+      r->limit = SP_LIM_TIME; /* (the read was cut there: the server did nothing wrong) */
     if (!r->fail && current(r)) {
       r->fail = status != NR_OK ? 1 : 2;
       r->status = status;
@@ -217,6 +225,10 @@ static int film_open(Request *r) {
   }
   if (!(S.url = strdup(r->url)) || !film_load())
     return 0;
+  pthread_mutex_lock(&lock);
+  indexing = 1;
+  indexAt = SDL_GetTicks();
+  pthread_mutex_unlock(&lock);
   r->opening = 1;
   S.r = r;
   S.file = ((SpOpen)dlsym(S.lib, "sp_open_v2"))(read_part, NULL);
@@ -224,11 +236,15 @@ static int film_open(Request *r) {
   report(r, S.why());
   if (S.file && strlen(net_range_url(S.net)) < sizeof S.at - 1)
     snprintf(S.at, sizeof S.at, "%s", net_range_url(S.net));
-  if (!S.file && !r->limit && !r->fail && current(r)) {
-    pthread_mutex_lock(&lock);
+  int same = current(r);
+  pthread_mutex_lock(&lock);
+  indexing = 0;
+  if (missed != r->film)
+    misses = 0;
+  missed = r->film;
+  if (!S.file && same && (sp_index_never(r->limit, r->fail) || ++misses >= SP_OPEN_TRIES))
     hopeless = r->film;
-    pthread_mutex_unlock(&lock);
-  }
+  pthread_mutex_unlock(&lock);
   r->opening = r->ok = r->calls = r->bytes = r->limit = r->fail = 0;
   r->start = SDL_GetTicks();
   return S.file != NULL;
@@ -385,6 +401,8 @@ int seek_preview_wait(double seconds, double late) {
   int begun = attempted == target;
   pthread_mutex_lock(&lock);
   int working = busy, coming = begun ? (ready ? ready->ok : busy == 1) : busy != 2 && hopeless != film;
+  /* (a long index: the picture would not come in time) */
+  coming = coming && !(indexing && SDL_GetTicks() - indexAt >= SP_WAIT_S * 1000);
   pthread_mutex_unlock(&lock);
   if (coming && late < SP_WAIT_S)
     return 1;
