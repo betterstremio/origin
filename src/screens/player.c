@@ -9148,6 +9148,7 @@ static void pg_ask(void) {
 }
 /* the page's classes, as targets: each motion goes there with the duration, curve and delay the page gives that state
  */
+static int preview_wanted(void);
 static void css(void) {
   int tr = P.mode == 2 && P.tray.kind > 0, ss = P.ssOn, osd = P.osd && !ss, pz = P.pausedShown && !P.pausedIdle,
       skm = P.skm && !osd;
@@ -9233,7 +9234,10 @@ static void css(void) {
   mo_to(&P.subB,
         tr      ? SB_H * 0.62f
         : P.osd ? fmaxf(form_touch() ? 230 : 420, sub_rest())
-        : P.skm ? fmaxf(200, sub_rest())
+        : P.skm ? fmaxf(form_touch()       ? 200
+                        : preview_wanted() ? 424
+                                           : 276,
+                        sub_rest())
                 : sub_rest(),
         .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
   mo_to(&P.hvA, P.hvOn ? 1 : 0, .15f, C_EASE, 0);
@@ -9315,6 +9319,10 @@ static const char *preview_block(void) {
   if (P.dts.conv)
     return "converted audio";
   return NULL;
+}
+/* whether a seek in this film can have a picture above the bar */
+static int preview_wanted(void) {
+  return seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true") && !preview_block();
 }
 /* Leave both the displayed time and the actual seek target untouched. */
 static double preview_time(void) {
@@ -10456,9 +10464,9 @@ static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weigh
   }
   return n;
 }
-static void draw_subs(void) {
-  float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62
-                              %), gliding 0.3 s */
+static void draw_subs_lines(void) {
+  float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar with its time (276) and its
+                              picture (424), or an open tray (62 %), gliding 0.3 s */
 #if SB_PIP_APP
   if (plat_pip_on()) { /* the small window shows the picture alone: on it, never on the black beside it */
     float px, py, pw, ph;
@@ -10636,6 +10644,16 @@ static void draw_subs(void) {
     y += lh;
   }
   sub_layer_end(st, lr);
+}
+static void draw_subs(void) {
+  float a = src_tray() ? 1 - P.tray.openA.v : 1; /* (the list of sources lies where the lines would be) */
+  if (a <= 0.01f)
+    return;
+  if (a < 1)
+    gfx_opacity_push(a);
+  draw_subs_lines();
+  if (a < 1)
+    gfx_opacity_pop();
 }
 /* the CC button of a trailer: the subtitles icon, and when they are off a slash drawn from its top-left (0.26 s) with a
  * gap cut around it */
