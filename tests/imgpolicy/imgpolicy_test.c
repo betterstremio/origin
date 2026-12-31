@@ -1,6 +1,7 @@
 /* tests/imgpolicy/imgpolicy_test.c : src/ui/img_policy.c: the size a decoded picture may have, the local files a
  * file:// address may name, and which pictures go first when memory is short */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -91,6 +92,20 @@ int main(int argc, char **argv) {
   CHECK(!img_url_is_file("FILE:///a"));
   CHECK(!img_url_is_file("file:/a"));
   CHECK(!img_url_is_file(NULL));
+
+  /* what a decode takes: a progressive JPEG twice as much */
+  static const unsigned char plain[] = { 0xff, 0xd8, 0xff, 0xe0, 0, 4, 0xff, 0xc2, 0xff, 0xc0, 0, 11 },
+                             prog[] = { 0xff, 0xd8, 0xff, 0xdb, 0, 3, 9, 0xff, 0xff, 0xc2, 0, 11 };
+  CHECK(img_decode_bytes(plain, sizeof plain, 1000, 1000) == 6000000); /* (FFC2 inside a segment is no marker) */
+  CHECK(img_decode_bytes(prog, sizeof prog, 1000, 1000) == 13000000);
+  CHECK(img_decode_bytes(prog, sizeof prog, 60000, 60000) == 0);
+  CHECK(img_decode_bytes((const unsigned char *)"RIFF", 4, 100, 100) == 60000);
+  for (size_t k = 0; k <= sizeof prog; k++) { /* cut anywhere */
+    unsigned char *c = malloc(k ? k : 1);
+    memcpy(c, prog, k);
+    img_decode_bytes(c, k, 10, 10);
+    free(c);
+  }
 
   /* file policy */
   const char *roots[] = { "/opt/origin/assets", "/var/cache/origin/" };

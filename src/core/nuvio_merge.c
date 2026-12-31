@@ -342,7 +342,32 @@ static const char *row_str2(const cJSON *r, const char *a, const char *b) {
   return js_str(r, a, js_str(r, b, ""));
 }
 
+/* a channel's id can be a whole address (addons.h). One longer than this is not sent while Nuvio does not have it: rows
+   go as one list, which a server that refuses such a key would refuse whole */
+#define NM_SENT 240
 /* ---- the Library: saved titles --------------------------------------------------------------- */
+/* A film and a series may have one id (TMDB numbers them apart). The Library here has one title per id: the account's
+   row of the same type is that title's, and the other row goes back as it came */
+static void type_key(const char *id, const char *type, char *out, size_t cap) {
+  snprintf(out, cap, "%s\t%s", type, id);
+}
+static cJSON *lib_row_again(const cJSON *row, double now) { /* the fields the account takes, as they came */
+  static const char *text[][2] = { { "content_id", "" },  { "content_type", "movie" },  { "name", "" },
+                                   { "description", "" }, { "poster_shape", "POSTER" }, { "release_info", "" } },
+                    *null[] = { "poster", "background", "imdb_rating", "addon_base_url" };
+  cJSON *r = cJSON_CreateObject();
+  for (size_t i = 0; i < sizeof text / sizeof *text; i++)
+    cJSON_AddStringToObject(r, text[i][0], js_str(row, text[i][0], text[i][1]));
+  for (size_t i = 0; i < sizeof null / sizeof *null; i++) {
+    const cJSON *v = fld(row, null[i]);
+    cJSON_AddItemToObject(r, null[i], v ? cJSON_Duplicate(v, 1) : cJSON_CreateNull());
+  }
+  const cJSON *genres = fld(row, "genres");
+  cJSON_AddItemToObject(r, "genres", cJSON_IsArray(genres) ? cJSON_Duplicate(genres, 1) : cJSON_CreateArray());
+  double added = t_of(row, "added_at");
+  cJSON_AddNumberToObject(r, "added_at", added ? added : now);
+  return r;
+}
 static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
   const NmIn *in = c->in;
   NmOut *o = c->out;
@@ -392,13 +417,33 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
     } /* removed on the phone */
   cJSON *rows = cJSON_CreateArray();
   int diff = 0, nr = in->rLib ? cJSON_GetArraySize(in->rLib) : 0;
-  cJSON_ArrayForEach(it, in->lib) {
-    if (js_bool(it, "removed", 1) || js_bool(it, "temp", 0) || !strcmp(js_str(it, "type", ""), "other"))
+  Map typed;
+  cJSON *keys = cJSON_CreateArray(); /* (the map keeps the pointers) */
+  char tk[300];
+  map_init(&typed, (unsigned)nr + 1);
+  cJSON_ArrayForEach(row, in->rLib) {
+    type_key(js_str(row, "content_id", ""), js_str(row, "content_type", "movie"), tk, sizeof tk);
+    if (map_get(&typed, tk))
       continue;
-    const char *id = js_str(it, "_id", "");
+    cJSON *k = cJSON_CreateString(tk);
+    cJSON_AddItemToArray(keys, k);
+    map_put(&typed, k->valuestring, (void *)row);
+  }
+  cJSON_ArrayForEach(it, in->lib) {
+    const char *id = js_str(it, "_id", ""), *type = js_str(it, "type", "movie");
+    /* ("other" is not saved to the account from here, but the account's own stay in it) */
+    if (js_bool(it, "removed", 1) || js_bool(it, "temp", 0) || (!strcmp(type, "other") && !map_get(remote, id)))
+      continue;
     cJSON_AddItemToArray(o->libLocalIds, cJSON_CreateString(id));
+    type_key(id, type, tk, sizeof tk);
+    const cJSON *src = map_get(&typed, tk), *other = src ? NULL : map_get(remote, id);
+    if (other) { /* (there under another type alone: that row is the account's, not this title under its name) */
+      cJSON_AddItemToArray(rows, lib_row_again(other, in->now));
+      continue;
+    }
+    if (!src && strlen(id) > NM_SENT)
+      continue;
     cJSON *r = cJSON_CreateObject();
-    const cJSON *src = map_get(remote, id);
     if (!src)
       diff = 1;
     double added = src ? t_of(src, "added_at") : 0;
@@ -437,6 +482,19 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
     cJSON_AddNumberToObject(r, "added_at", added);
     cJSON_AddItemToArray(rows, r);
   }
+  cJSON_ArrayForEach(row, in->rLib) {
+    const char *id = js_str(row, "content_id", ""), *type = js_str(row, "content_type", "movie");
+    const cJSON *l = map_get(&c->items, id);
+    if (!*id || !l || js_bool(l, "removed", 1) || js_bool(l, "temp", 0) || !strcmp(type, js_str(l, "type", "movie")))
+      continue;
+    type_key(id, type, tk, sizeof tk);
+    int mine = map_get(&typed, tk) == row; /* (once, were it there twice) */
+    type_key(id, js_str(l, "type", "movie"), tk, sizeof tk);
+    if (mine && (map_get(&typed, tk) || row != map_get(remote, id)))
+      cJSON_AddItemToArray(rows, lib_row_again(row, in->now));
+  }
+  map_free(&typed);
+  cJSON_Delete(keys);
   int n = cJSON_GetArraySize(rows);
   if (n != nr)
     diff = 1;
@@ -715,7 +773,7 @@ static void merge_watched(Cx *c, Map *prevW) {
     cJSON_ArrayForEach(k, in->prevW) {
       if (!cJSON_IsString(k) || map_get(&seen, k->valuestring) || map_get(&dels, k->valuestring))
         continue;
-      char id[200];
+      char id[NM_SENT + 24]; /* (with its season and episode) */
       int se = 0, ep = 0;
       snprintf(id, sizeof id, "%s", k->valuestring);
       char *bar = strchr(id, '|');
@@ -739,7 +797,7 @@ static void merge_watched(Cx *c, Map *prevW) {
     if (!s)
       continue;
     const char *id = js_str(it, "_id", ""), *ty = js_str(it, "type", "movie");
-    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && !map_get(&seen, id)) {
+    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && strlen(id) <= NM_SENT && !map_get(&seen, id)) {
       double lw = t_of(s, "lastWatched");
       w_row(rows, id, ty, js_str(it, "name", ""), 0, 0, 0, lw ? lw : in->now);
       w_keep(o->wKeys, &seen, id);
