@@ -506,7 +506,7 @@ public class MainActivity extends SDLActivity {
     /* A letter of a real keyboard on a TV. SDL drops text while no field has the system's keyboard, so Search never got
        it: the native side takes it then (and leaves it to SDL while a field has that keyboard). An accent key waits for
        its letter. */
-    static native void nativeTyped(String text);
+    static native void nativeTyped(String text, boolean letters);
     private int accent;
     private void typed(KeyEvent e) {
         int c = e.getUnicodeChar();
@@ -517,7 +517,9 @@ public class MainActivity extends SDLActivity {
             accent = 0;
         }
         if (c < ' ' || c == 127) return;
-        try { nativeTyped(new String(Character.toChars(c))); } catch (UnsatisfiedLinkError x) { /* the native library is not loaded */ }
+        InputDevice d = e.getDevice(); // (a remote may have digits; one with letters too is a keyboard)
+        boolean letters = d != null && d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+        try { nativeTyped(new String(Character.toChars(c)), letters); } catch (UnsatisfiedLinkError x) { /* the native library is not loaded */ }
     }
 
     static String exitReason(int r) {

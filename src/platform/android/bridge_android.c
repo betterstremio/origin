@@ -440,7 +440,8 @@ JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeLink(JNIEnv 
    sends it itself; else it goes in as the same event (SDL_PushEvent is thread-safe and takes it though text input is
    off) */
 int android_typed;
-JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTyped(JNIEnv *e, jclass c, jstring text) {
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTyped(JNIEnv *e, jclass c, jstring text,
+                                                                          jboolean letters) {
   (void)c;
   if (!text || SDL_IsTextInputActive())
     return;
@@ -451,7 +452,7 @@ JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTyped(JNIEnv
   SDL_zero(ev);
   ev.type = SDL_TEXTINPUT;
   SDL_strlcpy(ev.text.text, s, sizeof ev.text.text);
-  if (!SDL_isdigit((unsigned char)s[0])) /* (a remote has digits too) */
+  if (letters || !SDL_isdigit((unsigned char)s[0])) /* (a remote has digits too) */
     __atomic_store_n(&android_typed, 1, __ATOMIC_RELAXED);
   (*e)->ReleaseStringUTFChars(e, text, s);
   SDL_PushEvent(&ev);

@@ -2925,6 +2925,15 @@ int app_edit(int cmd) {
 #if SB_WINDOWED
 int app_text_held;
 #endif
+/* an Android TV's remote may have digits: one of them on a tab is no wish to search (Search itself takes them) */
+static int remote_digit(const char *utf8) {
+#ifdef __ANDROID__
+  return nkb_on() && utf8[0] >= '0' && utf8[0] <= '9';
+#else
+  (void)utf8;
+  return 0;
+#endif
+}
 void app_text(const char *utf8) {
   if (kids_active())
     return;
@@ -2944,7 +2953,7 @@ void app_text(const char *utf8) {
     screens[SCR]->text(utf8);
   /* a keyboard typing on one of the tabs: Search opens with it (a letter or digit; Space stays play/pause) */
   else if (!app_overlay && app_is_board(SCR) && !player_open() && app_splash_done && (unsigned char)utf8[0] > ' ' &&
-           !(nkb_on() && utf8[0] >= '0' && utf8[0] <= '9')) { /* (a TV's remote may have digits) */
+           !remote_digit(utf8)) {
     extern void search_start_typing(const char *utf8);
     app_key(K_GREEN, 1, 0);
     app_key(K_GREEN, 0, 0);
