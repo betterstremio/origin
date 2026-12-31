@@ -753,6 +753,24 @@ int main(int argc, char **argv) {
         CHECK(!fetchCb && fetches == was + 1);
       }
     }
+    /* its playlist came with films once: one failed refresh does not put the channels alone in its place */
+    for (int turn = 0; turn < 2; turn++) {
+      iptv_refresh_now();
+      for (int i = 0; i < 8 && !(strstr(lastFetchUrl, "tv.example:25461/get.php") && fetchCb); i++) {
+        iptv_tick(0);
+        if (fetchCb && !strstr(lastFetchUrl, "tv.example:25461/get.php"))
+          answer_fetch(0, NULL);
+      }
+      was = fetches;
+      if (turn)
+        answer_fetch(503, "");
+      else
+        answer_fetch(200, "#EXTM3U\n#EXTINF:-1,One\nhttp://tv.example:25461/me/p/1.ts\n#EXTINF:-1,A film\n"
+                          "http://tv.example:25461/movie/me/p/2.mkv\n#EXTINF:-1,B film\n"
+                          "http://tv.example:25461/movie/me/p/3.mkv\n");
+      CHECK(!strstr(lastFetchUrl, "player_api") && iptv_info(2, &x) && !x.refreshing && x.channels == 3 &&
+            x.state == (turn ? IPTV_NO_ANSWER : IPTV_OK));
+    }
   }
   CHECK(iptv_add_xtream("Over", "x.example", "u", "p") == -1); /* the most playlists */
   CHECK(iptv_add_url("", "http://over.example/l.m3u") == -1);

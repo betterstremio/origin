@@ -909,9 +909,18 @@ static void on_panel_cats(int status, const unsigned char *body, size_t len, voi
   if (!status || (p->whole && !p->cats) || !panel_get(p, "get_live_streams", on_panel_channels))
     panel_none(p);
 }
+/* films or series in the kept copy: only the playlist itself has those */
+static int has_films(PL *L) {
+  for (int i = 0; load(L) && i < L->data.n; i++) {
+    const char *u = iptv_url(&L->data, i);
+    if (strstr(u, "/movie/") || strstr(u, "/series/"))
+      return 1;
+  }
+  return 0;
+}
 static int panel_ask(PL *L, int status) { /* 1: the playlist stays busy until its answers are in */
   char u[IPTV_URL_MAX + 64];
-  Panel *p = iptv_xtream_api(L->url, "x", u, sizeof u) ? calloc(1, sizeof *p) : NULL;
+  Panel *p = iptv_xtream_api(L->url, "x", u, sizeof u) && !has_films(L) ? calloc(1, sizeof *p) : NULL;
   if (!p)
     return 0;
   memcpy(p->id, L->id, sizeof p->id);
