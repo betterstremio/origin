@@ -10,7 +10,7 @@ mkdir -p "$OUT"
 "${CC:-cc}" -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -O1 -g -I"$ROOT/src" \
   -I"$ROOT/third_party/cjson" -I"$ROOT/src/platform/desktop" -include target.h ${SB_ASAN:+-fsanitize=address,undefined} \
   $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} "$ROOT/tests/usenet/usenet_test.c" "$ROOT/src/core/logurl.c" "$ROOT/src/core/usenet.c" \
-  "$ROOT/src/core/nntp.c" "$ROOT/src/core/nzb.c" "$ROOT/src/core/yenc.c" "$ROOT/src/core/rar.c" \
+  "$ROOT/src/core/nntp.c" "$ROOT/src/core/jsre.c" "$ROOT/src/ui/textcase.c" "$ROOT/src/core/nzb.c" "$ROOT/src/core/yenc.c" "$ROOT/src/core/rar.c" \
   "$ROOT/third_party/cjson/cJSON.c" -lcurl -ldl -lpthread -lz -lm -o "$OUT/usenet_test"
 if ! command -v python3 >/dev/null; then
   echo "SKIPPED usenet releases: python3 not found"

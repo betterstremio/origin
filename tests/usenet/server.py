@@ -178,6 +178,13 @@ def make():
     open(os.path.join(FIX, "many.bin"), "wb").write(many)
     m4 = rar4_volumes("Movie.2024.mkv", many, 60)
     nzb("many", [post("many", "Movie.2024.part%02d.rar" % (v + 1), m4[v], PART=700000) for v in range(59, -1, -1)])
+    nzb("season", [post("ep", "Show.S01E0%d.mkv" % e, video(20 + e, 9000 + e * 4000)) for e in (1, 2, 3)])
+    # an anime's, whose names hold more numbers than the episode's; the last is the largest
+    nzb("anime", [post("an", n, video(30 + i, 9000 + i * 4000)) for i, n in enumerate((
+        "[G] Show 2 - 02 [1080p][AAC 2.0].mkv", "[G] Show 2 - 05 [HEVC 10-bit][FLAC 5.1].mkv",
+        "[G] Show 2 - 10 [HEVC 10-bit][FLAC 5.1].mkv", "[G] Show 2 - 03 [HEVC 10-bit][FLAC 5.1][2.0].mkv"))])
+    nzb("plain", [post("pl", n, video(40 + i, 9000 + i * 4000)) for i, n in enumerate((
+        "Show 05 [5.1].mkv", "Show 10 10-bit.mkv", "Show 03 10-bit 5.1.mkv"))])
     tiny = video(5, 9000)
     open(os.path.join(FIX, "tiny.bin"), "wb").write(tiny)
     nzb("match", [post("x", "Other.Film.mp4", video(6, 30000)), post("x", "Wanted.Film.mkv", tiny)])

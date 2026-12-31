@@ -1,6 +1,8 @@
 #include "core/usenet.h"
+#include "core/epfile.h"
 #include "core/hproxy.h"
 #include "core/i18n.h"
+#include "core/jsre.h"
 #include "core/net.h"
 #include "core/nntp.h"
 #include "core/nzb.h"
@@ -19,9 +21,6 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-#ifndef _WIN32
-#include <regex.h>
-#endif
 
 #define MAX_SERVERS 4
 #define MAX_CURSORS 8
@@ -83,8 +82,11 @@ int usenet_from_stream(const cJSON *s, char *url, size_t urlCap, char *extra, si
       o += (size_t)snprintf(extra + o, extraCap - o, "%s\n", e->valuestring);
   }
   const cJSON *m = cJSON_GetObjectItemCaseSensitive(s, "fileMustInclude");
-  if (cJSON_IsString(m) && !strpbrk(m->valuestring, "\r\n") && o + strlen(m->valuestring) + 8 < extraCap)
-    snprintf(extra + o, extraCap - o, "match:%s\n", m->valuestring);
+  if (cJSON_IsString(m) && m->valuestring[0]) { /* (one too long to keep goes on as "?", a rule that cannot be read) */
+    int fits = !strpbrk(m->valuestring, "\r\n") && o + strlen(m->valuestring) + 8 < extraCap;
+    if (fits || o + 9 < extraCap)
+      snprintf(extra + o, extraCap - o, "match:%s\n", fits ? m->valuestring : "?");
+  }
   return 1;
 }
 
@@ -118,7 +120,8 @@ typedef struct Job {
   int refs, dead;
   pthread_mutex_t mu;
   pthread_cond_t cv;
-  char nzbUrl[4100], match[256];
+  char nzbUrl[4100], match[512];
+  int season, episode; /* the episode asked for: episode 0 when not known, season -1 when it has none (anime) */
   NntpServer sv[MAX_SERVERS];
   int nsv, open[MAX_SERVERS], limit[MAX_SERVERS];
   int good[MAX_SERVERS]; /* it took the sign-in once: a later refusal is about the number of connections */
@@ -649,50 +652,44 @@ static int sniff_kind(const unsigned char *b, long n) {
     return NZB_MEDIA; /* MPEG-TS */
   return NZB_OTHER;
 }
+/* which of the release's files is wanted: the addon's rule (fileMustInclude), or the episode asked for when there is no
+   rule or it cannot be read */
 typedef struct {
-#ifndef _WIN32
-  regex_t re;
-#endif
-  int on;
+  const Job *j;
+  JsRe *re;
+  int soft; /* by the episode: a file that is not it comes after those that are, instead of being left out */
 } Match;
-static void match_init(Match *m, const char *pat) {
-  memset(m, 0, sizeof *m);
-#ifndef _WIN32
-  /* "/.mkv$|.mp4$/i" as Stremio writes it: the slashes and the flags are JavaScript's */
-  char p[256];
-  int fl = REG_EXTENDED | REG_NOSUB;
-  snprintf(p, sizeof p, "%s", pat);
-  size_t l = strlen(p);
-  if (l >= 2 && p[0] == '/') {
-    char *end = strrchr(p, '/');
-    if (end > p) {
-      if (strchr(end, 'i'))
-        fl |= REG_ICASE;
-      *end = 0;
-      memmove(p, p + 1, strlen(p));
-    }
-  }
-  if (p[0] && !regcomp(&m->re, p, fl))
-    m->on = 1;
-#else
-  (void)pat;
-#endif
+static void match_episode(Match *m, const char *why) {
+  jsre_free(m->re);
+  m->re = NULL;
+  m->soft = 1;
+  if (why)
+    fprintf(stderr, "[usenet] the addon's rule for the file is not used (%s): the file is chosen by %s\n", why,
+            m->j->episode > 0 ? "the episode, then its size" : "its size");
 }
-static int match_ok(const Match *m, const char *name) {
-#ifndef _WIN32
-  return !m->on || !regexec(&m->re, name, 0, NULL, 0);
-#else
-  (void)m;
-  (void)name;
-  return 1;
-#endif
+static void match_init(Match *m, const Job *j) {
+  const char *why = NULL;
+  memset(m, 0, sizeof *m);
+  m->j = j;
+  if (!j->match[0] || !(m->re = jsre_new(j->match, &why)))
+    match_episode(m, why); /* (no rule: a season's largest file is seldom the one asked for) */
+}
+/* 1 when name is one that is wanted (2: no doubt about it), 0 when nothing says so, -1 when it is not to be taken */
+static int match_rank(Match *m, const char *name) {
+  int r = m->re ? jsre_test(m->re, name) : 0;
+  if (r < 0)
+    match_episode(m, "it takes too long");
+  if (m->soft)
+    return epfile_rank(name, m->j->season, m->j->episode);
+  return r > 0 ? 1 : -1;
 }
 static void match_free(Match *m) {
-#ifndef _WIN32
-  if (m->on)
-    regfree(&m->re);
-#endif
-  m->on = 0;
+  jsre_free(m->re);
+  m->re = NULL;
+}
+/* whether a file of rank r and size sz is a better choice than the best one so far (its rank -1: none yet) */
+static int better(int r, long long sz, int bestR, long long bestSz) {
+  return r > bestR || (r == bestR && r >= 0 && sz > bestSz);
 }
 static const char *fname(const Job *j, const UFile *f) {
   return j->z.files[f->nz].name[0] ? j->z.files[f->nz].name : f->yname;
@@ -707,7 +704,7 @@ static int vol_cmp(const void *a, const void *b) {
 /* A post may hold more than one archive (the film's, the subtitles', a sample's; a season's episodes): the files of
    the one that holds the video, by their names, kept in ids; how many. The largest one, of those whose name matches
    when some do. All of them when the names do not tell volumes apart (no two are the same volume of anything) */
-static int pick_set(const Job *j, const Match *m, int *ids, int n) {
+static int pick_set(const Job *j, Match *m, int *ids, int n) {
   int twice = 0;
   for (int i = 0; i < n; i++) {
     int v = nzb_rar_vol(fname(j, &j->f[ids[i]]));
@@ -718,7 +715,7 @@ static int pick_set(const Job *j, const Match *m, int *ids, int n) {
   }
   if (!twice)
     return n;
-  int best = -1, bestOk = 0;
+  int best = -1, bestOk = -1;
   long long bestSz = -1;
   for (int i = 0; i < n; i++) {
     const char *a = fname(j, &j->f[ids[i]]);
@@ -733,8 +730,10 @@ static int pick_set(const Job *j, const Match *m, int *ids, int n) {
         sz += j->z.files[j->f[ids[k]].nz].bytes;
       }
     }
-    int ok = m->on && match_ok(m, a);
-    if (first && (ok > bestOk || (ok == bestOk && sz > bestSz))) {
+    int ok = first ? match_rank(m, a) : 0;
+    if (ok < 0)
+      ok = 0;
+    if (first && better(ok, sz, bestOk, bestSz)) {
       best = ids[i];
       bestOk = ok;
       bestSz = sz;
@@ -774,7 +773,7 @@ static int vol_block(Job *j, int fi, const RarArc *arc, long long at, unsigned c
   return r;
 }
 /* the video as pieces of files, for a release of stored RAR volumes; 0 and *err when it cannot play */
-static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **err) {
+static int rar_layout(Job *j, int *vols, int nv, Match *m, const char **err) {
   static pthread_mutex_t sortMu = PTHREAD_MUTEX_INITIALIZER;
   pthread_mutex_lock(&sortMu); /* (qsort has no context argument everywhere) */
   sortJob = j;
@@ -808,7 +807,7 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
       break;
     }
     RarEntry best, e;
-    int found = 0;
+    int found = 0, bestR = -1;
     long long bestSz = -1;
     for (int blocks = 0; blocks < 256 && at < f->size && !j->dead; blocks++) {
       long long nx;
@@ -817,10 +816,11 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
         break;
       if (r == RAR_FILE && !e.dir) {
         if (v == 0) { /* the first volume: the largest video that matches, else the largest file */
-          long long sc = e.size + (nzb_is_media_name(e.name) && match_ok(m, e.name) ? (1LL << 50) : 0);
-          if (!e.splitBefore && sc > bestSz) {
+          int mr = nzb_is_media_name(e.name) ? match_rank(m, e.name) + 1 : 0;
+          if (!e.splitBefore && better(mr, e.size, bestR, bestSz)) {
             best = e;
-            bestSz = sc;
+            bestR = mr;
+            bestSz = e.size;
             found = 1;
           }
         } else if (!strcmp(e.name, target)) {
@@ -841,6 +841,8 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
     if (v == 0) {
       snprintf(target, sizeof target, "%s", best.name);
       tsize = best.size;
+      if (m->re && bestR < 2)
+        fprintf(stderr, "[usenet] no name in the archive is the one asked for: the largest file is read\n");
       fprintf(stderr, "[usenet] RAR %d: %s, %lld bytes%s%s\n", arc.version,
               nzb_is_media_name(best.name) ? "a video" : "a file", best.size, best.stored ? "" : ", compressed",
               best.encrypted ? ", encrypted" : "");
@@ -948,7 +950,7 @@ static void *resolve_main(void *a) {
   plat_thread_background(3);
   const char *err = NULL;
   Match m;
-  match_init(&m, j->match);
+  match_init(&m, j);
   set_status(j, S_NZB);
   size_t len = 0;
   int st = 0;
@@ -1044,10 +1046,14 @@ static void *resolve_main(void *a) {
   }
   for (int i = 0; i < j->nf; i++)
     allBytes += j->z.files[j->f[i].nz].bytes;
+  int mr = -1; /* (media's match_rank) */
   for (int i = 0; i < j->nf; i++) {
     const NzbFile *z = &j->z.files[j->f[i].nz];
-    if (z->kind == NZB_MEDIA && match_ok(&m, z->name) && (media < 0 || z->bytes > j->z.files[j->f[media].nz].bytes))
+    int r = z->kind == NZB_MEDIA ? match_rank(&m, z->name) : -1;
+    if (better(r, z->bytes, mr, media < 0 ? -1 : j->z.files[j->f[media].nz].bytes)) {
       media = i;
+      mr = r;
+    }
   }
   int haveRar = 0;
   for (int i = 0; i < j->nf; i++)
@@ -1073,15 +1079,23 @@ static void *resolve_main(void *a) {
         ids[nr++] = ids[i];
     }
     if (!nr) { /* no archive: the largest file whose first bytes are a video's */
-      for (int i = 0; i < j->nf; i++)
-        if (j->f[i].sniff == NZB_MEDIA && match_ok(&m, fname(j, &j->f[i])) &&
-            (media < 0 || j->f[i].size > j->f[media].size))
+      mr = -1;
+      for (int i = 0; i < j->nf; i++) {
+        int r = j->f[i].sniff == NZB_MEDIA ? match_rank(&m, fname(j, &j->f[i])) : -1;
+        if (better(r, j->f[i].size, mr, media < 0 ? -1 : j->f[media].size)) {
           media = i;
+          mr = r;
+        }
+      }
       if (media < 0) { /* (by its name, then, even a small one) */
-        for (int i = 0; i < j->nf; i++)
-          if (j->z.files[j->f[i].nz].kind == NZB_MEDIA && match_ok(&m, j->z.files[j->f[i].nz].name) &&
-              (media < 0 || j->z.files[j->f[i].nz].bytes > j->z.files[j->f[media].nz].bytes))
+        for (int i = 0; i < j->nf; i++) {
+          const NzbFile *z = &j->z.files[j->f[i].nz];
+          int r = z->kind == NZB_MEDIA ? match_rank(&m, z->name) : -1;
+          if (better(r, z->bytes, mr, media < 0 ? -1 : j->z.files[j->f[media].nz].bytes)) {
             media = i;
+            mr = r;
+          }
+        }
       }
     } else {
       nr = pick_set(j, &m, ids, nr); /* (by the names inside the posts, when the subjects had none) */
@@ -1236,7 +1250,10 @@ void usenet_resolve(const char *url, const char *extra, UsenetCb cb, void *ud) {
       snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line ? n : sizeof line - 1), l);
       if (!strncmp(line, "match:", 6))
         snprintf(j->match, sizeof j->match, "%s", line + 6);
-      else if (j->nsv < MAX_SERVERS - 1 && nntp_server_parse(line, &j->sv[j->nsv]))
+      else if (!strncmp(line, "episode:", 8)) {
+        if (sscanf(line + 8, "%d:%d", &j->season, &j->episode) != 2)
+          j->episode = 0;
+      } else if (j->nsv < MAX_SERVERS - 1 && nntp_server_parse(line, &j->sv[j->nsv]))
         j->nsv++;
       memset(line, 0, sizeof line);
       l += n + (l[n] == '\n');

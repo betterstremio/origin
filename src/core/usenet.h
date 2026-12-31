@@ -17,6 +17,8 @@ int usenet_from_stream(const struct cJSON *s, char *url, size_t urlCap, char *ex
 int usenet_is_url(const char *url);
 /* the address a player can open (http://127.0.0.1:<port>/n/<id>/<name>) and the file's size, or err (translated) */
 typedef void (*UsenetCb)(void *ud, const char *url, const char *err, unsigned long long size);
+/* extra: usenet_from_stream's, and an "episode:<season>:<number>" line when an episode is asked for (season -1: anime)
+ */
 void usenet_resolve(const char *url, const char *extra, UsenetCb cb, void *ud);
 int usenet_resolving(void);
 const char *usenet_status(void); /* the line for the player's art while it resolves ("" while it is quick) */
