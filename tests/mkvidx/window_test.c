@@ -46,6 +46,57 @@ static void check_range(MkvSession *s, long start, long length, int count) {
   }
   free(b);
 }
+/* #658: a track without index points is read by scanning. While the scan trails the picture, the lines it has are all
+   behind the playhead: the track is not ready, so the player's own drawing can take over */
+static int status_at(MkvSession *s, double playhead, double scan) {
+  mkv_set_pos(s, playhead, -1);
+  s->cur.on = 1;
+  s->cur.at = scan;
+  return mkv_track_status(s, 0);
+}
+static void check_ready(void) {
+  static Line lines[] = { { .s = 100, .e = 102 }, { .s = 104, .e = 106 } };
+  Track track = { .num = 3, .type = 17, .kind = 1 };
+  Point points[] = { { .t = 100, .num = 3 }, { .t = 104, .num = 3 }, { .t = 110, .num = 3 }, { .t = 200, .num = 3 } };
+  unsigned char status[] = { 2, 2, 0, 0 };
+  MkvSession *s = calloc(1, sizeof *s);
+  pthread_mutex_init(&s->mu, NULL);
+  s->sel = -1;
+  s->listed = 1;
+  s->state = MKV_HARVESTING;
+  s->nts = 1;
+  s->ts[0] = (TState){ .tr = &track, .l = lines, .n = 2, .cap = 2, .scan = 1 };
+  s->pos = 95; /* (no jump below: a jump drops the scan's place) */
+  s->posAt = mono();
+  assert(status_at(s, 95, 90) == 1); /* lines ahead, from before a jump back */
+  assert(status_at(s, 105, 107) == 1); /* read past the playhead */
+  assert(!mkv_track_ahead(s, 0)); /* but not well past it */
+  assert(status_at(s, 109, 106) == 0); /* trailing by 3 s (it counted as ready until 8 s after the last line) */
+  assert(status_at(s, 109, 110) == 0); /* level with it is not enough after that */
+  assert(status_at(s, 109, 115) == 1); /* read on, and nobody speaks there */
+  assert(status_at(s, 109, 135) == 1 && mkv_track_ahead(s, 0));
+  mkv_rest(s, 1); /* mpv draws the track; once it no longer does, a scan that fell behind goes to the playhead */
+  assert(status_at(s, 109, 100) == 0 && s->cur.on);
+  mkv_rest(s, 0);
+  assert(!s->cur.on && !s->rest);
+  /* what has to be loaded for it to read beside the film: 15 s, or what the player's memory holds of a heavy one */
+  assert(scan_buffer(s) == SCAN_MIN_BUFFER_S);
+  s->info.duration = 7200;
+  s->info.size = 18000000000LL; /* 20 Mbit/s */
+  assert(scan_buffer(s) == SCAN_MIN_BUFFER_S);
+  s->info.size = 90000000000LL; /* 100 Mbit/s: 12.6 s fit */
+  assert(scan_buffer(s) > 8 && scan_buffer(s) < 10);
+  s->ts[0].scan = 0; /* with index points */
+  s->all = points;
+  s->status = status;
+  s->nall = 4;
+  assert(status_at(s, 105, -1) == 1);
+  assert(status_at(s, 109, -1) == 0); /* the next line is due and still being read */
+  status[2] = 2;
+  assert(status_at(s, 109, -1) == 1 && mkv_track_ahead(s, 0));
+  pthread_mutex_destroy(&s->mu);
+  free(s);
+}
 int main(void) {
   MkvSession *s = calloc(1, sizeof *s);
   pthread_mutex_init(&s->mu, NULL);
@@ -80,4 +131,6 @@ int main(void) {
   free(s->window);
   free(s);
   puts("subtitle range reuse passed");
+  check_ready();
+  puts("subtitle track ready passed");
 }
