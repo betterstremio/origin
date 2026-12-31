@@ -969,11 +969,14 @@ static size_t title_end(const char *s) {
 /* the languages right before a name's year or episode are the release's ("13.Assassins.German.DL.2010"): where they
    begin */
 static int release_word(const char *p, size_t n) { /* may stand between a dub's language and the year */
-  static const char *const W[] = { "ac3",    "ac3d",   "eac3",       "eac3d",  "dts",      "dtsd",    "dtshd",
-                                   "aac",    "ld",     "md",         "dl",     "ml",       "hd",      "hq",
-                                   "org",    "line",   "dub",        "dubbed", "dvdrip",   "bdrip",   "brrip",
-                                   "webrip", "hdtv",   "bluray",     "dvd",    "uncut",    "unrated", "extended",
-                                   "remux",  "proper", "remastered", "repack", "internal", "full",    "complete" };
+  static const char *const W[] = {
+    "ac3",        "ac3d",   "eac3",     "eac3d",  "dts",      "dtsd",  "dtshd",   "aac",      "ld",      "md",
+    "dl",         "ml",     "hd",       "hq",     "org",      "line",  "dub",     "dubbed",   "dvdrip",  "bdrip",
+    "brrip",      "webrip", "hdtv",     "bluray", "dvd",      "uncut", "unrated", "extended", "remux",   "proper",
+    "remastered", "repack", "internal", "full",   "complete", "web",   "hdrip",   "uhd",      "4k",      "ds4k",
+    "hdr",        "atmos",  "truehd",   "nf",     "amzn",     "cam",   "camrip",  "hdcam",    "hdts",    "hdtc",
+    "v2",         "predvd", "dvdscr",   "dvdr",   "pal",      "hc",    "true",    "series",   "hdlight", "nordic"
+  };
   for (size_t i = 0; i < sizeof W / sizeof *W; i++)
     if (strlen(W[i]) == n && !strncasecmp(p, W[i], n))
       return 1;
