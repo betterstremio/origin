@@ -5,6 +5,7 @@
 #define SB_STREMIO_H
 #include "cJSON.h"
 #include "core/addons.h"
+#include "core/hproxy.h"
 
 #define CINEMETA "https://v3-cinemeta.strem.io"
 #define STREMIO_API "https://api.strem.io"
@@ -293,7 +294,7 @@ typedef enum { STREAM_CACHE_UNKNOWN, STREAM_CACHE_READY, STREAM_CACHE_PENDING } 
 typedef struct {
   char addon[96], name[256], title[512], url[SB_URL_MAX], filename[256];
   int p2p;
-  char ext[512], hdrs[512], rhdrs[256], binge[96], hash[24];
+  char ext[512], hdrs[SB_HDRS_MAX], rhdrs[256], binge[96], hash[24];
   double size;
   int notWeb, nsubs;
   unsigned long long addonKey;

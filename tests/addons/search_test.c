@@ -206,7 +206,45 @@ static void recents(void) {
   kidsoff_on = 0;
   cJSON_Delete(recent);
 }
+/* the drawn keyboard: every key has its place and its letter, in the Latin letters and in an alphabet of its own */
+static int alphabet;
+const char *osk_alphabet(int r, int up) {
+  static const char *const LO[] = { "йцукенгшщз", "хъфывапрол", "джэячсмить", "бюё.,-_@" }, *const UP[] = {
+    "ЙЦУКЕНГШЩЗ", "ХЪФЫВАПРОЛ", "ДЖЭЯЧСМИТЬ", "БЮЁ.,-_@"
+  };
+  return !alphabet ? NULL : up ? UP[r] : LO[r];
+}
+static void keyboard(void) {
+  char t[8];
+  for (int i = 0; i < 3; i++) {
+    alphabet = i > 0;
+    latinKeys = i > 1;
+    assert(keys_of() == (i == 1 ? 38 : SEARCH_NK) && row_len(SEARCH_KROWS) == (i ? 4 : 3));
+    for (int k = 0; k < keys_of() + row_len(SEARCH_KROWS); k++) {
+      int r, c;
+      float x, y, w;
+      key_rc(k, &r, &c);
+      assert(r <= SEARCH_KROWS && c < row_len(r) && key_at(r, c) == k);
+      key_pos(k, &x, &y, &w);
+      assert(x >= 0 && x + w <= 552 && y == r * SEARCH_KROWH);
+      if (k < keys_of()) {
+        key_text(k, 0, t, sizeof t);
+        assert(t[0]);
+      }
+    }
+    assert(key_at(3, 30) == keys_of() - 1); /* (a key that the other letters do not have) */
+  }
+  key_text(10, 1, t, sizeof t);
+  assert(!strcmp(t, "Q"));
+  latinKeys = 0;
+  key_text(10, 1, t, sizeof t);
+  assert(!strcmp(t, "Х"));
+  key_text(37, 0, t, sizeof t);
+  assert(!strcmp(t, "@"));
+  alphabet = 0;
+}
 int main(void) {
+  keyboard();
   sources();
   language();
   results();

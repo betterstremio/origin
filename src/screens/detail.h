@@ -2,10 +2,17 @@
 #define SB_DETAIL_H
 #include "core/app.h"
 extern Screen detailScreen;
+#if SB_PRECISE_POINTER_NAV
+/* a mouse's sideways wheel: the row under a point (seasons, episodes; -1: neither), and a step along it */
+int detail_wheel_row(float x, float y);
+void detail_wheel_step(int row, int dir);
+#endif
 void detail_open_streams(const char *vid);
 void detail_refresh_watched(void); /* after a watched change elsewhere */
 void detail_paint_lib(void);
 const char *detail_id(void);
+void detail_back_from(
+    const char *person); /* Back from this person's page: the next title page puts the focus on them */
 int detail_is_channel(void); /* the page is a Live TV channel's (screens/livepage.c) */
 /* a title's trailer in the player (the title page's button, the card menu) */
 void detail_trailer(const char *type, const char *id, const char *name);

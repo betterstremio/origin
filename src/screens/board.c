@@ -4486,6 +4486,8 @@ static void home_wheel_area(int row, int unused) {
 }
 
 int board_wheel_row(float x, float y) {
+  if (cur() && live_list(cur()))
+    return livelist_wheel_row(y);
   const Hit *hit = hit_at(x, y);
   return cur() && hit &&
                  (hit->focus == card_focus || hit->act == row_page || hit->act == home_wheel_area)
@@ -4495,6 +4497,10 @@ int board_wheel_row(float x, float y) {
 
 void board_wheel_step(int ri, int dir) {
   Board *b = cur();
+  if (b && ri >= 0 && live_list(b)) {
+    livelist_wheel_step(ri, dir);
+    return;
+  }
   if (!b || ri < 0 || ri >= b->n || b->rows[ri].hidden)
     return;
   Row *r = &b->rows[ri];

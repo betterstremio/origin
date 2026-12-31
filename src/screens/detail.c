@@ -80,6 +80,7 @@ static struct {
   int zone; /* 0 btns, 1 seasons, 2 eps, 3 the people, Z_LIVE a channel's guide and the others of its category */
   Person ppl[MAXPPL];
   int nppl, pIdx;
+  char pplBack[128]; /* back from this person's page: the focus goes on them once the strip is there */
   Timer1 pRingPop;
   Tween pRingA, pRingX;
   int pRingOn, pRingEnter; /* enter: the ring's pop as the row takes the focus (it fades up); a move only scales */
@@ -146,6 +147,12 @@ static struct {
   unsigned ver; /* bumps whenever what the page shows changes (details, translation, watched marks, the season): DC
                    follows it */
 } D;
+/* a computer's sideways wheel: where the rows of seasons and episodes are on the screen (0: not there), how far the
+   seasons go, and where the wheel left them (own: the season it was then + 1; another one takes the row back) */
+static struct {
+  float sTop, sBot, eTop, eBot, max, off;
+  int own;
+} SW;
 enum { Z_LIVE = 4 };
 enum { H_FACTS = 1, H_SYNOPSIS = 2, H_PEOPLE = 4, H_POSTER = 8 };
 static int hide_now(void) {
@@ -887,14 +894,19 @@ static void ppl_build(void) {
   else
     faces_cancel();
 }
+/* Back from this person's page: the title page it comes to puts the focus on them */
+static char backFrom[128];
+void detail_back_from(const char *person) {
+  snprintf(backFrom, sizeof backFrom, "%s", person);
+}
 static void ppl_open(void) {
   if (D.pIdx >= D.nppl)
     return;
   Person *p = &D.ppl[D.pIdx];
-  if (!p->id[0]) {
+  if (!p->id[0] && faces_person(D.pIdx, p->id, sizeof p->id) == FACE_NONE) {
     toast(T("No films found for this person"), 2600, NULL);
     return;
-  }
+  } /* (still being looked up, or no answer: their page waits for it, and can ask again) */
   DetailParams pp;
   memset(&pp, 0, sizeof pp);
   snprintf(pp.it.type, sizeof pp.it.type, "person");
@@ -984,7 +996,7 @@ static void facts_build(void) {
           r++;
         if (!strncasecmp(r, "win", 3)) {
           snprintf(ns, sizeof ns, "%d", v);
-          snprintf(D.facts[0], sizeof D.facts[0], "%s", T1("{n} awards", "n", ns));
+          snprintf(D.facts[0], sizeof D.facts[0], "%s", v == 1 ? T("1 award") : T1("{n} awards", "n", ns));
           break;
         }
       }
@@ -1485,6 +1497,15 @@ static void render(void) {
       detail_open_streams(vid);
   }
 }
+static void ppl_back(void) {
+  for (int i = 0; D.pplBack[0] && i < D.nppl; i++)
+    if (!strcmp(D.ppl[i].name, D.pplBack)) {
+      D.pplBack[0] = 0;
+      D.zone = 3;
+      D.pIdx = i;
+      paint();
+    }
+}
 /* the details as they come: held back while their translation is on its way (1.5 s at most) */
 static void adopt(void) {
   if (D.meta)
@@ -1499,6 +1520,7 @@ static void adopt(void) {
     D.locDone = 1;
   }
   render();
+  ppl_back();
 }
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
@@ -1543,6 +1565,8 @@ static void enter(const void *pp) {
   D.nbtn = 0;
   D.nppl = 0;
   D.pIdx = 0;
+  snprintf(D.pplBack, sizeof D.pplBack, "%s", backFrom);
+  backFrom[0] = 0;
   D.nfacts = 0;
   D.hadPpl = 0;
   faces_cancel();
@@ -1588,6 +1612,7 @@ static void enter(const void *pp) {
   tween_set(&D.posterS, 1);
   tween_set(&D.epsX, 0);
   qt_set(&D.seasonsX, 0);
+  SW.own = 0;
   fpill_snap(&D.pill);
   D.epRingOn = 0;
   tween_set(&D.epRingA, 0);
@@ -1726,6 +1751,7 @@ int detail_page_btn_key(int k) {
   return key_in(k);
 }
 static int key_in(int k) {
+  D.pplBack[0] = 0; /* (the viewer has chosen where to be) */
   if (D.zone == Z_LIVE) {
     int r = livepage_key(k);
     if (r < 0) {
@@ -2190,6 +2216,32 @@ static void ep_focus(int i, int b) {
     paint();
   }
 }
+#if SB_PRECISE_POINTER_NAV
+int detail_wheel_row(float x, float y) {
+  (void)x;
+  return y >= SW.sTop && y < SW.sBot ? 0 : y >= SW.eTop && y < SW.eBot ? 1 : -1;
+}
+void detail_wheel_step(int row, int dir) {
+  if (row == 0) { /* the seasons: only the row moves, the season stays */
+    if (SW.max <= 0)
+      return;
+    ptr_off();
+    SW.off = clampf((SW.own ? SW.off : D.seasonsX.to) + (float)dir * 200, 0, SW.max);
+    SW.own = D.seasonIdx + 1;
+  } else if (row == 1) {
+    int seen = (int)((SB_W - 48) / EP_W), last = D.neps > seen ? D.neps - seen : 0,
+        first = (int)(-D.epsX.to / EP_W + 0.5f) + dir;
+    if (first < 0 || (dir > 0 && first > last))
+      return;
+    ptr_off();
+    tween_to(&D.epsX, -(float)first * EP_W, 0.26f, EASE_OUT);
+    if (D.zone == 2 && (D.epIdx < first || D.epIdx > first + seen - 1)) { /* the focus stays in view */
+      D.epIdx = D.epIdx < first ? first : first + seen - 1;
+      ep_ring();
+    }
+  }
+}
+#endif
 static float bx_of(int i, int rtl, float lx) {
   return rtl ? lx - D.btn[i].x.v - BD : lx + D.btn[i].x.v;
 }
@@ -2481,6 +2533,7 @@ static void draw(void) {
     gfx_opacity_push(1 - PK);
     gfx_offset_push(0, -220 * PK);
   } /* the reviews rising: the page goes up and away, its buttons stay */
+  SW.sTop = SW.sBot = SW.eTop = SW.eBot = 0;
   int pageHits = hit_count(); /* (what the page under the reviews registers is dropped once they rise: only the panel
                                  and the buttons at the top are clicked) */
   /* the cover: nothing in its place while it loads, then it fades in (one already in memory is simply there) */
@@ -2708,7 +2761,24 @@ static void draw(void) {
       float c = xs[D.seasonIdx] + ws[D.seasonIdx] / 2 - vw / 2;
       want = c < 0 ? 0 : c > tot - vw ? tot - vw : c;
     }
+    if (SW.own != D.seasonIdx + 1)
+      SW.own = 0;
+    SW.max = tot - vw;
+    if (SW.own)
+      want = clampf(SW.off, 0, fmaxf(0, SW.max));
     qt_to(&D.seasonsX, roundf(want), 0.24f);
+    if (PK <= 0.001f) {
+      extern void gfx_xform_point(float *x, float *y);
+      float zx = 0, sb = sy + sh, et = sy + sgap + 12, eb = et + 331 + 18 + text_line_height(31);
+      SW.sTop = sy;
+      gfx_xform_point(&zx, &SW.sTop);
+      gfx_xform_point(&zx, &sb);
+      gfx_xform_point(&zx, &et);
+      gfx_xform_point(&zx, &eb);
+      SW.sBot = sb;
+      SW.eTop = et;
+      SW.eBot = eb;
+    }
     gfx_clip_push(rtl ? X1 - vw : X0, sy, vw, sh);
     gfx_offset_push(nudge_x(&D.nudge) * (D.zone == 1), nudge_y(&D.nudge) * (D.zone == 1));
     /* the highlight: it appears in place as the row takes the focus, then glides (and widens) from pill to pill */
