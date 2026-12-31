@@ -1478,6 +1478,10 @@ static double ended_early(void) {
   snprintf(earlyEnd.url, sizeof earlyEnd.url, "%s", P.st.url);
   return at;
 }
+/* a phone's video sent without a title id: they all share one, so a place kept for it would be the next one's */
+static int no_title(void) {
+  return !strcmp(P.id, PLAYER_NO_TITLE);
+}
 /* an end with nothing played before it: a file the player could not read (mpv says "end" of an MP4 with its index last
  * on a server that cannot begin in the middle). It fails like any other: it is not an episode watched to its end */
 #define UNPLAYED_MIN_SEC 10
@@ -1501,7 +1505,7 @@ static void unplayed(void) {
 }
 static void save_progress(int push) {
   double d = dur();
-  if (!P.id[0] || P.isTrailer || live_channel() || air_open() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
+  if (!P.id[0] || no_title() || P.isTrailer || live_channel() || air_open() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
   if (P.loadAt > 0)
     return; /* the place asked isn't confirmed yet: the saved one stays */
@@ -1542,7 +1546,8 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
   lib_set_ep_watched(l, vid, season, episode); /* (no list, or an old one without it) */
 }
 static void mark_watched(int completed) {
-  if (P.isTrailer || P.marked || live_channel() || air_open() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
+  if (P.isTrailer || no_title() || P.marked || live_channel() || air_open() || getenv("SB_PLAY_NOSAVE") ||
+      clip_suspect())
     return;
   P.marked = 1;
   if (completed && (episodic() || !strcmp(P.type, "movie")))
@@ -1605,6 +1610,8 @@ static double resume_sec(int *fromLib) {
     return 0;
   if (P.startAt != 0)
     return resume_sane(P.startAt) ? P.startAt : 0;
+  if (no_title())
+    return 0; /* (one kept by an older version is not this video's) */
   double sec = lib_place(P.id, P.vid);
   *fromLib = sec > 0;
   return sec;

@@ -18,7 +18,7 @@ typedef struct {
   const char *url, *title, *type, *id; /* type "movie" / "series" ("" when not sent), id "tt..." ("" when not sent) */
   const char *poster, *background, *logo; /* the title's pictures as the phone has them ("" when not sent) */
   double pos;
-  int season, episode;
+  int season, episode; /* season 0: the specials, -1 when not sent; episode 0 when not sent */
   const CastSub *subs;
   int nsubs;
 } CastPlay;
