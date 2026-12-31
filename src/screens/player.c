@@ -7,6 +7,7 @@
 #include "core/loadwatch.h"
 #include "core/noticeclip.h"
 #include "core/creditprompt.h"
+#include "core/growlen.h"
 #include "core/livewin.h"
 #include "core/postcredits.h"
 #include "core/subedge.h"
@@ -408,6 +409,7 @@ static struct {
   /* a live channel (live_tv): what can be watched of it now, the tries after a stop and when the next one is, the last
      place seen and when it last moved (some players give a channel none), how long it has played since; paused when it
      stopped: paused again once it is back; the programme on now; what the buttons were made for */
+  GrowLen gl; /* whether the length is known */
   AirWatch aw;
   int air; /* a live stream of another type than a channel: 1 it is one, -1 it is a recording, 0 not known (yet) */
   LiveWin lw;
@@ -737,6 +739,7 @@ static int says_length(void) {
 static void audio_langs(char *out, size_t cap);
 #endif
 static void pl_buffer(void) {
+  memset(&P.gl, 0, sizeof P.gl);
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
 #if SB_MPV
   video_has_end(!P.isHls && !live_channel() && says_length() &&
@@ -1437,7 +1440,7 @@ static int resume_sane(double sec) { /* a second a film can be at */
 /* An end the player reports far from the length: the connection dropped for longer than the player holds and it took
  * what it had for the whole file (mpv gives up reconnecting and says "end of file"). That is no title watched to its
  * end: the same stream is asked again at the place reached. A second end within EARLY_END_SAME_SEC of it is believed (a
- * file that is shorter than it says). 0: the end is real.
+ * file that is shorter than it says), but not of a film that is still being converted: -1. 0: the end is real.
  * Where the player tells a lost server from an end (video_cut_off) there is nothing to guess: it holds near the end and
  * after a jump too, and a second one at the same place is a stream that fails (-1), not a title watched. */
 #define EARLY_END_LEFT_SEC 60
@@ -1456,8 +1459,18 @@ static int had_played(void) {
          (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
           !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
 }
+/* the length to hold an end against. Of a film that is converted while it is sent the player knows only what came, so
+ * its end is always "at 100 %", also when the server stopped: two thirds of the title's own running time then (half of
+ * the series' for an episode with none: they differ more) */
+static double length_due(void) {
+  double d = dur();
+  if (!P.isHls && growlen_known(&P.gl) > 0)
+    return d;
+  int own = meta_runtime_min();
+  return fmax(d, own ? own * 40.0 : best_runtime(P.meta) * 30.0);
+}
 static double ended_early(void) {
-  double d = dur(), at = fmax(video_time(), P.lastPos), cutAt;
+  double d = length_due(), at = fmax(video_time(), P.lastPos), cutAt;
   int off = video_cut_off(&cutAt);
   if (off)
     at = cutAt;
@@ -1470,7 +1483,7 @@ static double ended_early(void) {
     if (at < d / 2) /* (a TV's player cannot say why it stopped: this far from the end it is no file that is shorter) */
       return -1;
 #endif
-    return off ? -1 : 0;
+    return off || (d > dur() && growlen_known(&P.gl) <= 0) ? -1 : 0;
   }
   snprintf(earlyEnd.id, sizeof earlyEnd.id, "%s", P.id);
   snprintf(earlyEnd.vid, sizeof earlyEnd.vid, "%s", P.vid);
@@ -1514,6 +1527,11 @@ static void save_progress(int push) {
   double at = P.r81.on ? video_reported_time() : video_time();
   if (P.r81.on && !(at >= 0))
     return; /* (buffering: no clock this moment) */
+  if (!P.ended && growlen_known(&P.gl) <= 0) {
+    if (!P.gl.grows)
+      return; /* (not known yet: "2 s of 2 s" would be a film seen to its end) */
+    d = growlen_guess(at, meta_runtime_min());
+  }
   if (P.downloadKey) /* (the file's own place too: the library keeps one episode of a show) */
     downloads_save_position(P.downloadKey, at >= d - 30 ? 0 : at);
   Item it = lib_item();
@@ -4585,6 +4603,23 @@ static void sk_tick(void) {
   if (!P.sk.sent && ((P.sk.quickAt && n >= P.sk.quickAt) || n >= P.sk.endAt))
     sk_finish();
 }
+/* the length they were held against is only as far as the film had been read (core/growlen.h): asked again without it,
+   as credits "a minute before the end" would lie in the middle, and named ones were dropped as past the end */
+static void skips_again(void) {
+  memset(&P.sk, 0, sizeof P.sk);
+  memset(&P.intro, 0, sizeof P.intro);
+  memset(&P.recap, 0, sizeof P.recap);
+  memset(&P.outro, 0, sizeof P.outro);
+  memset(&P.scenes, 0, sizeof P.scenes);
+  P.creditsAt = -1;
+  P.skipsAsked = P.skipsOk = 0;
+}
+static void length_tick(double dt) {
+  int grew = P.gl.grows;
+  growlen_tick(&P.gl, dur(), dt);
+  if (P.gl.grows && !grew && P.skipsAsked && P.sk.d)
+    skips_again();
+}
 static void load_skips(void) {
   if (P.isTrailer || P.downloadKey || P.skipsAsked || !P.id[0] || live_channel())
     return;
@@ -4613,7 +4648,7 @@ static void load_skips(void) {
   P.sk.tok = ++skTok & 0x3fffffff;
   if (!P.sk.tok)
     P.sk.tok = ++skTok;
-  P.sk.d = (int)(dur() + 0.5);
+  P.sk.d = P.gl.grows ? 0 : (int)(dur() + 0.5); /* (0: nobody knows how long it is) */
   P.sk.endAt = now_() + 14;
   P.sk.pending = 1; /* 1 = still adding jobs */
   /* 0. the file's own chapters, when a reader is there */
@@ -5210,10 +5245,11 @@ static void check_prompt(void) {
   else if (in_seg(P.recap.has, P.recap.s, P.recap.e, t, 2) && !P.dismissed[2])
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim) && !live_channel()) {
-    int due = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
+    double due_d = growlen_known(&P.gl) > 0 ? d : 0; /* (without a length only credits a source names are known) */
+    int due = credit_prompt_due(due_d, t, P.next.has, P.outro.has, P.outro.s);
     /* (credits marked in the last seconds are waited for: the next episode is not to begin before them) */
-    int late = P.outro.has && t < P.outro.s ? 0 : credit_prompt_due(d, t, 1, 0, 0);
-    int card = P.next.has ? pc_card(&P.scenes, P.outro.has, P.outro.e, d, t, due, late)
+    int late = P.outro.has && t < P.outro.s ? 0 : credit_prompt_due(due_d, t, 1, 0, 0);
+    int card = P.next.has ? pc_card(&P.scenes, P.outro.has, P.outro.e, due_d, t, due, late)
                           : 2 * due; /* (something similar starts nothing by itself) */
     if (card || P.askEnd) {
       want = 3;
@@ -10448,6 +10484,8 @@ void player_tick(float dt) {
     try_resume(); /* (still waiting for the clip check: tried again) */
     say_resume();
   }
+  if (P.live && !live_tv())
+    length_tick(vs == VID_PLAYING ? dt : 0);
   if (P.live && !P.skipsAsked && dur() > 0)
     load_skips(); /* once the length is known: segments are checked against it */
   if (P.live) {
@@ -10509,7 +10547,7 @@ void player_tick(float dt) {
     }
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
       save_progress(0);
-      if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
+      if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure() && growlen_known(&P.gl) > 0)
         mark_watched(1);
     }
     if (vs == VID_PLAYING)
