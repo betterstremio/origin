@@ -63,6 +63,24 @@ int main(void) {
   assert(!find_forced_sub(forced, 1, "eng"));
   assert(!find_forced_sub(forced, 4, "und") && !find_forced_sub(forced, 4, "") && !find_forced_sub(forced, 4, NULL));
   assert(!find_forced_sub(forced, 4, "fre"));
+  /* a track of signs with no flag, next to the whole dialogue */
+  VidTrack es[] = { { .lang = "spa" }, { .lang = "spa" }, { .lang = "eng" }, { .lang = "spa", .name = "Comentario" } };
+  assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, 0) == 1);
+  assert(fuller_sub(es, (int[]){ 2842, 14, 3000, 9000 }, 4, 0) == -1);
+  assert(fuller_sub(es, (int[]){ 900, 1100, 3000, 9000 }, 4, 0) == -1); /* (with and without the sounds) */
+  assert(fuller_sub(es, (int[]){ 14, 60, 3000, -1 }, 4, 0) == -1); /* (a short: too few to tell) */
+  assert(fuller_sub(es, (int[]){ -1, 2842, 3000, 9000 }, 4, 0) == -1);
+  assert(fuller_sub(es, (int[]){ 14, -1, 3000, -1 }, 4, 0) == -1);
+  assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, -1) == -1);
+  assert(fuller_sub(es, (int[]){ 380, 4200, 3000, 9000 }, 4, 0) == -1); /* (380 lines are a dialogue) */
+  static const char *const other[] = { "Signs & Songs", "Karaoke", "Kommentar", "Spanish [Forced]" };
+  for (size_t i = 0; i < sizeof other / sizeof *other; i++) {
+    snprintf(es[1].name, sizeof es[1].name, "%s", other[i]);
+    assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, 0) == -1);
+  }
+  es[1].name[0] = 0;
+  es[1].forced = 1;
+  assert(fuller_sub(es, (int[]){ 14, 2842, 3000, 9000 }, 4, 0) == -1);
   /* what only a name says: the signs and songs, a commentary or a forced track after the whole one, wherever it is */
   VidTrack named[] = { { .lang = "eng", .name = "Signs & Songs" },
                        { .lang = "eng", .name = "Commentary by the director" },

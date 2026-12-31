@@ -3005,6 +3005,18 @@ int mkv_first_read(MkvSession *s, long long *size, int *status) {
 const char *mkv_error(MkvSession *s) {
   return s ? s->err : "none";
 }
+int mkv_sub_lines_n(MkvSession *s, int n) {
+  if (!s)
+    return -1;
+  int total = -1;
+  lock(s);
+  if (s->state == MKV_HARVESTING)
+    for (int k = 0; k < s->nts; k++)
+      if (s->ts[k].tr->n == n)
+        total = s->ts[k].scan ? -1 : s->ts[k].total;
+  unlock(s);
+  return total;
+}
 int mkv_tracks(MkvSession *s, MkvTrack *out, int max) {
   if (!s)
     return 0;

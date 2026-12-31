@@ -43,6 +43,8 @@ const char *mkv_error(MkvSession *s);
 int mkv_first_read(MkvSession *s, long long *size, int *status);
 int mkv_listed(MkvSession *s); /* 1 once the file's tracks are read (they can be listed and chosen) */
 int mkv_tracks(MkvSession *s, MkvTrack *out, int max);
+int mkv_sub_lines_n(MkvSession *s, int n); /* how many lines track n has in the whole film, as the file's index counts
+                                              them; -1 not known (the index not read yet, or without this track) */
 int mkv_audio_tracks(MkvSession *s, MkvAudio *out,
                      int max); /* once listed: codec (A_DTS, A_AC3...), language, channels */
 int mkv_video_codec(MkvSession *s, char *out, int cap);

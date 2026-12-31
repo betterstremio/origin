@@ -625,6 +625,7 @@ static struct {
   int nEmb;
   int subAutoReady;
   enum { SUB_SEARCH, SUB_INTERIM, SUB_AUTO_PICKED, SUB_MANUAL } subMode;
+  int pickedEmb; /* the file's track the app chose by its language, + 1: its lines are still to be counted */
   int forcedOn; /* the file's forced track the app put on for the sound playing, + 1 */
   unsigned subReq;
   unsigned trSubTok;
@@ -2508,6 +2509,30 @@ static void forced_follow(void) {
   fprintf(stderr, "[subs] forced: the sound is %s now\n", audio);
   refresh_tray(4);
 }
+/* the track the app chose by its language has only a few lines: the one with the whole dialogue, once the file's index
+   has counted them. Not one the viewer chose, now or for this series */
+static void thin_sub_check(void) {
+  char on[16];
+  snprintf(on, sizeof on, "emb:%d", P.pickedEmb - 1);
+  if (!P.pickedEmb || !mkv || mkv_state(mkv) == MKV_STARTING)
+    return;
+  VidTrack emb[EMB_MAX];
+  int cur = -1, n = emb_usable(emb), lines[EMB_MAX];
+  for (int i = 0; i < n; i++) {
+    lines[i] = mkv_sub_lines_n(mkv, emb[i].idx);
+    if (emb[i].idx == P.pickedEmb - 1)
+      cur = i;
+  }
+  P.pickedEmb = 0;
+  if (!P.mkvTracksOk || strcmp(P.curSub, on) || (P.subMode != SUB_AUTO_PICKED && P.subMode != SUB_INTERIM))
+    return;
+  int to = fuller_sub(emb, lines, n, cur);
+  if (to < 0)
+    return;
+  fprintf(stderr, "[subs] auto: embedded #%d has only %d lines, #%d has %d\n", emb[cur].idx, lines[cur],
+          emb[to].idx, lines[to]);
+  set_emb_sub(emb[to].idx, P.subMode);
+}
 /* the automatic choice in one language: 1 when it decides (a track chosen, or one that may still come), 0 when nothing
    has the language */
 static int auto_sub_in(const char *want) {
@@ -2521,6 +2546,7 @@ static int auto_sub_in(const char *want) {
     const VidTrack *track = file_first_track(emb, nEmb, want);
     if (track) {
       set_emb_sub(track->idx, SUB_AUTO_PICKED);
+      P.pickedEmb = track->idx + 1;
       return 1;
     }
     if (wait_for_embedded_sub(!P.embMayGrow) || P.subMode == SUB_INTERIM)
@@ -2541,6 +2567,7 @@ static int auto_sub_in(const char *want) {
         fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
                 interim ? "waiting for preferred add-on" : "in file", track->lang);
         set_emb_sub(track->idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
+        P.pickedEmb = track->idx + 1;
         return 1;
       }
       if (wait_for_embedded_sub(P.embKnown))
@@ -10208,6 +10235,7 @@ void player_tick(float dt) {
     vs = video_state();
     if (!P.isTrailer && (!P.embKnown || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
       load_emb_tracks(); /* until the file's list settles (the TV's own list may come late) */
+    thin_sub_check();
     if (P.isP2p) {
       /* the seconds it holds, for the P2P pace: unknown while a seek settles (webOS keeps the old buffered end until its
          next report) and on Tizen (its buffered end is a whole percent of the film: 72 s a step in a 2 h film) */
