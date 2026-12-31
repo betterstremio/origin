@@ -2,7 +2,7 @@
    display mode, and the sets differ. On one webOS 4.4 set the mode is 1280x720: a rectangle in 1920x1080 units falls
    outside it and the picture blanks while the sound plays. An OLED55C9 (webOS 4.10) and a 50UK6510 (webOS 4.4 too, so
    the release can't tell) read 1920x1080: a rectangle scaled to 1280x720 draws the film at two thirds in the
-   upper-left corner. Kept apart from video_webos.c so tests/webos-load can build it on a desktop. */
+   upper-left corner. Kept apart from video_webos.c so tests/webos-plane can build it on a desktop. */
 #ifndef SB_WEBOS_PLANESPACE_H
 #define SB_WEBOS_PLANESPACE_H
 #include <stdio.h>

@@ -25,7 +25,6 @@
 #include "core/logurl.h"
 #include "platform/plat.h"
 #include "loadjson.h"
-#include "planespace.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -37,6 +36,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
+#include "planespace.h"
 
 #ifndef SB_APP_ID
 #define SB_APP_ID "io.github.betterstremio.origin"
