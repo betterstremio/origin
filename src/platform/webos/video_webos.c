@@ -22,6 +22,7 @@
    - the TV's screen saver does not count the GL-composed video as video: its request is answered
      "no" while a film plays. */
 #include "core/hproxy.h"
+#include "core/clock.h"
 #include "core/video.h"
 #include "core/logurl.h"
 #include "platform/plat.h"
@@ -668,7 +669,7 @@ static double lastCT = -1, holdAt;
 static void hold_on(void) {
   hold = 1;
   lastCT = -1;
-  holdAt = SDL_GetTicks() / 1000.0;
+  holdAt = clock_now();
 }
 static double pos_now(void);
 static volatile int urlConv; /* the load's address is the local converter's (set by start_load) */
@@ -780,7 +781,7 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
       S.st = VID_BUFFERING;
     if (!hold) {
       S.pos = pos_now();
-      posAt = SDL_GetTicks() / 1000.0;
+      posAt = clock_now();
       hold_on();
     }
   }
@@ -792,7 +793,7 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
   }
   if (strstr(p, "\"playing\"")) {
     S.pos = pos_now();
-    posAt = SDL_GetTicks() / 1000.0;
+    posAt = clock_now();
     S.playing = 1;
     S.live = 1;
     S.st = VID_PLAYING;
@@ -801,7 +802,7 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
   } /* the plane's rectangle again with the stream running */
   if (strstr(p, "\"paused\"")) {
     S.pos = pos_now();
-    posAt = SDL_GetTicks() / 1000.0;
+    posAt = clock_now();
     S.playing = 0;
     if (S.pausedByUs)
       S.st = VID_PAUSED;
@@ -853,7 +854,7 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
       lastCT = v;
       S.clockSeen = 1;
       S.pos = v;
-      posAt = SDL_GetTicks() / 1000.0;
+      posAt = clock_now();
     }
   }
   {
@@ -1419,7 +1420,7 @@ void video_seek(double sec) {
     sec = 0;
   pthread_mutex_lock(&mu);
   S.pos = sec;
-  posAt = SDL_GetTicks() / 1000.0;
+  posAt = clock_now();
   hold_on();
   pthread_mutex_unlock(&mu);
   seekTarget = sec;
@@ -1465,13 +1466,13 @@ static void seek_now(double sec) {
    while buffering and from a seek until the picture moves again (a set that reports rarely: let go after 10 s of play)
  */
 static double pos_now(void) {
-  if (hold && S.st == VID_PLAYING && seekTarget < 0 && !seekWait && SDL_GetTicks() / 1000.0 - holdAt > 10) {
+  if (hold && S.st == VID_PLAYING && seekTarget < 0 && !seekWait && clock_now() - holdAt > 10) {
     hold = 0;
-    posAt = SDL_GetTicks() / 1000.0;
+    posAt = clock_now();
   }
   double p = S.pos;
   if (S.playing && !hold && posAt > 0) {
-    p += SDL_GetTicks() / 1000.0 - posAt;
+    p += clock_now() - posAt;
     if (S.dur > 0 && p > S.dur)
       p = S.dur;
   }

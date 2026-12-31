@@ -1,5 +1,6 @@
 #include "core/touch.h"
 #include "core/app.h"
+#include "core/clock.h"
 #include "core/form.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
@@ -184,7 +185,7 @@ static struct {
   int ns; /* recent positions along the dragged axis, and when */
 } F;
 static double now_s(void) {
-  return SDL_GetTicks() / 1000.0;
+  return clock_now();
 }
 static void sample(float p) {
   if (F.ns == NS) {

@@ -122,6 +122,8 @@ int app_revealing(void);
 /* frame */
 float app_dt(void);
 double app_now(void); /* seconds, monotonic */
+float app_wave_t(void); /* the same for what turns or breathes, starting again every hour: a float keeps no fractions of
+                           a second once the app has run for days */
 unsigned app_frame(void);
 void app_touch(void); /* a key arrived: idle timers restart */
 void app_glow_kick(void);

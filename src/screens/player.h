@@ -37,6 +37,7 @@ void player_pip_draw(void);
 #endif
 void player_desk_text(const char *utf8); /* a desktop's keyboard over the film: F, M, + and -, [ and ] */
 int player_away(void); /* pause a stream for lifecycle away; one that was up is never resumed */
+void player_library_came(void); /* a sync changed the library: a film just begun may have a newer place there */
 void player_back(void); /* in front again: a stream still loading when the app left goes on loading */
 void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
 #if SB_BG_AUDIO

@@ -4,6 +4,7 @@
 #include "core/bgtrailer.h"
 #include "core/trailer.h"
 #include "core/best.h"
+#include "core/clock.h"
 #include "core/keys.h"
 #include "core/store.h"
 #include "core/miniwin.h"
@@ -141,6 +142,9 @@ static int quitting;
 
 float app_dt(void) {
   return DT;
+}
+float app_wave_t(void) {
+  return (float)fmod(NOW, 3600);
 }
 double app_now(void) {
   return NOW;
@@ -661,7 +665,7 @@ static void toast_draw(void) {
     float ix = rtl ? cx + 6 - 26 : cx - 6, iy = y + h / 2 - 13;
     if (toastKind == TK_WORK) { /* a faint ring whose top quarter turns */
       gfx_ring(ix, iy, 26, 26, 13, 3, WHITE_A(41));
-      float a0 = fmodf((float)NOW / 0.8f, 1) * 360;
+      float a0 = fmodf(app_wave_t() / 0.8f, 1) * 360;
       for (int k = 0; k <= 12; k++) {
         float an = (a0 + k * 7.5f - 45) * (float)M_PI / 180;
         gfx_circle(ix + 13 + 11.5f * sinf(an), iy + 13 - 11.5f * cosf(an), 1.5f, ACC3);
@@ -2968,7 +2972,7 @@ void app_init(void) {
   vig_tex(0);
   vig_tex(1); /* both shadings made at start: the first title page would make its own mid-zoom */
   topNav.want = -1;
-  NOW = SDL_GetTicks() / 1000.0;
+  NOW = clock_now();
   lastIn = NOW;
   lastNav = NOW;
   bgMode = 0;
@@ -3047,7 +3051,7 @@ void app_away_tick(void) {
   }
   if (app_away()) {
     if (awaySound) {
-      NOW = SDL_GetTicks() / 1000.0; /* (app_tick does not run while away: the saves every 10 s are timed by this) */
+      NOW = clock_now(); /* (app_tick does not run while away: the saves every 10 s are timed by this) */
       player_away_save(0);
 #if SB_PIP
       player_pip_tick();
@@ -3072,7 +3076,7 @@ void app_away_tick(void) {
 #if SB_WINDOWED
     fprintf(stderr, "[life] back: one redraw on return\n");
 #else
-    NOW = SDL_GetTicks() / 1000.0; /* (app_tick did not run while away) */
+    NOW = clock_now(); /* (app_tick did not run while away) */
     player_back();
     fprintf(stderr, "[life] back: one redraw on return; playback stays paused until Play\n");
 #endif
@@ -3132,7 +3136,7 @@ static void tick_regular_input_and_page(float dt) {
 }
 void app_tick(float dt) {
   DT = dt;
-  NOW = SDL_GetTicks() / 1000.0;
+  NOW = clock_now();
   FRAME++;
   /* Kids mode has its own browser, but the services below (stream choice, sync, recommendations, previews, the player)
      run as ever: the player and the tabs wait on them */

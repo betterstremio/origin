@@ -2263,7 +2263,7 @@ static void film_hint(void) {
     snprintf(tx, sizeof tx, "%s", T("Reviews"));
     text_upper(tx, sizeof tx);
   }
-  float t = (float)app_now(), b = 0.5f - 0.5f * cosf(t * 6.2832f / 1.6f), cx = SB_W / 2, y = SB_H - 112 + 10 * (1 - a);
+  float t = app_wave_t(), b = 0.5f - 0.5f * cosf(t * 6.2832f / 1.6f), cx = SB_W / 2, y = SB_H - 112 + 10 * (1 - a);
   gfx_opacity_push(a);
   gfx_rrect_v(0, SB_H - 220, SB_W, 220, 0, BLACK_A(0), BLACK_A(150)); /* the foot darkened a little, for the words */
   text_draw(tx, cx, y, 20, 700, WHITE_A(225), 3.2f, 0, ALIGN_CENTER);

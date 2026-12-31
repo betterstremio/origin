@@ -1,6 +1,7 @@
 #include "core/videos.h"
 #include "core/a11y.h"
 #include "core/saved_collections.h"
+#include "core/sync.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
 #include "core/fillstat.h"
@@ -1199,6 +1200,14 @@ static unsigned heroCatGen;
 static void hero_stale(void) {
   boards[0].recsVer = recs_version() - 1; /* (it is not the version now: the next tick makes Home again) */
 }
+/* Home stays open for days on a TV or a computer: its catalogues are asked again half a day after the last time (as
+   long as a kept copy of one is good for: core/stremio.c), when Home is next shown */
+#define HOME_OLD_S 43200
+static double homeAskedAt; /* time(): it goes on while a computer sleeps */
+int board_home_old(void) {
+  return homeAskedAt > 0 && fabs((double)time(NULL) - homeAskedAt) >= HOME_OLD_S &&
+         sync_library_awaited() < 0; /* (just back, with no answer from the network yet: a moment later) */
+}
 static void on_hero_cat(ItemList *l, int cached, void *ud) {
   (void)cached;
   if ((unsigned)(uintptr_t)ud != heroCatGen) { /* (another catalogue was chosen since) */
@@ -1569,6 +1578,11 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
   if (b->other) {
     board_empty(b);
     keep = 0;
+  }
+  if (b->kind == 0 && (homeAskedAt <= 0 || board_home_old())) {
+    homeAskedAt = (double)time(NULL);
+    if (heroCatState == 2)
+      heroCatState = 0; /* (the hero's catalogue too: its kept copy answers at once) */
   }
   int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->autoRow ? 0 : b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
@@ -2702,8 +2716,9 @@ static void board_enter_k(Board *b) {
     b->tabReadyAt = app_now();
   if (b->libVer != lib_version())
     live_fav_sync(b);
-  int fresh =
-          !b->built || (b->kind == 0 && (b->libVer != lib_version() || b->recsVer != recs_version())) || kind_stale(b),
+  int fresh = !b->built ||
+              (b->kind == 0 && (b->libVer != lib_version() || b->recsVer != recs_version() || board_home_old())) ||
+              kind_stale(b),
       keep = b->n > 0;
   if (fresh) {
     b->built = 1;
@@ -5282,8 +5297,9 @@ void board_ph_enter(int kind) {
   }
   if (b == &boards[B_ANIME] && b->built)
     anime_page_open();
-  int fresh =
-      !b->built || (b->kind == 0 && (b->libVer != lib_version() || b->recsVer != recs_version())) || kind_stale(b);
+  int fresh = !b->built ||
+              (b->kind == 0 && (b->libVer != lib_version() || b->recsVer != recs_version() || board_home_old())) ||
+              kind_stale(b);
   if (fresh) {
     b->built = 1;
     b->libVer = lib_version();

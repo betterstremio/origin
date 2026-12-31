@@ -5020,7 +5020,7 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
       gfx_circle(cx + cosf(an) * r, cy + sinf(an) * r, 2.6f, ac);
     }
     {
-      float an = -1.5708f + ke * 6.2832f, pu = 0.5f + 0.5f * sinf((float)app_now() * 7);
+      float an = -1.5708f + ke * 6.2832f, pu = 0.5f + 0.5f * sinf(app_wave_t() * 7);
       gfx_circle(cx + cosf(an) * r, cy + sinf(an) * r, 4.5f + 1.5f * pu, ac);
     } /* its head, breathing */
     float ux = rtl ? cx + r + 18 : cx - r - 18;

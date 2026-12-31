@@ -8,6 +8,7 @@
 #include "ui/sound.h"
 #include "core/store.h"
 #include "core/app.h"
+#include "core/clock.h"
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
 #include <stdlib.h>
@@ -133,7 +134,7 @@ static int run(void *u) {
   int loaded = 0;
   for (;;) {
     SDL_SemWaitTimeout(wake, SDL_AtomicGet(&quiet) && dev ? 30 : 1000);
-    double now = SDL_GetTicks() / 1000.0;
+    double now = clock_now();
     int w = SDL_AtomicSet(&want, 0) - 1;
     if (w >= 0 && !loaded) {
       load();

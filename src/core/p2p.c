@@ -1,6 +1,7 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "core/p2p.h"
+#include "core/clock.h"
 #include "core/sbengine.h"
 #include "core/store.h"
 #include "core/lanstream.h"
@@ -123,7 +124,7 @@ static struct {
 #define REST_S 300 /* a pause this long, and the film is left alone */
 #define REST_UP_BPS (16 * 1024) /* (requests and answers go in it too: none at all would drop the peers) */
 static double now_s(void) {
-  return SDL_GetTicks() / 1000.0;
+  return clock_now();
 }
 static double idle_limit(void) {
   const char *e = getenv("SB_P2PIDLE");

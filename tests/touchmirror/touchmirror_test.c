@@ -24,6 +24,9 @@ static Uint32 clock_ms;
 Uint32 SDL_GetTicks(void) {
   return clock_ms;
 }
+double clock_now(void) {
+  return clock_ms / 1000.0;
+}
 int form_touch(void) {
   return 1;
 }
