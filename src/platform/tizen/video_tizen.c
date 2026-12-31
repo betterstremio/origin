@@ -323,9 +323,23 @@ static void open_url(const char *u, int startMs) {
     start_player(u, startMs);
 }
 static void start_player(const char *u, int startMs) {
-  drop(); if (!q_idle()) { snprintf(deferUrl, sizeof deferUrl, "%s", u); deferMs = startMs; deferOn = 1; st = VID_LOADING; err[0] = 0; posSec = pendingSeekMs > 0 ? pendingSeekMs / 1000.0 : 0; durSec = 0; return; } deferOn = 0;
+  drop();
+  if (!q_idle()) {
+    snprintf(deferUrl, sizeof deferUrl, "%s", u);
+    deferMs = startMs;
+    deferOn = 1;
+    st = VID_LOADING;
+    err[0] = 0;
+    posSec = pendingSeekMs > 0 ? pendingSeekMs / 1000.0 : 0;
+    durSec = 0;
+    return;
+  }
+  deferOn = 0;
   tGen++; startWait = 0; audioUnsup = 0; evPrepared = evCompleted = evError = evSeekDone = 0; evBuffering = -1; prepared = 0; infoWait = 0; seeking = 0; liveShown = 0; err[0] = 0; setWin = 0;
-  posSec = pendingSeekMs > 0 ? pendingSeekMs / 1000.0 : 0; posAt = 0; durSec = 0; vW = vH = 0; /* (a jump asked before it started is kept) */
+  posSec = pendingSeekMs > 0 ? pendingSeekMs / 1000.0 : 0;
+  posAt = 0;
+  durSec = 0;
+  vW = vH = 0; /* (a jump asked before it started is kept) */
   if (!lib || !P.create) { st = VID_ERROR; snprintf(err, sizeof err, "no media player on this TV"); return; }
   /* (created here, the worker idle: nothing of ours ahead of these in the player service) */
   if (!start_worker()) {
@@ -474,7 +488,15 @@ void video_pump(void) {
        moment, served on this device */
     if (!viaApp && !timedBase[0] && !strncmp(curUrl, "https://", 8) && c != 0x2e && c != 0x2f && c != 0x23) {
       char u[4200];
-      if (hproxy_url(curUrl, NULL, NULL, u, sizeof u)) { viaApp = 1; double at = posSec; fprintf(stderr, "[video-tizen] error 0x%x on a secure stream: once more through the app's own connection\n", (unsigned)e); snprintf(curUrl, sizeof curUrl, "%s", u); open_url(curUrl, at > 1 ? (int)(at * 1000) : 0); return; }
+      if (hproxy_url(curUrl, NULL, NULL, u, sizeof u)) {
+        viaApp = 1;
+        double at = posSec;
+        fprintf(stderr, "[video-tizen] error 0x%x on a secure stream: once more through the app's own connection\n",
+                (unsigned)e);
+        snprintf(curUrl, sizeof curUrl, "%s", u);
+        open_url(curUrl, at > 1 ? (int)(at * 1000) : 0);
+        return;
+      }
     }
     st = VID_ERROR;
     /* in the words the player reads on webOS ("200": the sound this TV can't decode, "203": a picture or a format it can't) */

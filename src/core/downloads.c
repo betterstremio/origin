@@ -627,7 +627,7 @@ static int run_transfer(void *ud) {
   Transfer *t = ud;
   Response r = { .t = t, .length = -1, .total = -1 };
   resume_info(&r);
-  char headers[1024];
+  char headers[sizeof t->source.hdrs + 512]; /* (and the byte range) */
   request_headers(&r, headers, sizeof headers);
   int st = net_pipe_sync(t->source.url, headers, 0, response_header, response_data, &r, 30);
   if (r.file) {
