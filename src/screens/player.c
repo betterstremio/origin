@@ -1345,6 +1345,7 @@ static int over_at(double at) {
   double credits = pc_more(&P.scenes, P.outro.has, P.outro.e, dur(), at) ? -1 : P.creditsAt;
   return episode_over(episodic(), at, credits, sb_at_end(at, dur()));
 }
+static int placeKept; /* a place was saved since the title's page: in this episode, or in one it went on from */
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
@@ -1370,6 +1371,7 @@ static void save_progress(int push) {
     lib_set_progress(P.id, &it, P.vid, over ? 0 : at * 1000, d * 1000, push);
   }
   P.lastSave = now_();
+  placeKept = 1;
 }
 /* (also for a film another app played: Settings > Playback > Player) */
 static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps) {
@@ -8837,8 +8839,10 @@ static void finish_close(int toNext) { /* toNext: the page was opened again, on 
   P.open = 0;
   P.closing = 0;
   char played[sizeof P.id] = "";
-  if (!P.isTrailer && episodic() && !toNext)
+  if (!P.isTrailer && episodic() && !toNext && placeKept) /* (nothing played: the chosen episode stays) */
     snprintf(played, sizeof played, "%s", P.id);
+  if (!toNext)
+    placeKept = 0;
   if (P.meta)
     cJSON_Delete(P.meta);
   P.meta = NULL;

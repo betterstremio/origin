@@ -779,8 +779,10 @@ void detail_played(const char *id) {
   if (!vid)
     return;
   flush_season();
-  if (select_episode(vid, 0))
+  if (select_episode(vid, 0)) {
+    tween_set(&D.epsX, -(D.epIdx > 1 ? D.epIdx - 1 : 0) * EP_W); /* (paint moves the row only when it has the focus) */
     paint();
+  }
 }
 
 /* the library moved under the open page (another device through the account, a mark made in the list of sources): its
