@@ -5,6 +5,7 @@
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
 #include "core/loadwatch.h"
+#include "core/noticeclip.h"
 #include "core/creditprompt.h"
 #include "core/livewin.h"
 #include "core/postcredits.h"
@@ -1239,16 +1240,13 @@ static Item lib_item(void) {
   snprintf(it.logo, sizeof it.logo, "%s", P.logo);
   return it;
 }
-/* A remembered debrid link that has gone stale often plays a short notice clip ("link expired", 20 to 60 s) instead of
+/* A remembered debrid link that has gone stale often plays a notice clip ("link expired", 20 s to 2 minutes) instead of
  * the title, and so does many a dead web link. A link the addon reports as debrid (behaviorHints.cached) or any other
- * file from the web (not P2P, not HLS, whose length can still grow) of a film or a series that plays for less than
- * SHORT_CLIP_SEC is taken for such a clip when the film's or the episode's own runtime is known and is
- * SHORT_CLIP_MIN_RUNTIME_MIN or more (an episode with none of its own is not given the series'): with no runtime, or a
- * short one, the length played is believed (a real short film, short episodes). A clip is never saved as progress or as
- * "watched", and it does not start the next episode. So is a file of a few MB where the addon told of a whole film
- * (behaviorHints.videoSize): most lists give an episode no runtime. */
-#define SHORT_CLIP_SEC 90
-#define SHORT_CLIP_MIN_RUNTIME_MIN 10
+ * file from the web (not P2P, not HLS, whose length can still grow) of a film or a series is taken for such a clip by
+ * the rule in core/noticeclip.h, from the film's or the episode's own runtime (an episode with none of its own is not
+ * given the series'), the length kept from an earlier play of it, and the size the addon told of
+ * (behaviorHints.videoSize): most lists give an episode no runtime. With none of them the length played is believed. A
+ * clip is never saved as progress or as "watched", and it does not start the next episode. */
 static int runtime_of(const cJSON *o) {
   const cJSON *rt = o ? cJSON_GetObjectItemCaseSensitive(o, "runtime") : NULL;
   char b[64] = "";
@@ -1279,23 +1277,26 @@ static int web_file(void) {
 static int size_of_clip(void) {
   return web_file() && P.size > 0 && P.size < 50e6 && P.st.size > P.size * 10.0;
 }
+/* the length this very video had when it was played before, 0 when it was not */
+static double kept_length(void) {
+  const cJSON *st = js_obj(lib_get(P.id), "state");
+  return !strcmp(js_str(st, "video_id", ""), P.vid) ? js_num(st, "duration", 0) / 1000 : 0;
+}
 static int short_clip(void) {
   double d = dur();
-  if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer)
+  if (!(d > 0 && d < NC_LONG_SEC) || P.isTrailer)
     return 0;
-  if (size_of_clip())
-    return 1;
-  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
-    return 0; /* channels, trailers and the like can be that short */
-  return (debrid_link() || web_file()) && meta_runtime_min() >= SHORT_CLIP_MIN_RUNTIME_MIN;
+  int title = !strcmp(P.type, "movie") || !strcmp(P.type, "series"); /* channels and the like can be that short */
+  int from = title && (debrid_link() || web_file());
+  return nc_is(d, from ? meta_runtime_min() * 60.0 : 0, from ? kept_length() : 0, size_of_clip());
 }
+/* a short debrid play whose runtime has not arrived: it may be a notice clip (a longer one only for the moments the
+   runtime takes to come: a title that has none is believed then) */
 static int short_clip_undecided(void) {
   double d = dur();
-  if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer || P.meta)
+  if (!(d > 0 && d < NC_LONG_SEC) || P.isTrailer || P.meta || (strcmp(P.type, "movie") && strcmp(P.type, "series")))
     return 0;
-  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
-    return 0;
-  return debrid_link(); /* (a short debrid play whose runtime has not arrived: it may be a notice clip) */
+  return debrid_link() && (d < NC_SHORT_SEC || now_() - P.liveT0 < 20);
 }
 static int clip_suspect(void) {
   return short_clip() || short_clip_undecided();
@@ -1414,7 +1415,7 @@ static void try_resume(void) {
   if (P.didResume || P.isTrailer)
     return;
   double d = dur();
-  if (debrid_link() && (!isfinite(d) || d <= 0 || (d < SHORT_CLIP_SEC && !P.meta)) && now_() - P.liveT0 < 10)
+  if (debrid_link() && (!isfinite(d) || d <= 0 || (d < NC_LONG_SEC && !P.meta)) && now_() - P.liveT0 < 10)
     return; /* (the clip check can't decide yet: tried again on the next frame) */
   P.didResume = 1;
   if (short_clip())
