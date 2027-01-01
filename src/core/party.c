@@ -23,6 +23,7 @@
 #define OUTSIDE_TOGGLE_MS 1200
 #define SEEK_SETTLE_MS 2500
 #define CORRECTION_MS 500
+#define PAUSED_SEEKS 2 /* a paused film is put right this often: a player that lands beside the place will do so again */
 #define MAX_SEEK_LEAD_MS 3000
 #define BEHIND_STEP_MS 1000
 #define ENABLED_TTL_MS (10 * 60 * 1000)
@@ -102,6 +103,7 @@ struct Party {
   long long lastSeq;
   char lastSeqMember[PARTY_ID];
   long long lastSeek, lastCorrection, bufferingSince, mismatchSince, seekLead;
+  int pausedSeeks; /* how often it was put right in this pause */
   long long hostGoneAt; /* since when the host of a host-only room is not on the channel (0: it is) */
   int alone, awayTold; /* this device goes on by itself while the host is away; the viewer was told it can */
   long long userSeekAt, userSeek; /* a seek made by hand here, told to the others at userSeekAt (0: none) */
@@ -788,6 +790,7 @@ static void start_session(Party *p, const PartySnapshot *s, long long sentAt) {
   p->haveSeq = 0;
   p->hostGoneAt = p->alone = p->awayTold = 0;
   p->lastSeek = p->lastCorrection = p->bufferingSince = p->mismatchSince = p->seekLead = p->userSeekAt = 0;
+  p->pausedSeeks = 0;
   p->haveReported = 0;
   p->prevKey[0] = 0;
   p->refreshing = p->refreshAgain = p->nAnnounce = p->rejoining = p->hint = p->endHint = p->tries = 0;
@@ -1180,6 +1183,7 @@ static void sync_tick(Party *p, long long now) {
   if (!p->haveSeq || p->lastSeq != pb->seq || strcmp(p->lastSeqMember, pb->memberId)) {
     int forced = !p->haveSeq;
     p->haveSeq = 1;
+    p->pausedSeeks = 0;
     p->lastSeq = pb->seq;
     snprintf(p->lastSeqMember, sizeof p->lastSeqMember, "%s", pb->memberId);
     if (forced || (L.playing == pb->paused))
@@ -1249,6 +1253,8 @@ static void sync_tick(Party *p, long long now) {
   switch (fix) {
   case PC_SEEK: {
     clear_nudge(p);
+    if (pb->paused && p->pausedSeeks++ >= PAUSED_SEEKS)
+      break;
     double target = pb->paused ? value : value + (double)p->seekLead;
     if (durMs > 0 && target > (double)durMs)
       target = (double)durMs;
@@ -1361,6 +1367,7 @@ void party_tick(Party *p) {
     if (p->hasPb && can_control(p)) {
       publish(p, p->pb.paused, p->userSeek, p->pb.rate, p->pb.waiting);
       p->haveSeq = 1; /* (the player is on its way there: nothing to take up) */
+      p->pausedSeeks = 0;
       p->lastSeq = p->pb.seq;
       snprintf(p->lastSeqMember, sizeof p->lastSeqMember, "%s", p->self);
       p->lastSeek = now;
