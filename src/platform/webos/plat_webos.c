@@ -4,6 +4,7 @@
 #include "platform/plat.h"
 #include "core/keys.h"
 #include "core/applog.h"
+#include "core/app.h"
 #include "cJSON.h"
 #include <SDL2/SDL_webOS.h>
 #include <stdio.h>
@@ -74,6 +75,73 @@ static int usable_dir(const char *d) {
   size_t k = strlen(skipped);
   snprintf(skipped + k, sizeof skipped - k, " %s (%s)", d, strerror(errno));
   return 0;
+}
+/* A launcher's link to the running app. LG's SDL subscribes to SAM's registerApp itself, and on a "relaunch" (the app
+   brought forward by a launch while it runs) it raises the window but drops the launch's parameters, so a Home+ card
+   picked while Origin was in the back opened nothing. So Origin subscribes itself, with the payload SDL uses, and tells
+   SDL to skip its own: a "relaunch" raises the window as SDL did and hands contentTarget on (app_link_launch), and a
+   "close" quits as SDL did, through the app's own quit. Only on webOS 6 and later (tried on a C1, webOS 6.5): on an
+   older TV an SDL that ignored the hint would register twice, so there a link comes with a cold start only. The
+   answers reach on_app_event from plat_luna_pump(), on the main thread, also while the app is in the back. */
+static SDL_Window *mainWin;
+static void *close_backstop(void *ud) {
+  (void)ud;
+  sleep(5);
+  fprintf(stderr, "[life] close: the quit took over 5 s, leaving now\n");
+  _exit(0);
+}
+static int regState; /* SAM's answer to our registerApp: 0 none yet, 1 taken, -1 refused */
+static unsigned long regSub;
+static void on_app_event(const char *payload, void *ud) {
+  (void)ud;
+  cJSON *j = payload ? cJSON_Parse(payload) : NULL;
+  const char *ev = j ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "event")) : NULL;
+  if (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(j, "returnValue"))) {
+    const char *e = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "errorText"));
+    fprintf(stderr, "[life] SAM refused registerApp%s%s%s\n", e ? " (" : "", e ? e : "",
+            regState > 0 ? "): relaunch and close are no longer handled" : e ? ")" : "");
+    regState = -1;
+  } else if (!regState)
+    regState = 1;
+  if (ev && !strcmp(ev, "relaunch")) {
+    fprintf(stderr, "[life] relaunched\n");
+    if (mainWin)
+      SDL_RaiseWindow(mainWin);
+    app_link_launch(payload);
+  } else if (ev && !strcmp(ev, "close")) {
+    fprintf(stderr, "[life] close asked by the system\n");
+    SDL_Event q;
+    SDL_zero(q);
+    q.type = SDL_QUIT;
+    SDL_PushEvent(&q);
+    pthread_t t;
+    if (!pthread_create(&t, NULL, close_backstop, NULL))
+      pthread_detach(t);
+  }
+  cJSON_Delete(j);
+}
+static void register_app(const char *appId, int webosMajor) {
+  if (webosMajor < 6 || !appId || !*appId || strspn(appId, "abcdefghijklmnopqrstuvwxyz0123456789.-_") != strlen(appId))
+    return;
+  char p[300];
+  snprintf(p, sizeof p, "{\"id\":\"%s\"}", appId);
+  regSub = plat_luna_subscribe("luna://com.webos.applicationManager/registerApp", p, on_app_event, NULL);
+  /* SDL's own is turned off only once SAM has taken ours: its first answer is waited for here, before SDL_Init
+     (a few ms on a C1; at most 1 s). Refused or silent: ours is dropped and SDL registers as it always did */
+  for (int ms = 0; regSub && !regState && ms < 1000; ms += 10) {
+    plat_luna_pump();
+    if (!regState)
+      usleep(10000);
+  }
+  int on = regSub && regState > 0;
+  if (on)
+    SDL_SetHint("SDL_HINT_WEBOS_REGISTER_APP", "1"); /* (LG's SDL then leaves registerApp to the app) */
+  else if (regSub) {
+    plat_luna_cancel(regSub);
+    regSub = 0;
+  }
+  fprintf(stderr, "[life] SAM registerApp: %s\n",
+          on ? "the app's own (launcher links on relaunch)" : regState < 0 ? "refused, left to SDL" : "left to SDL");
 }
 void plat_pre_init(const char *appId) {
   {
@@ -152,6 +220,7 @@ void plat_pre_init(const char *appId) {
     }
   }
   snprintf(devName, sizeof devName, "LG webOS %s", rel);
+  register_app(appId, atoi(rel));
 }
 /* Settings > Language "Auto": the TV's UI language, from its settings service, as the system apps read it. The call
    runs on a worker of its own, started with the window (plat_post_window), so it overlaps the rest of the start-up;
@@ -241,7 +310,7 @@ int plat_take_locale_change(void) {
   return pending;
 }
 void plat_post_window(SDL_Window *w) {
-  (void)w;
+  mainWin = w;
   foregroundSub = plat_luna_subscribe("luna://com.webos.applicationManager/getForegroundAppInfo",
                                       "{\"subscribe\":true}", on_foreground, NULL) != 0;
   fprintf(stderr, "[life] SAM foreground subscription: %s\n", foregroundSub ? "on" : "unavailable");

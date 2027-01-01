@@ -836,6 +836,10 @@ static void crash_stack(void) {
 int main(int argc, char **argv) {
   clock_gettime(CLOCK_MONOTONIC, &bootT0);
   scrollin_launch_params(argc, argv);
+#if SB_WEBOS
+  if (argc > 1)
+    app_link_launch(argv[1]); /* (a launcher's contentTarget) */
+#endif
   setlocale(LC_NUMERIC, "C");
 #ifdef SIGPIPE
   signal(

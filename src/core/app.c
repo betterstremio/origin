@@ -1,6 +1,7 @@
 #include "core/partyapp.h"
 #include "core/app.h"
 #include "core/downloads.h"
+#include "core/launchlink.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
 #include "core/trailer.h"
@@ -2012,12 +2013,26 @@ void app_open_external(const char *url, const char *name) {
 }
 static SDL_SpinLock linkLock;
 static char linkPending[512];
+static int linkPlay; /* the pending link came from a launcher: 1 plays on from Continue Watching, 2 from the start */
 void app_link(const char *url) {
   if (!url || strlen(url) >= sizeof linkPending)
     return;
   SDL_AtomicLock(&linkLock);
   snprintf(linkPending, sizeof linkPending, "%s", url);
+  linkPlay = 0;
   SDL_AtomicUnlock(&linkLock);
+}
+/* a launcher's link (core/launchlink.h): webOS at the start (main.c) and on a relaunch (plat_webos.c) */
+void app_link_launch(const char *json) {
+  char l[sizeof linkPending];
+  int fromStart;
+  if (!launch_link(json, l, sizeof l, &fromStart))
+    return;
+  SDL_AtomicLock(&linkLock);
+  snprintf(linkPending, sizeof linkPending, "%s", l);
+  linkPlay = fromStart ? 2 : 1;
+  SDL_AtomicUnlock(&linkLock);
+  fprintf(stderr, "[link] from a launcher%s\n", fromStart ? ", from the start" : "");
 }
 /* a link's title page, "stremio:///detail/<type>/<id>", into t and its id into id; 0: it names no title */
 static int link_title(const char *u, char *t, size_t cap, char *id, size_t idCap) {
@@ -2070,19 +2085,23 @@ void app_link_tick(void) {
   char u[512], t[300], id[200];
   SDL_AtomicLock(&linkLock);
   snprintf(u, sizeof u, "%s", linkPending);
+  int play = linkPlay;
   SDL_AtomicUnlock(&linkLock);
   if (!u[0])
     return;
   int ok =
       link_title(u, t, sizeof t, id, sizeof id) && !kids_active(); /* (a Kids profile opens none: its film goes on) */
   const char *vid = ok ? strchr(t + 18, '/') + 1 + strlen(id) : ""; /* "/<video id>" when the link names an episode */
-  if (ok && player_open() && !(player_is(id) && (!*vid || player_is_episode(vid + 1)))) {
+  /* (a launcher's "from the start" closes also the film it names) */
+  if (ok && player_open() && (play == 2 || !(player_is(id) && (!*vid || player_is_episode(vid + 1))))) {
     player_close(); /* a film left open closes for another title or episode, which opens once it has */
     return;
   }
   SDL_AtomicLock(&linkLock);
-  if (!strcmp(u, linkPending))
+  if (!strcmp(u, linkPending)) {
     linkPending[0] = 0;
+    linkPlay = 0;
+  }
   SDL_AtomicUnlock(&linkLock);
   fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
 #if SB_WINDOWED
@@ -2095,6 +2114,18 @@ void app_link_tick(void) {
     app_overlay->key(K_BACK); /* (what is open in it first, then it, then the one under it) */
   if (app_overlay && app_overlay->light)
     app_overlay = NULL; /* (a phone's sheet, still on its way out) */
+  /* a launcher's card plays as Continue Watching's does (a Kids profile opens none: ok is 0 there) */
+  if (play) {
+    char ty[32] = "";
+    sscanf(t + 18, "%31[^/]", ty);
+    const char *v = *vid ? vid + 1 : id;
+    Stream st;
+    if (sb_resume_stream(id, v, &st)) {
+      fprintf(stderr, "[link] playing %s\n", play == 2 ? "from the start" : "on");
+      app_play_auto(&st, ty, id, v, play == 2);
+      return;
+    }
+  }
   app_open_external(t, "");
 }
 void app_open_item(const Item *it) {

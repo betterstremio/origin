@@ -118,6 +118,9 @@ void app_open_external(
 /* a link from outside the app that opens a title, origin://detail/<type>/<id>[/<video id>] (the system: a tap in a
    browser or another app). Any thread; kept until app_link_tick can open it: signed in, past the start, no film */
 void app_link(const char *url);
+/* webOS: a launch's or relaunch's parameters (core/launchlink.h). A launcher's contentTarget plays on from Continue
+   Watching, or from the start with "fromStart": true, and else opens the title's page */
+void app_link_launch(const char *json);
 void app_link_tick(void);
 void app_refresh_boards(void); /* the library changed: the boards rebuild */
 void app_cw_stale(void); /* Up next changed: Continue Watching is built again where it shows */
