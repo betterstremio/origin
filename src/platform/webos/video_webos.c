@@ -26,6 +26,7 @@
 #include "core/logurl.h"
 #include "platform/plat.h"
 #include "loadjson.h"
+#include "platform/mem.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -1201,6 +1202,16 @@ static int take_silent_next(void) {
   pthread_mutex_unlock(&mu);
   return r;
 }
+/* video_film_buffer: asked for the next load (nextFilmBuf), then kept for that load's own reloads (a timed stream
+   from another place, a pipeline that died), so a trailer or a channel loaded after a film gets the player's own */
+static int nextFilmBuf, loadFilmBuf;
+void video_film_buffer(int on) {
+  nextFilmBuf = on;
+}
+static void take_film_buffer(void) {
+  loadFilmBuf = nextFilmBuf;
+  nextFilmBuf = 0;
+}
 static void start_load(int requireMute) {
   if (!ready && !video_init(NULL)) {
     pthread_mutex_lock(&mu);
@@ -1233,7 +1244,10 @@ static void start_load(int requireMute) {
     snprintf(startOpt, sizeof startOpt, "\"transmission\":{\"playTime\":{\"start\":%ld}},", (long)(loadStart * 1000));
     fprintf(stderr, "[video] load asks to start at %.0f s\n", loadStart);
   }
-  char *payload = webos_load_json(startOpt, SB_APP_ID, win, url);
+  int freeMb = loadFilmBuf ? plat_mem_free_mb() : -1, bufMax = loadFilmBuf ? webos_buffer_max_s(freeMb) : 0;
+  if (loadFilmBuf)
+    fprintf(stderr, "[video] buffer: %s%d s (%d MB free)\n", bufMax ? "up to " : "the player's own, ", bufMax, freeMb);
+  char *payload = webos_load_json(startOpt, SB_APP_ID, win, url, bufMax);
   if (!payload) {
     pthread_mutex_lock(&mu);
     S.st = VID_ERROR;
@@ -1255,6 +1269,7 @@ void video_load(const char *u) {
   resume.on = 0;
   timed.on = 0;
   snprintf(url, sizeof url, "%s", u ? u : "");
+  take_film_buffer();
   start_load(take_silent_next());
 }
 int video_load_at(const char *u, double sec) {
@@ -1285,6 +1300,7 @@ void video_load_timed_at(const char *base, double durSec, double start, int paus
   timed.dur = durSec;
   snprintf(timed.base, sizeof timed.base, "%s", base);
   snprintf(url, sizeof url, "%s?t=%.3f", base, start);
+  take_film_buffer();
   start_load(take_silent_next());
 }
 int video_take_load_error(unsigned *gen, char *txt, int cap) {

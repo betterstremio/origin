@@ -16,8 +16,8 @@ static int fails;
     }                                              \
   } while (0)
 
-static void round_trip(const char *start, const char *url) {
-  char *out = webos_load_json(start, "io.test.app", "window_id_dummy", url);
+static void round_trip_buf(const char *start, const char *url, int bufMax) {
+  char *out = webos_load_json(start, "io.test.app", "window_id_dummy", url, bufMax);
   CHECK(out != NULL, "no output for %s", url);
   if (!out)
     return;
@@ -38,12 +38,35 @@ static void round_trip(const char *start, const char *url) {
     CHECK(strstr(url, ".m3u8") ? cJSON_IsString(k) && !strcmp(k->valuestring, "HLS") : !k, "transport: %s", out);
     if (start[0])
       CHECK(cJSON_GetObjectItemCaseSensitive(o, "transmission") != NULL, "start option lost: %s", out);
+    const cJSON *b = cJSON_GetObjectItemCaseSensitive(o, "bufferControl");
+    const cJSON *bu = cJSON_GetObjectItemCaseSensitive(b, "userBufferCtrl");
+    const cJSON *bp = cJSON_GetObjectItemCaseSensitive(b, "preBufferTime");
+    const cJSON *bn = cJSON_GetObjectItemCaseSensitive(b, "bufferingMinTime");
+    const cJSON *bx = cJSON_GetObjectItemCaseSensitive(b, "bufferingMaxTime");
+    if (bufMax > 0)
+      CHECK(cJSON_IsTrue(bu) && cJSON_IsNumber(bp) && bp->valueint == 4 && cJSON_IsNumber(bn) && bn->valueint == 2 &&
+                cJSON_IsNumber(bx) && bx->valueint == (bufMax < 4 ? 4 : bufMax),
+            "bufferControl for %d s: %s", bufMax, out);
+    else
+      CHECK(cJSON_IsFalse(bu) && cJSON_GetArraySize(b) == 1, "the player's own buffer: %s", out);
     cJSON_Delete(j);
   }
   free(out);
 }
 
+static void round_trip(const char *start, const char *url) {
+  round_trip_buf(start, url, 0);
+  round_trip_buf(start, url, 20);
+}
+
 int main(void) {
+  CHECK(webos_buffer_max_s(-1) == 0, "memory unknown: the player's own");
+  CHECK(webos_buffer_max_s(299) == 0, "299 MB free");
+  CHECK(webos_buffer_max_s(300) == 10, "300 MB free");
+  CHECK(webos_buffer_max_s(499) == 10, "499 MB free");
+  CHECK(webos_buffer_max_s(500) == 20, "500 MB free");
+  CHECK(webos_buffer_max_s(4000) == 20, "4000 MB free");
+  round_trip_buf("", "http://h/a.mkv", 2);
   round_trip("", "http://127.0.0.1:11470/hlsv2/abc/master.m3u8");
   round_trip("\"transmission\":{\"playTime\":{\"start\":65000}},", "https://host.example/a%20b.mkv?x=1&y=2");
   round_trip("", "http://h/Movie \"Title\".mkv");

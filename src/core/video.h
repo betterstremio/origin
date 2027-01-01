@@ -23,6 +23,14 @@ void video_memory_short(int now);
    largest apps first; 0: back, the picture again at its place */
 void video_rest(int on);
 #endif
+/* the next load is a film or an episode, not a channel or a trailer: webOS lets its player hold more of it (#1014) */
+#if SB_WEBOS
+void video_film_buffer(int on);
+#else
+static inline void video_film_buffer(int on) {
+  (void)on;
+}
+#endif
 int video_load_at(const char *url,
                   double sec); /* the same, asking to begin at sec; 0: this platform cannot ask (it begins at 0) */
 double video_reported_time(void); /* the position the player last reported for this load, -1 before its first report */

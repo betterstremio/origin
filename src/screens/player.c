@@ -742,6 +742,8 @@ static void pl_buffer(void) {
   video_has_end(!P.isHls && !live_channel() && says_length() &&
                 (!strcmp(P.type, "movie") || !strcmp(P.type, "series")));
 #endif
+  video_film_buffer(!P.isTrailer && !live_channel()); /* (a channel keeps the player's own: it changes faster, and a
+                                                          live window may not have 20 s to give) */
 #if SB_AUDIO_DELAY
   video_set_audio_delay(aud_delay());
   char langs[80];
