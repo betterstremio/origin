@@ -9154,7 +9154,9 @@ void player_party_seek(double sec) {
     return;
   cancel_seek(); /* (one still queued would undo this) */
   resume_drop();
-  video_seek(sec < 0 ? 0 : sec);
+  /* (to the very place where the player can: the key picture before it may be seconds off, and the party would send it
+     there again) */
+  video_seek_now(sec < 0 ? 0 : sec, 1);
 }
 /* the subtitles and audio as the trays list them, for a phone: ids it hands back as they are ("off", "emb:<track>",
    "ext1:<n>" the stream's and OpenSubtitles', "ext2:<n>" the addons', audio "<track>" or "file:<ordinal>") */

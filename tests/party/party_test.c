@@ -348,6 +348,7 @@ typedef struct {
   double pos, dur;
   float speed;
   double clockSkew; /* the device plays this much faster than real time */
+  double keyframes; /* its player lands on the picture before, one in so many ms (0: where it is told) */
   long long renderAt, seekAt;
   double seekTo;
   PartyMedia media;
@@ -934,7 +935,7 @@ static void peer_close_film(Peer *pe) {
 static void peer_step(Peer *pe, int dt) {
   if (pe->seeking && NOW >= pe->seekAt) {
     pe->seeking = 0;
-    pe->pos = pe->seekTo;
+    pe->pos = pe->keyframes > 0 ? floor(pe->seekTo / pe->keyframes) * pe->keyframes : pe->seekTo;
   }
   if (!pe->open)
     return;
@@ -1246,6 +1247,25 @@ static void sim_tests(void) {
   advance(5000);
   verdict("a guest seeks back to 16:40: the host goes there",
           peers[0].pos > 1000000 && peers[0].pos < 1015000 && gap(0, 1) < 500);
+
+  /* ---- a player that lands on the key picture before: a paused party does not send it there again and again ---- */
+  peers[1].keyframes = 10000;
+  peers[0].playing = 0;
+  advance(3000);
+  hand_seek(0, 2008000);
+  advance(3000);
+  int tries = peers[1].nSeeks;
+  advance(60000);
+  verdict("paused, and the player cannot sit at the party's place: it is left where it landed",
+          peers[1].nSeeks - tries <= 2 && !peers[1].playing && peers[1].pos == 2000000);
+  tries = peers[1].nSeeks;
+  hand_seek(0, 2508000);
+  advance(3000);
+  verdict("... and it follows to the next place", peers[1].nSeeks > tries && peers[1].pos == 2500000);
+  peers[1].keyframes = 0;
+  peers[0].playing = 1;
+  advance(8000);
+  verdict("... and is in step once the party goes on", peers[1].playing && gap(0, 1) < 500);
 
   /* ---- drift: a device whose clock runs fast or slow is held by speed nudges, not seeks ---- */
   int seeks = peers[1].nSeeks;
